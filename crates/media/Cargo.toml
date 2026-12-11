@@ -2,3 +2,7 @@
 name = "rhythm-media"
 version.workspace = true
 edition.workspace = true
+
+[dependencies]
+cpal = { version = "=0.18.2", features = ["pipewire", "pulseaudio"] }
+crossbeam-queue = "0.3"

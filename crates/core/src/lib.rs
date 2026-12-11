@@ -69,3 +69,9 @@ mod tests {
         assert_eq!(note_y(100.0, 0.0, 600.0, false), 100.0);
     }
 }
+
+pub mod chart;
+
+pub mod judgment;
+
+pub mod autoplay;

@@ -2,3 +2,10 @@
 name = "rhythm-content"
 version.workspace = true
 edition.workspace = true
+
+[dependencies]
+rhythm-core = { path = "../core" }
+rssp-core = { path = "../../vendor/rssp-core" }
+# Match Etterna's v527 algorithm. Pin the native binding too so it cannot drift.
+minacalc-rs = "=527.1.0"
+minacalc-sys = "=527.1.0"

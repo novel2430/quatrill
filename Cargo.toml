@@ -1,5 +1,6 @@
 [workspace]
 members = ["crates/core", "crates/content", "crates/media", "crates/app"]
+exclude = ["vendor/rssp-core"]
 resolver = "2"
 default-members = ["crates/app"]
 

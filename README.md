@@ -81,3 +81,43 @@ tar -czf P1-R01-results.tar.gz benchmark-output reports/P1/R01 build.log test.lo
 The egui adapter owns one Canvas; the game draws into the public Painter canvas, then egui paints and one present happens. The only SDL FFI calls in our main module concern VSync, text input, monotonic ticks and explicit texture destruction (adapter uses unsafe_textures). Rendering uses absolute demo time rather than frame increments; this is NOT the authoritative production audio clock.
 
 API references: https://docs.rs/egui-sdl3/0.4.0/egui_sdl3/ ; https://docs.rs/sdl3/0.18.4/sdl3/ ; https://wiki.libsdl.org/SDL3/SDL_SetRenderVSync ; https://wiki.libsdl.org/SDL3/SDL_GetTicksNS .
+
+## P1-R02 Audio Lab
+
+See [R02 test protocol](reports/P1/R02/report.md). Install FFmpeg and CPAL Linux build dependencies, then `cargo run --release -p rhythm-app -- --audio` or `--music /path/song.ogg`. `--buffer 128` is an optional device buffer request. R01 remains available without audio flags.
+
+## P1-R04: real gameplay and scoring
+
+See `reports/P1/R04/report.md` for implementation and initial validation. Use `cargo run --release -p rhythm-app -- --simfile /path/to/chart.sm --chart 0 --buffer 128` for gameplay. DFJK judges notes, F2 retries, F1 switches input mode, Esc quits in game mode. `--rate` fixes rate for an attempt, `--capture DIR` exports judgment/input/score logs on exit. The audio and render labs remain available without a simfile. R04 is source delivery pending compile and local gameplay validation.
+
+## P1-R05: chart difficulty (MinaCalc v527)
+
+See [R05 report](reports/P1/R05/report.md). Install a C++20 compiler, Git, clang and libclang (`sudo apt install build-essential git clang libclang-dev`). Cargo uses exact crates.io releases `minacalc-rs` and `minacalc-sys` 527.1.0. Run `cargo build --workspace` to resolve/update the existing lockfile, then `cargo test --workspace`. Reference repositories are not build dependencies.
+
+```sh
+cargo run --release -p rhythm-content --bin chartcheck -- msd /path/to/chart.sm 0 all
+cargo run --release -p rhythm-content --bin chartcheck -- msd /path/to/chart.sm 0 1.05
+cargo run --release -p rhythm-content --bin chartcheck -- msd-rows /path/to/chart.sm 0
+cargo run --release -p rhythm-content --bin chartcheck -- scan-msd /path/to/Songs 50
+```
+
+Gameplay shows MSD at its fixed music rate, with an expandable breakdown of eight skillsets. Calculation happens before SDL/audio startup and is not performed in the game loop; errors are displayed as unavailable, not a gameplay blocker. Ratings at standard tenths are calculated once per load, with Etterna-style interpolation/extrapolation for other rates. Persistent library caching and large-scale parity testing are deferred. No hit-feedback, scoring-window or mixing changes in this round.
+
+## P1-R06: Engine integration
+
+```sh
+cargo run --release -p rhythm-app -- --simfile "$SM_FILE" --chart 0 --buffer 128
+cargo run --release -p rhythm-app -- --simfile "$SM_FILE" --chart 0 --autoplay --xmod 2.0
+cargo run --release -p rhythm-app -- --simfile "$SM_FILE" --chart 0 --offset-ms 20
+cargo run --release -p rhythm-content --bin chartcheck -- auto "$SM_FILE" 0 1.0
+bash tools/phase1-check.sh "$HOME/.local/share/etterna/Songs" 500
+```
+
+F3 pauses/resumes; F2 retries. C-Mod remains default; X-Mod uses beat-based RSSP
+SCROLLS/SPEEDS. Positive `--offset-ms` advances chart time relative to audio in
+real milliseconds. Autoplay is unranked, does not play hit sounds, and exercises
+the same judge rather than forcing a score. `--exit-on-complete` is useful with
+`--capture DIR` for unattended single-chart integration checks. CPAL tries an
+explicit requested buffer first, then larger standard sizes and backend default
+on stream creation/start failure; inspect the selected and actual size in logs.
+See `reports/P1/R06/report.md` for scope and outstanding validation.
