@@ -1,5 +1,7 @@
 use egui_sdl3::sdl3::{pixels::Color, rect::Rect, render::{BlendMode, Canvas, FRect}, video::Window};
-use rhythm_core::{LaneState, note_y, pulse, chart::{CompiledChart, NoteKind}, judgment::{Engine,State}};
+use rhythm_content::LoadedChart;
+use crate::scroll::ScrollIndex;
+use rhythm_core::{LaneState, note_y, pulse, chart::NoteKind, judgment::{Engine,State}};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Style { Arrow, Circle, Block }
@@ -7,6 +9,8 @@ pub enum Style { Arrow, Circle, Block }
 pub struct Settings {
     pub style: Style,
     pub speed: f32,
+    pub xmod: bool,
+    pub x_multiplier: f32,
     pub density: f32,
     pub width: f32,
     pub opacity: f32,
@@ -17,7 +21,7 @@ pub struct Settings {
     pub vsync: bool,
 }
 impl Default for Settings {
-    fn default() -> Self { Self {style: Style::Block, speed: 550.0, density: 8.0, width: 0.43, opacity: 0.55, intensity: 0.75, reverse: false, animate: true, fps_limit: 0, vsync: true} }
+    fn default() -> Self { Self {style: Style::Block, speed: 550.0, xmod:false, x_multiplier:2.0, density: 8.0, width: 0.43, opacity: 0.55, intensity: 0.75, reverse: false, animate: true, fps_limit: 0, vsync: true} }
 }
 
 fn fill(c: &mut Canvas<Window>, x:f32,y:f32,w:f32,h:f32,color:Color) -> Result<(),String> {
@@ -55,7 +59,7 @@ fn shape(c:&mut Canvas<Window>,style:Style,lane:usize,x:f32,y:f32,size:f32,color
     }
 }
 
-pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u64,chart:Option<&CompiledChart>,rate:f64,game:Option<(&Engine,&[Option<u64>;4])>) -> Result<(),String> {
+pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u64,chart:Option<(&LoadedChart,&ScrollIndex)>,rate:f64,game:Option<(&Engine,&[Option<u64>;4])>) -> Result<(),String> {
     // egui may change viewport, clip and blend state. Reset before the game pass.
     c.set_viewport(None::<Rect>);
     c.set_clip_rect(None::<Rect>);
@@ -78,16 +82,30 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
     }
     // Synthetic time-based sequence: deterministic pattern, no chart parsing or judgment.
     let speed=s.speed*px_scale;
-    if let Some(chart)=chart {
+    if let Some((loaded,index))=chart {
+        let chart=&loaded.chart;
         // C-style: constant pixels per real second at the selected playback rate.
         let scale=speed/rate.clamp(0.5,2.0) as f32;
         let span=h as f64/scale as f64;
-        let lo=((seconds-0.20)*1e6) as i64;
+        let lo=((seconds-0.20*rate)*1e6) as i64;
         let hi=((seconds+span)*1e6) as i64;
-        let range=chart.visible_range(lo,hi);
-        let base=range.start;
-        let visible=&chart.notes()[range];
-        let y_at=|t:i64|note_y(receptor,t as f64/1e6-seconds,scale,s.reverse);
+        let beat=if s.xmod {loaded.beat_at(seconds)} else {0.0};
+        let displayed=if s.xmod {loaded.displayed_beat(beat)} else {0.0};
+        let x_scale=64.0*s.x_multiplier as f64*px_scale as f64*if s.xmod {loaded.scroll_speed(beat,seconds)}else{1.0};
+        // For a zero SPEEDS multiplier every note would collapse onto the receptor.
+        // Use a bounded time neighborhood in that exceptional case.
+        let (time_indices,scroll_indices)=if s.xmod && x_scale.is_finite() && x_scale.abs()>1e-6 && displayed.is_finite(){
+            let reach=h as f64/x_scale.abs();
+            (0..0,index.visible(displayed-reach,displayed+reach))
+        }else{(chart.visible_range(lo,hi),&[][..])};
+        let candidates=time_indices.chain(scroll_indices.iter().copied());
+        let y_at=|i:usize,tail:bool|{
+            let n=&chart.notes()[i];
+            if s.xmod && x_scale.is_finite() && displayed.is_finite(){
+                let (a,b)=index.positions[i];
+                note_y(receptor,if tail{b-displayed}else{a-displayed},x_scale as f32,s.reverse)
+            }else{note_y(receptor,(if tail{n.end_us.unwrap_or(n.hit_us)}else{n.hit_us}) as f64/1e6-seconds,scale,s.reverse)}
+        };
         let color_for=|kind:NoteKind,lane:usize,judgable:bool| {
             if !judgable {Color::RGBA(130,138,153,110)} else {match kind {
                 NoteKind::Mine=>Color::RGB(242,100,95), NoteKind::Lift=>Color::RGB(236,205,108),
@@ -95,14 +113,15 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
             }}
         };
         // Bodies first, then heads. Cull by actual visible time, not frame count.
-        for (i,n) in visible.iter().enumerate() {
-            let state=game.map(|(g,_)|g.state(base+i)).unwrap_or(State::Pending);
+        for i in candidates.clone() {
+            let n=&chart.notes()[i];
+            let state=game.map(|(g,_)|g.state(i)).unwrap_or(State::Pending);
             if !matches!(state,State::Pending|State::Active|State::Ignored){continue;}
             if let Some(end)=n.end_us {
                 if end<lo {continue;}
                 let lane=n.lane as usize;
                 let x=left+lane_w*(lane as f32+0.5);
-                let a=if state==State::Active && n.hit_us<= (seconds*1e6) as i64 {receptor}else{y_at(n.hit_us)}; let b=y_at(end);
+                let a=if state==State::Active && n.hit_us<= (seconds*1e6) as i64 {receptor}else{y_at(i,false)}; let b=y_at(i,true);
                 let y0=a.min(b).max(top); let y1=a.max(b).min(bottom);
                 let color=color_for(n.kind,lane,n.judgable);
                 let body=if state==State::Active {Color::RGBA(195,235,255,210)} else if !n.judgable {Color::RGBA(130,138,153,55)} else if n.kind==NoteKind::Roll {Color::RGBA(148,213,160,120)} else {Color::RGBA(112,190,235,120)};
@@ -110,10 +129,11 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
                 if b>=top && b<=bottom {fill(c,x-size*0.35,b-2.0,size*0.7,4.0,color)?;}
             }
         }
-        for (i,n) in visible.iter().enumerate() {
-            if game.is_some_and(|(g,_)|!matches!(g.state(base+i),State::Pending|State::Ignored)){continue;}
+        for i in candidates {
+            let n=&chart.notes()[i];
+            if game.is_some_and(|(g,_)|!matches!(g.state(i),State::Pending|State::Ignored)){continue;}
             if n.hit_us<lo {continue;}
-            let y=y_at(n.hit_us);
+            let y=y_at(i,false);
             if y<top+size*0.5 || y>bottom-size*0.5 {continue;}
             let lane=n.lane as usize;
             let x=left+lane_w*(lane as f32+0.5);

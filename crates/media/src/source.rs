@@ -3,8 +3,9 @@ use std::{io::Read, path::Path, process::{Command, Stdio}};
 pub const PCM_RATE: u32 = 48_000;
 const MAX_BYTES: usize = 256 * 1024 * 1024;
 
+#[derive(Clone)]
 pub enum Source {
-    Pcm(Vec<[f32; 2]>),
+    Pcm(std::sync::Arc<Vec<[f32; 2]>>),
     Metronome,
 }
 impl Source {
@@ -45,7 +46,7 @@ impl Source {
         let status = child.wait().map_err(|e| e.to_string())?;
         read_result?;
         if !status.success() || pcm.is_empty() { return Err(format!("ffmpeg decode failed or empty audio: {status}")); }
-        Ok(Self::Pcm(pcm))
+        Ok(Self::Pcm(pcm.into()))
     }
     pub fn duration(&self) -> Option<f64> {
         match self { Self::Pcm(p) => Some(p.len() as f64 / PCM_RATE as f64), Self::Metronome => None }
@@ -75,7 +76,7 @@ mod tests {
     use super::*;
     #[test]
     fn linear_interpolation() {
-        let s = Source::Pcm(vec![[0.0, 1.0], [1.0, 0.0]]);
+        let s = Source::Pcm(vec![[0.0, 1.0], [1.0, 0.0]].into());
         assert_eq!(s.sample(0.5), [0.5, 0.5]);
         assert_eq!(s.sample(2.0), [0.0, 0.0]);
     }

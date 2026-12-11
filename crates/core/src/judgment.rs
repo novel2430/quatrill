@@ -85,6 +85,7 @@ impl Engine {
     }
     fn real(&self, source:i64)->i64 { (source as f64/self.rate).round() as i64 }
     pub fn state(&self,i:usize)->State { self.states[i] }
+    pub fn key_down(&self,lane:usize)->bool {self.down.get(lane).copied().unwrap_or(false)}
     pub fn finished(&self)->bool {self.deadlines.is_empty() && self.active.iter().all(Option::is_none)}
     fn record(&mut self,i:usize,t:i64,j:Judgment,offset:Option<i64>) {
         let s=&mut self.score;

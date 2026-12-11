@@ -102,3 +102,22 @@ cargo run --release -p rhythm-content --bin chartcheck -- scan-msd /path/to/Song
 ```
 
 Gameplay shows MSD at its fixed music rate, with an expandable breakdown of eight skillsets. Calculation happens before SDL/audio startup and is not performed in the game loop; errors are displayed as unavailable, not a gameplay blocker. Ratings at standard tenths are calculated once per load, with Etterna-style interpolation/extrapolation for other rates. Persistent library caching and large-scale parity testing are deferred. No hit-feedback, scoring-window or mixing changes in this round.
+
+## P1-R06: Engine integration
+
+```sh
+cargo run --release -p rhythm-app -- --simfile "$SM_FILE" --chart 0 --buffer 128
+cargo run --release -p rhythm-app -- --simfile "$SM_FILE" --chart 0 --autoplay --xmod 2.0
+cargo run --release -p rhythm-app -- --simfile "$SM_FILE" --chart 0 --offset-ms 20
+cargo run --release -p rhythm-content --bin chartcheck -- auto "$SM_FILE" 0 1.0
+bash tools/phase1-check.sh "$HOME/.local/share/etterna/Songs" 500
+```
+
+F3 pauses/resumes; F2 retries. C-Mod remains default; X-Mod uses beat-based RSSP
+SCROLLS/SPEEDS. Positive `--offset-ms` advances chart time relative to audio in
+real milliseconds. Autoplay is unranked, does not play hit sounds, and exercises
+the same judge rather than forcing a score. `--exit-on-complete` is useful with
+`--capture DIR` for unattended single-chart integration checks. CPAL tries an
+explicit requested buffer first, then larger standard sizes and backend default
+on stream creation/start failure; inspect the selected and actual size in logs.
+See `reports/P1/R06/report.md` for scope and outstanding validation.

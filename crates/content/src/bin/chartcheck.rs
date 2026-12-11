@@ -1,6 +1,7 @@
 //! Headless chart inspection and corpus validation. No SDL or audio device required.
 use rhythm_content::{Simfile, difficulty::{Calculator, RATES, SKILLSETS, serialize_chart, CALC_VERSION, SERIALIZATION_VERSION}};
 use std::path::{Path,PathBuf};
+use rhythm_core::autoplay;
 fn scan(dir:&Path,paths:&mut Vec<PathBuf>)->Result<(),String>{
     for e in std::fs::read_dir(dir).map_err(|e|format!("{}: {e}",dir.display()))? {
         let e=e.map_err(|e|e.to_string())?; let ty=e.file_type().map_err(|e|e.to_string())?;
@@ -8,10 +9,22 @@ fn scan(dir:&Path,paths:&mut Vec<PathBuf>)->Result<(),String>{
         if ty.is_dir(){scan(&p,paths)?;} else if ty.is_file() && p.extension().and_then(|v|v.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("sm")||s.eq_ignore_ascii_case("ssc")){paths.push(p);}
     } Ok(())
 }
-const USAGE: &str = "usage: chartcheck list FILE | dump FILE INDEX | scan ROOT [MAX_FILES] | msd FILE INDEX [RATE|all] | msd-rows FILE INDEX | scan-msd ROOT [MAX_FILES]";
+const USAGE: &str = "usage: chartcheck list FILE | dump FILE INDEX | scan ROOT [MAX_FILES] | msd FILE INDEX [RATE|all] | msd-rows FILE INDEX | scan-msd ROOT [MAX_FILES] | auto FILE INDEX [RATE] | scan-auto ROOT [MAX_FILES] [RATE]";
 fn msd_line(rate:f32, scores:[f32;8])->String {
     format!("{rate:.3}\t{}",scores.iter().map(|v|format!("{v:.8}")).collect::<Vec<_>>().join("\t"))
 }
+fn auto_rate(arg:Option<std::ffi::OsString>)->Result<f64,String>{
+    let rate=arg.map(|x|x.to_string_lossy().parse::<f64>().map_err(|_|"invalid rate")).transpose()?.unwrap_or(1.0);
+    if !rate.is_finite() || !(0.5..=2.0).contains(&rate){return Err("rate must be 0.5..2.0".into());}Ok(rate)
+}
+fn auto_line(c:&rhythm_content::LoadedChart,rate:f64)->Result<(String,bool),String>{
+    let e=autoplay::check(&c.chart,rate)?;
+    let s=&e.score;
+    let perfect=s.total_heads>0 && s.counts[0]==s.total_heads && s.dropped==0 && s.mines_hit==0 && (s.final_accuracy()-100.0).abs()<1e-7;
+    let row=format!("{rate:.3}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{:.6}\t{}",s.total_heads,s.counts[0],s.counts[1],s.counts[2],s.counts[3],s.counts[4],s.counts[5],s.held,s.dropped,s.mines_hit,s.mines_avoided,e.late_edges,s.final_accuracy(),perfect);
+    Ok((row,perfect))
+}
+const AUTO_HEADER:&str="rate\theads\tw1\tw2\tw3\tw4\tw5\tmiss\theld\tdropped\tmines_hit\tmines_avoided\tlate_edges\twife3\tperfect";
 fn run()->Result<(),String>{
     let mut args=std::env::args_os().skip(1);
     let cmd=args.next().ok_or(USAGE)?;
@@ -40,6 +53,32 @@ fn run()->Result<(),String>{
                 if rate=="all" {for (r,scores) in RATES.into_iter().zip(table.rates){println!("{}",msd_line(r,scores));}}
                 else {let r=rate.parse::<f32>().map_err(|_|"invalid rate")?;println!("{}",msd_line(r,table.at_rate(r)?));}
             }
+        },
+        Some("auto")=>{
+            let index=args.next().ok_or("missing index")?.to_string_lossy().parse::<usize>().map_err(|_|"invalid index")?;
+            let rate=auto_rate(args.next())?;if args.next().is_some(){return Err(USAGE.into());}
+            let c=Simfile::open(&path)?.compile(index)?;
+            let (row,_)=auto_line(&c,rate)?;
+            println!("{AUTO_HEADER}\n{row}");
+            eprintln!("Autoplay settlement and dispatch-cadence comparison passed (unranked; not Etterna parity)");
+        },
+        Some("scan-auto")=>{
+            let limit=args.next().map(|v|v.to_string_lossy().parse::<usize>().map_err(|_|"invalid max files")).transpose()?.unwrap_or(50);
+            let rate=auto_rate(args.next())?;if args.next().is_some(){return Err(USAGE.into());}
+            let mut paths=Vec::new();scan(&path,&mut paths)?;paths.sort();
+            let start=std::time::Instant::now();let(mut files,mut charts,mut ok,mut imperfect,mut errors)=(0,0,0,0,0);
+            println!("path\tchart\t{AUTO_HEADER}");
+            for p in paths.into_iter().take(limit){
+                files+=1;
+                let f=match Simfile::open(&p){Ok(f)=>f,Err(e)=>{errors+=1;eprintln!("FAIL\t{}\t{e}",p.display());continue;}};
+                let infos=match f.charts(){Ok(c)=>c,Err(e)=>{errors+=1;eprintln!("FAIL\t{}\t{e}",p.display());continue;}};
+                for i in infos{charts+=1;match f.compile(i.index).and_then(|c|auto_line(&c,rate)){
+                    Ok((row,perfect))=>{ok+=1;if !perfect{imperfect+=1;}println!("{}\t{}\t{row}",p.display(),i.index);},
+                    Err(e)=>{errors+=1;eprintln!("FAIL\t{}\t{}\t{e}",p.display(),i.index);}
+                }}
+            }
+            eprintln!("Autoplay rate={rate} files={files} charts={charts} ok={ok} imperfect={imperfect} errors={errors} elapsed_s={:.3}",start.elapsed().as_secs_f64());
+            if errors>0{return Err("autoplay settlement or determinism errors".into());}
         },
         Some("scan-msd")=>{
             let limit=args.next().map(|v|v.to_string_lossy().parse::<usize>().map_err(|_|"invalid max files")).transpose()?.unwrap_or(50);

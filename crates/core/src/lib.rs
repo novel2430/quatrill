@@ -73,3 +73,5 @@ mod tests {
 pub mod chart;
 
 pub mod judgment;
+
+pub mod autoplay;

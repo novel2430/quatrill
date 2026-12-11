@@ -97,7 +97,7 @@ mod tests {
         m.command(Command::Restart); assert_eq!(m.cursor, 0.0); assert_eq!(m.epoch, 1);
     }
     #[test] fn silent_pre_and_post_roll() {
-        let mut m=Mixer::with_range(Source::Pcm(vec![[0.5;2];480]),48000,1.0,-0.01,Some(0.02));
+        let mut m=Mixer::with_range(Source::Pcm(vec![[0.5;2];480].into()),48000,1.0,-0.01,Some(0.02));
         for _ in 0..480 {assert_eq!(m.frame(),[0.0;2]);}
         assert!(m.frame()[0]>0.0);
         for _ in 0..479 {m.frame();}
@@ -114,7 +114,7 @@ mod tests {
         assert!(m.voices.iter().all(|v| !v.active));
     }
     #[test] fn pcm_eof_and_rate() {
-        let mut m = Mixer::new(Source::Pcm(vec![[0.5; 2]; 480]), 48_000, 2.0);
+        let mut m = Mixer::new(Source::Pcm(vec![[0.5; 2]; 480].into()), 48_000, 2.0);
         for _ in 0..240 { m.frame(); }
         assert!(!m.playing); assert_eq!(m.cursor, 480.0);
     }

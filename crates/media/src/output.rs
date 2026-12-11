@@ -83,6 +83,15 @@ impl Capture {
 }
 fn opt(v: Option<f64>) -> String { v.map(|x|format!("{x:.6}")).unwrap_or_default() }
 
+/// Explicit sizes are tried first; only move to larger standard sizes on failure.
+/// None deliberately requests backend default (e.g. the R02 benchmark).
+fn buffer_candidates(requested:Option<u32>)->Vec<Option<u32>> {
+    let Some(n)=requested else {return vec![None];};
+    let mut out=vec![Some(n)];
+    out.extend([128,256,512].into_iter().filter(|&v|v>n).map(Some));
+    out.push(None);out
+}
+
 pub struct Audio {
     stream: Option<Stream>, shared: Arc<Shared>, clock: Clock, capture: Option<Capture>,
     snapshot: Snapshot, pub description: String, pub duration: Option<f64>,
@@ -98,27 +107,39 @@ impl Audio {
         let device = host.default_output_device().ok_or("CPAL: no default output device")?;
         let supported = device.default_output_config().map_err(|e|e.to_string())?;
         let format = supported.sample_format();
-        let mut config: StreamConfig = supported.config();
-        if let Some(n) = buffer { config.buffer_size = cpal::BufferSize::Fixed(n); }
-        let sample_rate = config.sample_rate;
-        let channels = config.channels as usize;
+        let base: StreamConfig = supported.config();
+        let sample_rate = base.sample_rate;
+        let channels = base.channels as usize;
         if sample_rate < 8000 || channels == 0 { return Err("unsupported device configuration".into()); }
-        let description = format!("host={:?} device={} rate={} channels={} format={:?} requested_buffer={:?}",host.id(),device,sample_rate,channels,format,config.buffer_size);
-        let shared = Arc::new(Shared::new());
-        let capture = capture.map(Capture::new).transpose()?;
-        let mixer = Mixer::with_range(source, sample_rate, rate, start, end);
-        let stream = match format {
-            SampleFormat::F32 => build(&device, config, mixer, shared.clone(), ticks_ns, |x|x),
-            SampleFormat::F64 => build(&device, config, mixer, shared.clone(), ticks_ns, |x|x as f64),
-            SampleFormat::I16 => build(&device, config, mixer, shared.clone(), ticks_ns, |x|(x * 32767.0).round() as i16),
-            SampleFormat::U16 => build(&device, config, mixer, shared.clone(), ticks_ns, |x|((x as f64 + 1.0)*32767.5).round() as u16),
-            SampleFormat::I32 => build(&device, config, mixer, shared.clone(), ticks_ns, |x|(x as f64 * 2147483647.0).round() as i32),
-            SampleFormat::U32 => build(&device, config, mixer, shared.clone(), ticks_ns, |x|((x as f64+1.0)*2147483647.5).round() as u32),
-            _ => return Err(format!("unsupported CPAL default sample format {format:?}")),
-        }?;
-        stream.play().map_err(|e|e.to_string())?;
-        Ok(Self { stream: Some(stream), shared, clock: Clock::new(sample_rate), capture, snapshot: Snapshot::default(), description, duration })
+        let mut failures = Vec::new();
+        for candidate in buffer_candidates(buffer) {
+            let mut config = supported.config();
+            config.buffer_size = candidate.map(cpal::BufferSize::Fixed).unwrap_or(cpal::BufferSize::Default);
+            let description = format!("host={:?} device={} rate={} channels={} format={:?} requested_buffer={:?} selected_buffer={:?}",host.id(),device,sample_rate,channels,format,buffer,config.buffer_size);
+            let shared = Arc::new(Shared::new());
+            // Source PCM is immutable and shared across failed attempts, never copied.
+            let mixer = Mixer::with_range(source.clone(), sample_rate, rate, start, end);
+            let attempt = match format {
+                SampleFormat::F32 => build(&device, config, mixer, shared.clone(), ticks_ns, |x|x),
+                SampleFormat::F64 => build(&device, config, mixer, shared.clone(), ticks_ns, |x|x as f64),
+                SampleFormat::I16 => build(&device, config, mixer, shared.clone(), ticks_ns, |x|(x * 32767.0).round() as i16),
+                SampleFormat::U16 => build(&device, config, mixer, shared.clone(), ticks_ns, |x|((x as f64 + 1.0)*32767.5).round() as u16),
+                SampleFormat::I32 => build(&device, config, mixer, shared.clone(), ticks_ns, |x|(x as f64 * 2147483647.0).round() as i32),
+                SampleFormat::U32 => build(&device, config, mixer, shared.clone(), ticks_ns, |x|((x as f64+1.0)*2147483647.5).round() as u32),
+                _ => return Err(format!("unsupported CPAL default sample format {format:?}")),
+            }.and_then(|stream| {stream.play().map_err(|e|e.to_string())?; Ok(stream)});
+            match attempt {
+                Ok(stream) => {
+                    // Do not truncate capture files for failed candidates.
+                    let capture = capture.map(Capture::new).transpose()?;
+                    return Ok(Self { stream: Some(stream), shared, clock: Clock::new(sample_rate), capture, snapshot: Snapshot::default(), description, duration });
+                }
+                Err(e) => { eprintln!("CPAL buffer {candidate:?} failed: {e}"); failures.push(format!("{candidate:?}: {e}")); }
+            }
+        }
+        Err(format!("no CPAL buffer configuration started: {}",failures.join("; ")))
     }
+
     pub fn send(&self, command: Command) {
         if self.shared.commands.push(command).is_err() { self.shared.command_drops.fetch_add(1, Ordering::Relaxed); }
     }
@@ -201,6 +222,12 @@ fn build<T: cpal::SizedSample + 'static>(device: &cpal::Device, config: StreamCo
 mod tests {
     use super::*;
     fn block(t:u64, start:f64, end:f64, epoch:u64) -> Block { Block {callback_ns:t,playback_ns:t+10_000_000,observed_ns:t+1_000_000_000,frames:480,source_start:start,source_end:end,rate:1.0,playing:true,epoch,stolen:0,clipped:0} }
+    #[test] fn fallback_order() {
+        assert_eq!(buffer_candidates(Some(128)),vec![Some(128),Some(256),Some(512),None]);
+        assert_eq!(buffer_candidates(Some(256)),vec![Some(256),Some(512),None]);
+        assert_eq!(buffer_candidates(Some(1024)),vec![Some(1024),None]);
+        assert_eq!(buffer_candidates(None),vec![None]);
+    }
     #[test] fn clock_segments() {
         let mut c=Clock::new(48_000);
         c.push(block(100_000_000,0.0,480.0,0));

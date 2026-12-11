@@ -13,6 +13,8 @@ pub struct LoadedChart {
 }
 impl LoadedChart {
     pub fn beat_at(&self, seconds:f64)->f64 {timing::get_beat_for_time(&self.timing,seconds)}
+    pub fn displayed_beat(&self,beat:f64)->f64 {timing::get_displayed_beat(&self.timing,beat)}
+    pub fn scroll_speed(&self,beat:f64,seconds:f64)->f64 {timing::get_speed_multiplier(&self.timing,beat,seconds)}
 }
 pub struct Simfile { path: PathBuf, data: Vec<u8>, ext: String }
 fn tag(v: Option<&[u8]>) -> String { v.map(parse::decode_unescape_trim).unwrap_or_default().into_owned() }
