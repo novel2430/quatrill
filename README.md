@@ -4,7 +4,7 @@
 
 A lightweight, low-latency 4K rhythm game written in Rust, focused on precise timing, responsive hit feedback, and keyboard-first interaction. Linux first; reads Etterna-compatible SM/SSC charts.
 
-**Status:** Phase 1 Engine Prototype (v0.1.0 milestone); real gameplay, Wife3, MinaCalc v527, C/X scroll and unranked autoplay are implemented. The local 50-file regression run passed all seven checks. Full Etterna parity, long-run audio, formal UI and other release checks remain pending. Reference repositories are not build dependencies.
+**Status:** P2-R01 Pack Library implementation (local acceptance pending). Phase 1 Engine Prototype (v0.1.0 milestone); real gameplay, Wife3, MinaCalc v527, C/X scroll and unranked autoplay are implemented. The local 50-file regression run passed all seven checks. Full Etterna parity, long-run audio, formal UI and other release checks remain pending. Reference repositories are not build dependencies.
 
 Quick start (after setup):
 
@@ -13,7 +13,37 @@ cargo run --release -p quatrill-app -- --simfile /path/to/chart.sm --chart 0 --b
 ```
 
 Executable: `target/release/quatrill`. Headless diagnostic: `target/release/chartcheck`.
-Planned XDG paths: `~/.config/quatrill/`, `~/.local/share/quatrill/`, `~/.cache/quatrill/` (persistent settings and library not implemented yet).
+Planned XDG paths: `~/.config/quatrill/`, `~/.local/share/quatrill/`, `~/.cache/quatrill/` (library cache implemented; persistent settings pending).
+
+## P2-R01 — Local library (headless)
+
+This delivery adds rusqlite (bundled SQLite) and sha2. **The previous Cargo.lock is
+intentionally unchanged because the delivery environment has no Rust toolchain.**
+First resolve the new dependencies locally, then use `--locked` again:
+
+```bash
+cargo check -p quatrill-content --all-targets
+cargo test -p quatrill-content --locked
+cargo build --release -p quatrill-content --bin librarycheck --locked
+SONGS="$HOME/.local/share/etterna/Songs"
+target/release/librarycheck scan "$SONGS"
+target/release/librarycheck scan             # warm refresh, saved roots
+target/release/librarycheck list 1.0
+target/release/librarycheck errors
+```
+
+Use `librarycheck --db /tmp/quatrill-test/library.db scan "$SONGS"` for an isolated
+cache. Explicit roots replace the previous root set. Scan accepts multiple roots.
+The default cache is `$XDG_CACHE_HOME/quatrill/library.db` or
+`~/.cache/quatrill/library.db`. Source songs are never written by the scanner.
+
+```bash
+bash tools/phase2-r01-check.sh "$SONGS"
+```
+
+Results land in `benchmark-output/p2-r01/`. See `reports/P2/R01/report.md` for
+implementation decisions and acceptance limits. UI direction is recorded in
+`docs/UI_Design_v0.1.md`; the Phase 01 gameplay and CLI remain available.
 
 ## 1. Setup (Debian 13 / trixie)
 

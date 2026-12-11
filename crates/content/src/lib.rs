@@ -1,5 +1,6 @@
 //! Adapter from RSSP's parser/timing/event APIs to the game's native chart.
 pub mod difficulty;
+pub mod library;
 use std::path::{Path, PathBuf};
 use quatrill_core::chart::{CompiledChart, Note, NoteKind};
 use rssp_core::{parse::{self, ParsedSimfileData, ParsedChartEntry}, stats::{self, ChartNoteType}, timing::{self, TimingData}};
@@ -37,6 +38,9 @@ impl Simfile {
     }
     pub fn compile(&self, index:usize) -> Result<LoadedChart,String> {
         let p=self.parsed()?;
+        self.compile_parsed(&p,index)
+    }
+    fn compile_parsed(&self, p:&ParsedSimfileData<'_>, index:usize) -> Result<LoadedChart,String> {
         let e=p.notes_list.iter().filter(|e|is_4k(e)).nth(index).ok_or_else(||format!("no dance-single chart at index {index}"))?;
         let fmt=timing::timing_format_from_ext(&self.ext);
         let allow=timing::steps_timing_allowed(parse::parse_version(p.version,fmt),fmt);
