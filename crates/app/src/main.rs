@@ -5,7 +5,7 @@ mod game;
 use egui_sdl3::{EguiCanvas, egui, sdl3};
 use sdl3::{event::{Event, WindowEvent}, keyboard::Scancode, render::FRect};
 use rhythm_core::{LaneState, pulse};
-use rhythm_content::Simfile;
+use rhythm_content::{Simfile, difficulty::{Calculator, SKILLSETS}};
 use rhythm_media::{Audio, Command, Snapshot, Source};
 use metrics::{Frame, Metrics};
 use render::{Settings, Style};
@@ -100,9 +100,16 @@ fn run(mut args: Args) -> Result<(),String> {
         if args.buffer.is_none() {args.buffer=Some(128);}
         println!("Chart: {} / {} | {} | {} | {} notes",c.title,c.artist,c.info.index,c.info.difficulty,c.chart.notes().len());
     }
+    // Compute once before audio/SDL starts, never in an audio callback or frame loop.
+    let msd=loaded.as_ref().map(|c|Calculator::new().and_then(|calc|calc.calculate(c)).and_then(|table|table.at_rate(args.rate.unwrap_or(1.0) as f32)));
+    match &msd {
+        Some(Ok(scores))=>println!("MinaCalc v527 | {:.2}x | {}",args.rate.unwrap_or(1.0),SKILLSETS.iter().zip(scores).map(|(k,v)|format!("{k}={v:.2}")).collect::<Vec<_>>().join(" | ")),
+        Some(Err(e))=>eprintln!("MSD unavailable (gameplay continues): {e}"),
+        None=>{}
+    }
     let sdl=sdl3::init().map_err(|e|e.to_string())?;
     let video=sdl.video().map_err(|e|e.to_string())?;
-    let window=video.window("Rhythm | P1-R04 Gameplay",1200,760)
+    let window=video.window("Rhythm | P1-R05 Gameplay",1200,760)
         .position_centered().resizable().high_pixel_density().build().map_err(|e|e.to_string())?;
     let mut g=EguiCanvas::new(window);
     let mut events=sdl.event_pump().map_err(|e|e.to_string())?;
@@ -113,7 +120,7 @@ fn run(mut args: Args) -> Result<(),String> {
     let mut vsync_status=match set_vsync(&mut g,settings.vsync) {Ok(())=>format!("requested {}: accepted",settings.vsync),Err(e)=>format!("request failed: {e}")};
     let renderer=g.painter.canvas.renderer_name.clone();
     let driver=video.current_video_driver().to_string();
-    println!("P1-R04 | video={driver} renderer={renderer} | {vsync_status}");
+    println!("P1-R05 | video={driver} renderer={renderer} | {vsync_status}");
     // Texture test: build once on exactly the same SDL renderer used by egui.
     let creator=g.painter.canvas.texture_creator();
     let mut native_texture=creator.create_texture_streaming(sdl3::pixels::PixelFormat::RGBA32,64,64).map_err(|e|e.to_string())?;
@@ -190,6 +197,10 @@ fn run(mut args: Args) -> Result<(),String> {
                 if let Some(c)=loaded.as_ref() {
                     ui.label(&c.title);
                     ui.label(format!("{} | {} | {} notes",c.artist,c.info.difficulty,c.chart.notes().len()));
+                    if let Some(Ok(scores))=&msd {
+                        ui.label(format!("MSD {:.2} @ {:.2}x",scores[0],audio_rate));
+                        ui.collapsing("MinaCalc skillsets",|ui|{for (name,value) in SKILLSETS.iter().zip(scores){ui.label(format!("{name}: {value:.2}"));}});
+                    } else if let Some(Err(e))=&msd {ui.small(format!("MSD unavailable: {e}"));}
                     ui.monospace(format!("Beat {:.3} | Song {:.3}s",c.beat_at(sim_seconds),sim_seconds));
                     ui.small("C-style scroll; J4 timing windows.");
                 }
@@ -254,7 +265,7 @@ fn run(mut args: Args) -> Result<(),String> {
                     ui.label(format!("Held {} | Dropped {}",s.held,s.dropped));
                     ui.label(format!("Mines hit {} | Avoided {}",s.mines_hit,s.mines_avoided));
                     ui.small(format!("Late inputs {} | Clock rejects {}",j.engine.late_edges,j.clock_rejected));
-                    if j.complete {ui.label(format!("Grade: {} | Mean offset: {:?} ms",s.grade(),s.mean_offset_ms()));ui.label("Chart complete. F2 restart or Esc quit.");}
+                    if j.complete {if let Some(Ok(scores))=&msd {ui.label(format!("Chart MSD: {:.2} @ {:.2}x",scores[0],audio_rate));}ui.label(format!("Grade: {} | Mean offset: {:?} ms",s.grade(),s.mean_offset_ms()));ui.label("Chart complete. F2 restart or Esc quit.");}
                 });
             }
         });

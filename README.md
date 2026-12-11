@@ -89,3 +89,16 @@ See [R02 test protocol](reports/P1/R02/report.md). Install FFmpeg and CPAL Linux
 ## P1-R04: real gameplay and scoring
 
 See `reports/P1/R04/report.md` for implementation and initial validation. Use `cargo run --release -p rhythm-app -- --simfile /path/to/chart.sm --chart 0 --buffer 128` for gameplay. DFJK judges notes, F2 retries, F1 switches input mode, Esc quits in game mode. `--rate` fixes rate for an attempt, `--capture DIR` exports judgment/input/score logs on exit. The audio and render labs remain available without a simfile. R04 is source delivery pending compile and local gameplay validation.
+
+## P1-R05: chart difficulty (MinaCalc v527)
+
+See [R05 report](reports/P1/R05/report.md). Install a C++20 compiler, Git, clang and libclang (`sudo apt install build-essential git clang libclang-dev`). Cargo uses exact crates.io releases `minacalc-rs` and `minacalc-sys` 527.1.0. Run `cargo build --workspace` to resolve/update the existing lockfile, then `cargo test --workspace`. Reference repositories are not build dependencies.
+
+```sh
+cargo run --release -p rhythm-content --bin chartcheck -- msd /path/to/chart.sm 0 all
+cargo run --release -p rhythm-content --bin chartcheck -- msd /path/to/chart.sm 0 1.05
+cargo run --release -p rhythm-content --bin chartcheck -- msd-rows /path/to/chart.sm 0
+cargo run --release -p rhythm-content --bin chartcheck -- scan-msd /path/to/Songs 50
+```
+
+Gameplay shows MSD at its fixed music rate, with an expandable breakdown of eight skillsets. Calculation happens before SDL/audio startup and is not performed in the game loop; errors are displayed as unavailable, not a gameplay blocker. Ratings at standard tenths are calculated once per load, with Etterna-style interpolation/extrapolation for other rates. Persistent library caching and large-scale parity testing are deferred. No hit-feedback, scoring-window or mixing changes in this round.

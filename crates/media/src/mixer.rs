@@ -17,6 +17,7 @@ pub(crate) struct Mixer {
     pub clipped: u64,
 }
 impl Mixer {
+    #[cfg(test)]
     pub fn new(source: Source, output_rate: u32, rate: f64) -> Self {
         Self::with_range(source, output_rate, rate, 0.0, None)
     }
