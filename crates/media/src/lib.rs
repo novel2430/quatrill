@@ -1,2 +1,7 @@
-//! Reserved for P1-R02 (CPAL, FFmpeg, mixer and audio clock).
-//! R01 deliberately has no audio dependencies or production clock.
+//! P1-R02: audio source, real-time mixer, timestamped CPAL output and clock mapping.
+mod source;
+mod mixer;
+mod output;
+pub use source::Source;
+pub use mixer::Command;
+pub use output::{Audio, Snapshot};
