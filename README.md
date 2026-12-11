@@ -85,3 +85,7 @@ API references: https://docs.rs/egui-sdl3/0.4.0/egui_sdl3/ ; https://docs.rs/sdl
 ## P1-R02 Audio Lab
 
 See [R02 test protocol](reports/P1/R02/report.md). Install FFmpeg and CPAL Linux build dependencies, then `cargo run --release -p rhythm-app -- --audio` or `--music /path/song.ogg`. `--buffer 128` is an optional device buffer request. R01 remains available without audio flags.
+
+## P1-R04: real gameplay and scoring
+
+See `reports/P1/R04/report.md` for implementation and initial validation. Use `cargo run --release -p rhythm-app -- --simfile /path/to/chart.sm --chart 0 --buffer 128` for gameplay. DFJK judges notes, F2 retries, F1 switches input mode, Esc quits in game mode. `--rate` fixes rate for an attempt, `--capture DIR` exports judgment/input/score logs on exit. The audio and render labs remain available without a simfile. R04 is source delivery pending compile and local gameplay validation.

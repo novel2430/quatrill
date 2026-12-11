@@ -89,6 +89,10 @@ pub struct Audio {
 }
 impl Audio {
     pub fn open(source: Source, buffer: Option<u32>, rate: f64, ticks_ns: fn() -> u64, capture: Option<&Path>) -> Result<Self, String> {
+        Self::open_range(source,buffer,rate,ticks_ns,capture,0.0,None)
+    }
+    /// Chart playback keeps the source timeline through silent pre/post-roll.
+    pub fn open_range(source: Source, buffer: Option<u32>, rate: f64, ticks_ns: fn() -> u64, capture: Option<&Path>, start: f64, end: Option<f64>) -> Result<Self, String> {
         let duration = source.duration();
         let host = cpal::default_host();
         let device = host.default_output_device().ok_or("CPAL: no default output device")?;
@@ -102,7 +106,7 @@ impl Audio {
         let description = format!("host={:?} device={} rate={} channels={} format={:?} requested_buffer={:?}",host.id(),device,sample_rate,channels,format,config.buffer_size);
         let shared = Arc::new(Shared::new());
         let capture = capture.map(Capture::new).transpose()?;
-        let mixer = Mixer::new(source, sample_rate, rate);
+        let mixer = Mixer::with_range(source, sample_rate, rate, start, end);
         let stream = match format {
             SampleFormat::F32 => build(&device, config, mixer, shared.clone(), ticks_ns, |x|x),
             SampleFormat::F64 => build(&device, config, mixer, shared.clone(), ticks_ns, |x|x as f64),
@@ -119,6 +123,11 @@ impl Audio {
         if self.shared.commands.push(command).is_err() { self.shared.command_drops.fetch_add(1, Ordering::Relaxed); }
     }
     pub fn song_at(&self, sdl_ns: u64) -> Option<(f64,u64)> { self.clock.at(sdl_ns) }
+    pub fn position_at(&self, sdl_ns:u64) -> Option<(f64,u64,bool)> {
+        let (song,epoch)=self.clock.at(sdl_ns)?;
+        let a=self.clock.anchors.iter().rev().find(|a|a.sdl_playback_ns<=sdl_ns)?;
+        Some((song,epoch,a.block.playing && (a.block.source_end>a.block.source_start)))
+    }
     pub fn poll(&mut self, now_ns: u64) -> Result<Snapshot,String> {
         while let Some(b) = self.shared.blocks.pop() {
             let (a,residual,continuity) = self.clock.push(b);

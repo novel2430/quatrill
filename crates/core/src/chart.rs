@@ -31,10 +31,13 @@ impl CompiledChart {
     pub fn notes(&self) -> &[Note] { &self.notes }
     /// Includes long notes whose heads precede the visible time interval.
     pub fn visible(&self, start_us: i64, end_us: i64) -> &[Note] {
-        if start_us > end_us { return &[]; }
+        &self.notes[self.visible_range(start_us,end_us)]
+    }
+    pub fn visible_range(&self,start_us:i64,end_us:i64)->std::ops::Range<usize> {
+        if start_us > end_us { return 0..0; }
         let lo = self.prefix_max_end.partition_point(|&t| t < start_us);
         let hi = self.notes.partition_point(|n| n.hit_us <= end_us);
-        &self.notes[lo.min(hi)..hi]
+        lo.min(hi)..hi
     }
 }
 

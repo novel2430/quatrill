@@ -1,5 +1,5 @@
 use egui_sdl3::sdl3::{pixels::Color, rect::Rect, render::{BlendMode, Canvas, FRect}, video::Window};
-use rhythm_core::{LaneState, note_y, pulse, chart::{CompiledChart, NoteKind}};
+use rhythm_core::{LaneState, note_y, pulse, chart::{CompiledChart, NoteKind}, judgment::{Engine,State}};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Style { Arrow, Circle, Block }
@@ -55,7 +55,7 @@ fn shape(c:&mut Canvas<Window>,style:Style,lane:usize,x:f32,y:f32,size:f32,color
     }
 }
 
-pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u64,chart:Option<&CompiledChart>,rate:f64) -> Result<(),String> {
+pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u64,chart:Option<&CompiledChart>,rate:f64,game:Option<(&Engine,&[Option<u64>;4])>) -> Result<(),String> {
     // egui may change viewport, clip and blend state. Reset before the game pass.
     c.set_viewport(None::<Rect>);
     c.set_clip_rect(None::<Rect>);
@@ -72,7 +72,7 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
     for lane in 0..4 {
         let x=left+lane_w*lane as f32; let state=lanes.0[lane];
         fill(c,x+1.0,top,lane_w-2.0,bottom-top,Color::RGBA(4,8,15,(s.opacity*255.0) as u8))?;
-        let p=pulse(now,state.last_press_ns,125.0)*s.intensity;
+        let p=pulse(now,game.map(|(_,p)|p[lane]).unwrap_or(state.last_press_ns),125.0)*s.intensity;
         if state.down { fill(c,x+1.0,top,lane_w-2.0,bottom-top,Color::RGBA(88,155,207,23))?; }
         if p>0.0 { fill(c,x+1.0,receptor-24.0*px_scale,lane_w-2.0,48.0*px_scale,Color::RGBA(125,202,255,(p*100.0) as u8))?; }
     }
@@ -84,7 +84,9 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
         let span=h as f64/scale as f64;
         let lo=((seconds-0.20)*1e6) as i64;
         let hi=((seconds+span)*1e6) as i64;
-        let visible=chart.visible(lo,hi);
+        let range=chart.visible_range(lo,hi);
+        let base=range.start;
+        let visible=&chart.notes()[range];
         let y_at=|t:i64|note_y(receptor,t as f64/1e6-seconds,scale,s.reverse);
         let color_for=|kind:NoteKind,lane:usize,judgable:bool| {
             if !judgable {Color::RGBA(130,138,153,110)} else {match kind {
@@ -93,20 +95,23 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
             }}
         };
         // Bodies first, then heads. Cull by actual visible time, not frame count.
-        for n in visible {
+        for (i,n) in visible.iter().enumerate() {
+            let state=game.map(|(g,_)|g.state(base+i)).unwrap_or(State::Pending);
+            if !matches!(state,State::Pending|State::Active|State::Ignored){continue;}
             if let Some(end)=n.end_us {
                 if end<lo {continue;}
                 let lane=n.lane as usize;
                 let x=left+lane_w*(lane as f32+0.5);
-                let a=y_at(n.hit_us); let b=y_at(end);
+                let a=if state==State::Active && n.hit_us<= (seconds*1e6) as i64 {receptor}else{y_at(n.hit_us)}; let b=y_at(end);
                 let y0=a.min(b).max(top); let y1=a.max(b).min(bottom);
                 let color=color_for(n.kind,lane,n.judgable);
-                let body=if !n.judgable {Color::RGBA(130,138,153,55)} else if n.kind==NoteKind::Roll {Color::RGBA(148,213,160,120)} else {Color::RGBA(112,190,235,120)};
+                let body=if state==State::Active {Color::RGBA(195,235,255,210)} else if !n.judgable {Color::RGBA(130,138,153,55)} else if n.kind==NoteKind::Roll {Color::RGBA(148,213,160,120)} else {Color::RGBA(112,190,235,120)};
                 fill(c,x-size*0.18,y0,size*0.36,y1-y0,body)?;
                 if b>=top && b<=bottom {fill(c,x-size*0.35,b-2.0,size*0.7,4.0,color)?;}
             }
         }
-        for n in visible {
+        for (i,n) in visible.iter().enumerate() {
+            if game.is_some_and(|(g,_)|!matches!(g.state(base+i),State::Pending|State::Ignored)){continue;}
             if n.hit_us<lo {continue;}
             let y=y_at(n.hit_us);
             if y<top+size*0.5 || y>bottom-size*0.5 {continue;}
@@ -134,7 +139,7 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
     }
     for lane in 0..4 {
         let state=lanes.0[lane]; let x=left+lane_w*(lane as f32+0.5);
-        let p=pulse(now,state.last_press_ns,125.0)*s.intensity;
+        let p=pulse(now,game.map(|(_,p)|p[lane]).unwrap_or(state.last_press_ns),125.0)*s.intensity;
         let color=if state.down {Color::RGB(225,245,255)} else {Color::RGB(89,111,138)};
         shape(c,s.style,lane,x,receptor,size*(0.9+0.12*p),color)?;
         if p>0.0 { let r=size*(0.55+0.25*(1.0-p)); outline(c,x-r,receptor-r,r*2.0,r*2.0,Color::RGBA(177,222,255,(p*220.0) as u8))?; }

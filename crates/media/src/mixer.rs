@@ -12,12 +12,17 @@ impl Default for Voice { fn default() -> Self { Self { pos: 0, sound: 0, active:
 
 pub(crate) struct Mixer {
     pub source: Source, pub cursor: f64, pub rate: f64, pub playing: bool,
-    pub epoch: u64, output_rate: u32, music_volume: f32, hit_volume: f32,
+    pub epoch: u64, start_cursor: f64, end_cursor: Option<f64>, output_rate: u32, music_volume: f32, hit_volume: f32,
     sound: usize, bank: [Vec<f32>; 3], voices: [Voice; VOICES], pub stolen: u64,
     pub clipped: u64,
 }
 impl Mixer {
     pub fn new(source: Source, output_rate: u32, rate: f64) -> Self {
+        Self::with_range(source, output_rate, rate, 0.0, None)
+    }
+    pub fn with_range(source: Source, output_rate: u32, rate: f64, start: f64, end: Option<f64>) -> Self {
+        let end_cursor = source.duration().map(|d|end.unwrap_or(d).max(d)*PCM_RATE as f64);
+        let start_cursor = start.min(0.0)*PCM_RATE as f64;
         let bank = std::array::from_fn(|kind| {
             (0..(output_rate as f64 * 0.055) as usize).map(|i| {
                 let t = i as f64 / output_rate as f64;
@@ -30,7 +35,7 @@ impl Mixer {
                 (s * (t / 0.0005).min(1.0) * 0.65) as f32
             }).collect()
         });
-        Self { source, cursor: 0.0, rate, playing: true, epoch: 0, output_rate,
+        Self { source, cursor: start_cursor, rate, playing: true, epoch: 0, start_cursor, end_cursor, output_rate,
             music_volume: 0.75, hit_volume: 0.35, sound: 1, bank, voices: [Voice::default(); VOICES], stolen: 0, clipped: 0 }
     }
     pub fn command(&mut self, cmd: Command) {
@@ -44,7 +49,7 @@ impl Mixer {
                 self.voices[i] = Voice { pos: 0, sound: self.sound, active: true };
             }
             Command::Playing(p) => self.playing = p,
-            Command::Restart => { self.cursor = 0.0; self.playing = true; self.epoch += 1; self.voices.fill(Voice::default()); }
+            Command::Restart => { self.cursor = self.start_cursor; self.playing = true; self.epoch += 1; self.voices.fill(Voice::default()); }
             Command::Rate(r) if r.is_finite() => self.rate = r.clamp(0.5, 2.0),
             Command::MusicVolume(v) if v.is_finite() => self.music_volume = v.clamp(0.0, 1.0),
             Command::HitVolume(v) if v.is_finite() => self.hit_volume = v.clamp(0.0, 1.0),
@@ -55,10 +60,9 @@ impl Mixer {
     pub fn frame(&mut self) -> [f32; 2] {
         let mut out = [0.0; 2];
         if self.playing {
-            out = self.source.sample(self.cursor);
+            if self.cursor >= 0.0 { out = self.source.sample(self.cursor); }
             self.cursor += self.rate * PCM_RATE as f64 / self.output_rate as f64;
-            if let Some(d) = self.source.duration() {
-                let end = d * PCM_RATE as f64;
+            if let Some(end) = self.end_cursor {
                 if self.cursor >= end { self.cursor = end; self.playing = false; }
             }
         }
@@ -90,6 +94,16 @@ mod tests {
         assert!((m.cursor - 384.0).abs() < 1e-6);
         m.command(Command::Playing(false)); m.frame(); assert!((m.cursor-384.0).abs()<1e-6);
         m.command(Command::Restart); assert_eq!(m.cursor, 0.0); assert_eq!(m.epoch, 1);
+    }
+    #[test] fn silent_pre_and_post_roll() {
+        let mut m=Mixer::with_range(Source::Pcm(vec![[0.5;2];480]),48000,1.0,-0.01,Some(0.02));
+        for _ in 0..480 {assert_eq!(m.frame(),[0.0;2]);}
+        assert!(m.frame()[0]>0.0);
+        for _ in 0..479 {m.frame();}
+        assert!(m.playing);assert_eq!(m.frame(),[0.0;2]);
+        for _ in 0..479 {m.frame();}
+        assert!(!m.playing);assert_eq!(m.cursor,960.0);
+        m.command(Command::Restart);assert_eq!(m.cursor,-480.0);
     }
     #[test] fn bounded_polyphony() {
         let mut m = Mixer::new(Source::Metronome, 48_000, 1.0);
