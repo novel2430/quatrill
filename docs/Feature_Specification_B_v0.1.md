@@ -1,4 +1,4 @@
-# StepMania-like 4K 音游 — Feature Specification B
+# Quatrill — Feature Specification B
 
 - 版本：v0.1
 - 方案：B（Minimal Edition）

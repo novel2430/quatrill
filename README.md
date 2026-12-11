@@ -1,6 +1,19 @@
-# Rhythm — P1-R01 Rendering Foundation
+# Quatrill
 
-Temporary project name: Rhythm. This is an **uncompiled source delivery**, not an accepted R01 release. It includes the minimum R00 workspace initialization and the R01 render lab; it does not play real charts yet. Audio, CPAL, FFmpeg, timing, scoring and MinaCalc will be implemented in later rounds. No reference repositories are build dependencies.
+**Four keys. One flow.**
+
+A lightweight, low-latency 4K rhythm game written in Rust, focused on precise timing, responsive hit feedback, and keyboard-first interaction. Linux first; reads Etterna-compatible SM/SSC charts.
+
+**Status:** Phase 1 Engine Prototype (v0.1.0 milestone); real gameplay, Wife3, MinaCalc v527, C/X scroll and unranked autoplay are implemented. The local 50-file regression run passed all seven checks. Full Etterna parity, long-run audio, formal UI and other release checks remain pending. Reference repositories are not build dependencies.
+
+Quick start (after setup):
+
+```bash
+cargo run --release -p quatrill-app -- --simfile /path/to/chart.sm --chart 0 --buffer 128
+```
+
+Executable: `target/release/quatrill`. Headless diagnostic: `target/release/chartcheck`.
+Planned XDG paths: `~/.config/quatrill/`, `~/.local/share/quatrill/`, `~/.cache/quatrill/` (persistent settings and library not implemented yet).
 
 ## 1. Setup (Debian 13 / trixie)
 
@@ -11,9 +24,9 @@ bash tools/setup-debian.sh
 If Rust is not installed, use the official installer at https://rustup.rs/ (or your existing rustup installation):
 
 ```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rhythm-rustup.sh
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/quatrill-rustup.sh
 # Inspect the installer first if desired.
-sh /tmp/rhythm-rustup.sh -y --profile minimal
+sh /tmp/quatrill-rustup.sh -y --profile minimal
 . "$HOME/.cargo/env"
 rustup update stable
 rustup component add rustfmt clippy
@@ -24,27 +37,26 @@ The default Cargo feature builds the SDL3 native library from source using the v
 
 ```bash
 pkg-config --modversion sdl3
-cargo build -p rhythm-app --release --no-default-features --features system-sdl
+cargo build -p quatrill-app --release --no-default-features --features system-sdl
 ```
 
-Use the bundled default first. System SDL may be too old for the crate; if so, use the default build. The first Cargo invocation needs network access to crates.io and to any source dependencies. No fabricated Cargo.lock is shipped; generate it locally and commit after the first successful resolution. Rust toolchain is stable, not yet pinned to an exact release. Direct SDL and adapter versions are pinned; their transitive versions are not locked until Cargo runs.
+Use the bundled default first. System SDL may be too old for the crate; if so, use the default build. The first Cargo invocation needs network access to crates.io and to any source dependencies. The committed Cargo.lock locks transitive dependencies; use `--locked` for reproducible builds. Rust toolchain is stable, not yet pinned to an exact release.
 
 ## 2. Build and run
 
 ```bash
-cargo generate-lockfile
-cargo build --workspace 2>&1 | tee build.log
-cargo test --workspace 2>&1 | tee test.log
-cargo run --release -p rhythm-app -- --fps 0
+cargo build --workspace --locked 2>&1 | tee build.log
+cargo test --workspace --locked 2>&1 | tee test.log
+cargo run --release -p quatrill-app -- --fps 0
 ```
 
-Optional after build: `cargo fmt --all`, `cargo clippy --workspace --all-targets`. The supplied source has not been rustfmt'd by a Rust toolchain. If the build fails, send the full first error block and `bash tools/check-env.sh` output; don't change several dependency versions simultaneously.
+Optional after build: `cargo fmt --all`, `cargo clippy --workspace --all-targets`. If the build fails, send the full first error block and `bash tools/check-env.sh` output; don't change several dependency versions simultaneously.
 
-In the render lab: DFJK triggers four visual lane pulses, F1 toggles UI text input vs game input, Escape quits in game mode. Click the text box in UI mode to test typing, clipboard and IME. The debug window allows changing style, scroll speed, synthetic note density, width, opacity, effects, reverse, animation, VSync and FPS cap. The checkerboard at the top right is a native SDL streaming texture; the debug panel is egui. No judgment or audio is performed. The temporary stage is on the right to leave space for debugging.
+In the render lab: DFJK triggers four visual lane pulses, F1 toggles UI text input vs game input, Escape quits in game mode. Click the text box in UI mode to test typing, clipboard and IME. The debug window allows changing style, scroll speed, synthetic note density, width, opacity, effects, reverse, animation, VSync and FPS cap. The checkerboard at the top right is a native SDL streaming texture; the debug panel is egui. Without audio or simfile flags, this diagnostic mode performs no judgment or audio. The temporary stage is on the right to leave space for debugging.
 
 ## 3. Reference projects (optional, user-managed)
 
-See `references/README.md`. For this round, SDL3-rs, egui-sdl3 and DeadSync are the most relevant. Etterna can be linked from your existing local copy. Do not add reference sources to the workspace.
+See `references/README.md`. SDL3-rs, egui-sdl3, DeadSync, Etterna, RSSP, CPAL and MinaCalc are useful references. Etterna can be linked from your existing local copy. Do not add reference sources to the workspace.
 
 ## 4. Acceptance and measurements
 
@@ -61,7 +73,7 @@ bash tools/bench.sh auto 144 30 no-vsync
 bash tools/bench.sh auto 0 30 idle
 ```
 
-If a session isn't available, leave that check pending. Test at the actual monitor refresh (144 Hz if supported). Use a real X11 session to claim native X11 validation. For a manual capture with no time limit, run `cargo run --release -p rhythm-app -- --capture benchmark-output/manual`, then exit normally.
+If a session isn't available, leave that check pending. Test at the actual monitor refresh (144 Hz if supported). Use a real X11 session to claim native X11 validation. For a manual capture with no time limit, run `cargo run --release -p quatrill-app -- --capture benchmark-output/manual`, then exit normally.
 
 The output directory includes frames.csv, inputs.csv, summary.json, capture.txt, environment.txt, run.log and build-environment.txt. Frame interval = time between consecutive frame starts, work = CPU-side time before present, present = time spent in the present call. None of these are GPU completion timestamps or physical input-to-display latency. Input event age = SDL monotonic now minus SDL event timestamp, and is not end-to-end latency. Captures are bounded and dropped rows are counted. For controlled FPS runs leave the animation and rendering settings unchanged; use separate captures for each setting. Idle summaries are not comparable to continuous-animation FPS.
 
@@ -73,32 +85,33 @@ tar -czf P1-R01-results.tar.gz benchmark-output reports/P1/R01 build.log test.lo
 
 ## 5. Architecture
 
-- crates/core: input edges, time-based visual envelope and pure position function; future judgment core.
-- crates/app: SDL3 event pump, egui integration, game renderer, capture tools.
-- crates/media and crates/content: empty reserved crates, no extra native dependencies.
-- docs: the three confirmed design documents, copied without edits.
+- `quatrill-core` (`crates/core`): native chart, input, deterministic judgment, Wife3 and autoplay.
+- `quatrill-content` (`crates/content`): RSSP adapter, timing, MinaCalc and chartcheck.
+- `quatrill-media` (`crates/media`): CPAL audio clock, mixer and FFmpeg process decoding.
+- `quatrill-app` (`crates/app`): SDL3 event pump, egui, rendering, gameplay and capture tools.
+- `docs`: confirmed feature scope, technical stack and roadmap.
 
-The egui adapter owns one Canvas; the game draws into the public Painter canvas, then egui paints and one present happens. The only SDL FFI calls in our main module concern VSync, text input, monotonic ticks and explicit texture destruction (adapter uses unsafe_textures). Rendering uses absolute demo time rather than frame increments; this is NOT the authoritative production audio clock.
+The egui adapter owns one Canvas; the game draws into the public Painter canvas, then egui paints and one present happens. The only SDL FFI calls in our main module concern VSync, text input, monotonic ticks and explicit texture destruction (adapter uses unsafe_textures). The standalone render lab uses absolute demo time; real gameplay uses the CPAL-backed audio clock rather than frame increments.
 
 API references: https://docs.rs/egui-sdl3/0.4.0/egui_sdl3/ ; https://docs.rs/sdl3/0.18.4/sdl3/ ; https://wiki.libsdl.org/SDL3/SDL_SetRenderVSync ; https://wiki.libsdl.org/SDL3/SDL_GetTicksNS .
 
 ## P1-R02 Audio Lab
 
-See [R02 test protocol](reports/P1/R02/report.md). Install FFmpeg and CPAL Linux build dependencies, then `cargo run --release -p rhythm-app -- --audio` or `--music /path/song.ogg`. `--buffer 128` is an optional device buffer request. R01 remains available without audio flags.
+See [R02 test protocol](reports/P1/R02/report.md). Install FFmpeg and CPAL Linux build dependencies, then `cargo run --release -p quatrill-app -- --audio` or `--music /path/song.ogg`. `--buffer 128` is an optional device buffer request. R01 remains available without audio flags.
 
 ## P1-R04: real gameplay and scoring
 
-See `reports/P1/R04/report.md` for implementation and initial validation. Use `cargo run --release -p rhythm-app -- --simfile /path/to/chart.sm --chart 0 --buffer 128` for gameplay. DFJK judges notes, F2 retries, F1 switches input mode, Esc quits in game mode. `--rate` fixes rate for an attempt, `--capture DIR` exports judgment/input/score logs on exit. The audio and render labs remain available without a simfile. R04 is source delivery pending compile and local gameplay validation.
+See `reports/P1/R04/report.md` for implementation and initial validation. Use `cargo run --release -p quatrill-app -- --simfile /path/to/chart.sm --chart 0 --buffer 128` for gameplay. DFJK judges notes, F2 retries, F1 switches input mode, Esc quits in game mode. `--rate` fixes rate for an attempt, `--capture DIR` exports judgment/input/score logs on exit. The audio and render labs remain available without a simfile. R04 was compiled and a complete manual gameplay session was validated locally; full parity is pending.
 
 ## P1-R05: chart difficulty (MinaCalc v527)
 
-See [R05 report](reports/P1/R05/report.md). Install a C++20 compiler, Git, clang and libclang (`sudo apt install build-essential git clang libclang-dev`). Cargo uses exact crates.io releases `minacalc-rs` and `minacalc-sys` 527.1.0. Run `cargo build --workspace` to resolve/update the existing lockfile, then `cargo test --workspace`. Reference repositories are not build dependencies.
+See [R05 report](reports/P1/R05/report.md). Install a C++20 compiler, Git, clang and libclang (`sudo apt install build-essential git clang libclang-dev`). Cargo uses exact crates.io releases `minacalc-rs` and `minacalc-sys` 527.1.0. Run `cargo build --workspace --locked`, then `cargo test --workspace --locked`. Reference repositories are not build dependencies.
 
 ```sh
-cargo run --release -p rhythm-content --bin chartcheck -- msd /path/to/chart.sm 0 all
-cargo run --release -p rhythm-content --bin chartcheck -- msd /path/to/chart.sm 0 1.05
-cargo run --release -p rhythm-content --bin chartcheck -- msd-rows /path/to/chart.sm 0
-cargo run --release -p rhythm-content --bin chartcheck -- scan-msd /path/to/Songs 50
+cargo run --release -p quatrill-content --bin chartcheck -- msd /path/to/chart.sm 0 all
+cargo run --release -p quatrill-content --bin chartcheck -- msd /path/to/chart.sm 0 1.05
+cargo run --release -p quatrill-content --bin chartcheck -- msd-rows /path/to/chart.sm 0
+cargo run --release -p quatrill-content --bin chartcheck -- scan-msd /path/to/Songs 50
 ```
 
 Gameplay shows MSD at its fixed music rate, with an expandable breakdown of eight skillsets. Calculation happens before SDL/audio startup and is not performed in the game loop; errors are displayed as unavailable, not a gameplay blocker. Ratings at standard tenths are calculated once per load, with Etterna-style interpolation/extrapolation for other rates. Persistent library caching and large-scale parity testing are deferred. No hit-feedback, scoring-window or mixing changes in this round.
@@ -106,10 +119,10 @@ Gameplay shows MSD at its fixed music rate, with an expandable breakdown of eigh
 ## P1-R06: Engine integration
 
 ```sh
-cargo run --release -p rhythm-app -- --simfile "$SM_FILE" --chart 0 --buffer 128
-cargo run --release -p rhythm-app -- --simfile "$SM_FILE" --chart 0 --autoplay --xmod 2.0
-cargo run --release -p rhythm-app -- --simfile "$SM_FILE" --chart 0 --offset-ms 20
-cargo run --release -p rhythm-content --bin chartcheck -- auto "$SM_FILE" 0 1.0
+cargo run --release -p quatrill-app -- --simfile "$SM_FILE" --chart 0 --buffer 128
+cargo run --release -p quatrill-app -- --simfile "$SM_FILE" --chart 0 --autoplay --xmod 2.0
+cargo run --release -p quatrill-app -- --simfile "$SM_FILE" --chart 0 --offset-ms 20
+cargo run --release -p quatrill-content --bin chartcheck -- auto "$SM_FILE" 0 1.0
 bash tools/phase1-check.sh "$HOME/.local/share/etterna/Songs" 500
 ```
 

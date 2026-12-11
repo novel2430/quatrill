@@ -1,4 +1,4 @@
-# StepMania-like 4K 音游 — Technical Stack Report
+# Quatrill — Technical Stack Report
 
 - **版本**：v0.4
 - **日期**：2026-12-11
@@ -53,7 +53,7 @@
 
 ```mermaid
 flowchart TD
-    UI[Application / egui / Vim Navigation] --> CORE[Rhythm Core]
+    UI[Application / egui / Vim Navigation] --> CORE[Quatrill Core]
     UI --> CONTENT[Content Engine]
     UI --> MEDIA[Media Engine]
     UI --> RENDER[Presentation]
@@ -74,7 +74,7 @@ flowchart TD
 
 | 模块 | 职责 | 边界 |
 | --- | --- | --- |
-| Rhythm Core | Chart、Timing、Judgment、Wife3、Session、Replay | 不依赖 SDL3、CPAL、egui、FFmpeg 或 SQLite |
+| Quatrill Core | Chart、Timing、Judgment、Wife3、Session、Replay | 不依赖 SDL3、CPAL、egui、FFmpeg 或 SQLite |
 | Content Engine | 曲包扫描、解析适配、缓存、MinaCalc、搜索 | 不负责游戏实时判定与渲染 |
 | Media Engine | 音讯输出、混音、时钟、音讯及影片解码 | FFmpeg 只提供解码；CPAL 负责输出 |
 | Presentation | NoteField、HUD、打击特效、影片纹理、egui | 不修改判定结果、不提供独立歌曲时钟 |
@@ -223,7 +223,7 @@ FFmpeg 负责文件解码和格式转换；播放时序、混音与同步由 Med
 
 ### 7.1 复用策略
 
-优先尝试 `rssp`，只复用所需的 Simfile 解析、Metadata 与 Timing 提取能力，不引入无关的 ITG 足部分析、Course 系统或统计图生成等产品功能。若无法通过现有公开 API 提取完整数据，可评估抽取解析子模块或编写自己的 Parser；这不影响 Rhythm Core 接口。
+优先尝试 `rssp`，只复用所需的 Simfile 解析、Metadata 与 Timing 提取能力，不引入无关的 ITG 足部分析、Course 系统或统计图生成等产品功能。若无法通过现有公开 API 提取完整数据，可评估抽取解析子模块或编写自己的 Parser；这不影响 Quatrill Core 接口。
 
 ```text
 Etterna Songs directory
@@ -356,14 +356,14 @@ Replay 记录精确按键事件、谱面内容标识、倍率、Offset、判定�
 
 核心判定应尽量确定性：相同编译谱面、时间戳、规则及输入序列得到一致结果。引擎更新或谱面修改时须能识别不兼容 Replay，不静默改写原成绩。
 
-建议遵循 XDG Base Directory（`rhythm` 为临时项目名）：
+建议遵循 XDG Base Directory（`quatrill` 为正式项目名）：
 
 ```text
-~/.config/rhythm/config.toml
-~/.config/rhythm/keymap.toml
-~/.local/share/rhythm/scores.db
-~/.local/share/rhythm/replays/
-~/.cache/rhythm/library.db
+~/.config/quatrill/config.toml
+~/.config/quatrill/keymap.toml
+~/.local/share/quatrill/scores.db
+~/.local/share/quatrill/replays/
+~/.cache/quatrill/library.db
 ```
 
 TOML 用于可读配置，SQLite 用于结构化持久化。需要设置默认值、重置、迁移和错误诊断；不修改 Etterna 原有设置及用户数据。
@@ -373,7 +373,7 @@ TOML 用于可读配置，SQLite 用于结构化持久化。需要设置默认�
 采用适度拆分的 Cargo Workspace，不为每个小功能单独创建 crate：
 
 ```text
-rhythm/
+quatrill/
 ├── Cargo.toml
 ├── Cargo.lock
 ├── crates/

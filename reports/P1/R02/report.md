@@ -6,7 +6,7 @@ Status: implementation candidate, pending local build and device tests. B v0.1 /
 
 On Debian: `sudo apt install ffmpeg libasound2-dev libpulse-dev libpipewire-0.3-dev libclang-dev clang pkg-config`. CPAL 0.18.2 uses native PipeWire and PulseAudio features with ALSA available. SDL3 remains window/render/input only.
 
-`cargo build --workspace` and `cargo test --workspace`; use `cargo run --release -p rhythm-app -- --audio` for a continuous 120 BPM metronome. `--music /path/file.ogg` predecodes a real song, `--buffer 128` requests (not guarantees) a callback buffer size, `--rate 0.8` sets initial speed. Without audio flags R01 behavior remains. DFJK triggers test SFX, F1 enables UI text. Audio Lab has pause/restart, rate, independent music and sound volume, and three synthesized effects. Synthetic animation uses estimated song position; it is not a true chart yet. End-of-file freezes song clock; restart to replay. Pause is music-only, so SFX still works. The button tracks requested state, not EOF confirmation.
+`cargo build --workspace` and `cargo test --workspace`; use `cargo run --release -p quatrill-app -- --audio` for a continuous 120 BPM metronome. `--music /path/file.ogg` predecodes a real song, `--buffer 128` requests (not guarantees) a callback buffer size, `--rate 0.8` sets initial speed. Without audio flags R01 behavior remains. DFJK triggers test SFX, F1 enables UI text. Audio Lab has pause/restart, rate, independent music and sound volume, and three synthesized effects. Synthetic animation uses estimated song position; it is not a true chart yet. End-of-file freezes song clock; restart to replay. Pause is music-only, so SFX still works. The button tracks requested state, not EOF confirmation.
 
 ## Implementation and limitations
 

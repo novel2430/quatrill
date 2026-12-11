@@ -1,7 +1,7 @@
 //! Headless chart inspection and corpus validation. No SDL or audio device required.
-use rhythm_content::{Simfile, difficulty::{Calculator, RATES, SKILLSETS, serialize_chart, CALC_VERSION, SERIALIZATION_VERSION}};
+use quatrill_content::{Simfile, difficulty::{Calculator, RATES, SKILLSETS, serialize_chart, CALC_VERSION, SERIALIZATION_VERSION}};
 use std::path::{Path,PathBuf};
-use rhythm_core::autoplay;
+use quatrill_core::autoplay;
 fn scan(dir:&Path,paths:&mut Vec<PathBuf>)->Result<(),String>{
     for e in std::fs::read_dir(dir).map_err(|e|format!("{}: {e}",dir.display()))? {
         let e=e.map_err(|e|e.to_string())?; let ty=e.file_type().map_err(|e|e.to_string())?;
@@ -17,7 +17,7 @@ fn auto_rate(arg:Option<std::ffi::OsString>)->Result<f64,String>{
     let rate=arg.map(|x|x.to_string_lossy().parse::<f64>().map_err(|_|"invalid rate")).transpose()?.unwrap_or(1.0);
     if !rate.is_finite() || !(0.5..=2.0).contains(&rate){return Err("rate must be 0.5..2.0".into());}Ok(rate)
 }
-fn auto_line(c:&rhythm_content::LoadedChart,rate:f64)->Result<(String,bool),String>{
+fn auto_line(c:&quatrill_content::LoadedChart,rate:f64)->Result<(String,bool),String>{
     let e=autoplay::check(&c.chart,rate)?;
     let s=&e.score;
     let perfect=s.total_heads>0 && s.counts[0]==s.total_heads && s.dropped==0 && s.mines_hit==0 && (s.final_accuracy()-100.0).abs()<1e-7;

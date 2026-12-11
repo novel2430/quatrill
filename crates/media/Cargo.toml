@@ -1,5 +1,5 @@
 [package]
-name = "rhythm-media"
+name = "quatrill-media"
 version.workspace = true
 edition.workspace = true
 

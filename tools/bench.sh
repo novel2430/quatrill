@@ -11,12 +11,12 @@ case "$mode" in vsync|no-vsync|idle) ;; *) echo 'mode: vsync|no-vsync|idle' >&2;
 out="benchmark-output/r01-${backend}-${fps}-${mode}-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$out"
 # Feature flags can be set by building separately; default is bundled SDL.
-cargo build --release -p rhythm-app
+cargo build --release -p quatrill-app
 args=(--fps "$fps" --seconds "$seconds" --capture "$out")
 [[ $mode != no-vsync ]] || args+=(--no-vsync)
 [[ $mode != idle ]] || args+=(--idle)
-{ uname -a; rustc -Vv; cargo -V; printf 'SDL_VIDEODRIVER=%s\n' "$backend"; ldd target/release/rhythm; } > "$out/build-environment.txt"
+{ uname -a; rustc -Vv; cargo -V; printf 'SDL_VIDEODRIVER=%s\n' "$backend"; ldd target/release/quatrill; } > "$out/build-environment.txt"
 if [[ $backend != auto ]]; then export SDL_VIDEO_DRIVER="$backend" SDL_VIDEODRIVER="$backend"; fi
-./target/release/rhythm "${args[@]}" 2>&1 | tee "$out/run.log"
+./target/release/quatrill "${args[@]}" 2>&1 | tee "$out/run.log"
 python3 tools/summarize.py "$out"
 printf 'Results: %s\n' "$out"

@@ -5,9 +5,9 @@ mod scroll;
 
 use egui_sdl3::{EguiCanvas, egui, sdl3};
 use sdl3::{event::{Event, WindowEvent}, keyboard::Scancode, render::FRect};
-use rhythm_core::{LaneState, pulse};
-use rhythm_content::{Simfile, difficulty::{Calculator, SKILLSETS}};
-use rhythm_media::{Audio, Command, Snapshot, Source};
+use quatrill_core::{LaneState, pulse};
+use quatrill_content::{Simfile, difficulty::{Calculator, SKILLSETS}};
+use quatrill_media::{Audio, Command, Snapshot, Source};
 use metrics::{Frame, Metrics};
 use render::{Settings, Style};
 use std::{path::PathBuf, time::{Duration, Instant}};
@@ -18,7 +18,7 @@ fn parse_args() -> Result<Option<Args>, String> {
     let mut a=Args::default(); let mut it=std::env::args().skip(1);
     while let Some(arg)=it.next() {
         match arg.as_str() {
-            "--help" | "-h" => { println!("rhythm [--capture DIR] [--seconds N] [--fps N] [--no-vsync] [--idle] [--audio | --music FILE] [--buffer FRAMES] [--rate N] [--simfile FILE --chart N | --simfile FILE --list-charts] [--autoplay] [--offset-ms N] [--xmod N] [--exit-on-complete]\nF1 switches UI/game input; F2 retries; F3 pauses/resumes; DFJK lanes; Escape quits."); return Ok(None); }
+            "--help" | "-h" => { println!("quatrill [--capture DIR] [--seconds N] [--fps N] [--no-vsync] [--idle] [--audio | --music FILE] [--buffer FRAMES] [--rate N] [--simfile FILE --chart N | --simfile FILE --list-charts] [--autoplay] [--offset-ms N] [--xmod N] [--exit-on-complete]\nF1 switches UI/game input; F2 retries; F3 pauses/resumes; DFJK lanes; Escape quits."); return Ok(None); }
             "--capture" => a.capture=Some(it.next().ok_or("missing capture directory")?.into()),
             "--seconds" => { let v=it.next().ok_or("missing seconds")?.parse::<f64>().map_err(|_|"invalid seconds")?; if !v.is_finite() || v<=0.0 || v>3600.0 {return Err("seconds must be in (0, 3600]".into());} a.seconds=Some(v); }
             "--fps" => { let v=it.next().ok_or("missing fps")?.parse::<u32>().map_err(|_|"invalid fps")?; if v>1000 {return Err("fps must be 0 (unlimited) or 1–1000".into());} a.fps=Some(v); }
@@ -120,7 +120,7 @@ fn run(mut args: Args) -> Result<(),String> {
     }
     let sdl=sdl3::init().map_err(|e|e.to_string())?;
     let video=sdl.video().map_err(|e|e.to_string())?;
-    let window=video.window("Rhythm | P1-R06 Gameplay",1200,760)
+    let window=video.window("Quatrill | P1-R06 Gameplay",1200,760)
         .position_centered().resizable().high_pixel_density().build().map_err(|e|e.to_string())?;
     let mut g=EguiCanvas::new(window);
     let mut events=sdl.event_pump().map_err(|e|e.to_string())?;
@@ -132,7 +132,7 @@ fn run(mut args: Args) -> Result<(),String> {
     let mut vsync_status=match set_vsync(&mut g,settings.vsync) {Ok(())=>format!("requested {}: accepted",settings.vsync),Err(e)=>format!("request failed: {e}")};
     let renderer=g.painter.canvas.renderer_name.clone();
     let driver=video.current_video_driver().to_string();
-    println!("P1-R06 | video={driver} renderer={renderer} | {vsync_status}");
+    println!("Quatrill | P1-R06 | video={driver} renderer={renderer} | {vsync_status}");
     // Texture test: build once on exactly the same SDL renderer used by egui.
     let creator=g.painter.canvas.texture_creator();
     let mut native_texture=creator.create_texture_streaming(sdl3::pixels::PixelFormat::RGBA32,64,64).map_err(|e|e.to_string())?;
@@ -340,5 +340,5 @@ static LOGGER: StderrLogger=StderrLogger;
 fn main() {
     let _=log::set_logger(&LOGGER); log::set_max_level(log::LevelFilter::Warn);
     let result=parse_args().and_then(|a|match a {Some(a)=>run(a),None=>Ok(())});
-    if let Err(e)=result {eprintln!("rhythm: {e}");std::process::exit(1);}
+    if let Err(e)=result {eprintln!("quatrill: {e}");std::process::exit(1);}
 }

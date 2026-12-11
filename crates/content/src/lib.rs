@@ -1,7 +1,7 @@
 //! Adapter from RSSP's parser/timing/event APIs to the game's native chart.
 pub mod difficulty;
 use std::path::{Path, PathBuf};
-use rhythm_core::chart::{CompiledChart, Note, NoteKind};
+use quatrill_core::chart::{CompiledChart, Note, NoteKind};
 use rssp_core::{parse::{self, ParsedSimfileData, ParsedChartEntry}, stats::{self, ChartNoteType}, timing::{self, TimingData}};
 
 #[derive(Debug, Clone)]

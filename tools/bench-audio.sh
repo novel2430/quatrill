@@ -10,7 +10,7 @@ args=(--audio --seconds "$seconds" --capture "$out" --fps 144 --no-vsync)
 if [[ $buffer != default ]]; then args+=(--buffer "$buffer"); fi
 if [[ $# -ge 3 ]]; then args+=(--music "$3"); fi
 { uname -a; rustc -V; cargo -V; ffmpeg -version | sed -n '1p'; git rev-parse HEAD; } > "$out/build-environment.txt"
-cargo build --release -p rhythm-app 2>&1 | tee "$out/build.log"
-./target/release/rhythm "${args[@]}" 2>&1 | tee "$out/run.log"
+cargo build --release -p quatrill-app 2>&1 | tee "$out/build.log"
+./target/release/quatrill "${args[@]}" 2>&1 | tee "$out/run.log"
 python3 tools/summarize-audio.py "$out" | tee "$out/audio-summary.json"
 echo "Results: $out"

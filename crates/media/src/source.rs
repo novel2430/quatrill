@@ -83,7 +83,7 @@ mod tests {
     #[test]
     #[ignore = "requires installed FFmpeg"]
     fn ffmpeg_fixture() {
-        let p = std::env::temp_dir().join(format!("rhythm-r02-{}.wav", std::process::id()));
+        let p = std::env::temp_dir().join(format!("quatrill-r02-{}.wav", std::process::id()));
         let status = Command::new("ffmpeg").args(["-nostdin","-v","error","-y","-f","lavfi","-i","sine=frequency=440:sample_rate=44100:duration=0.25"]).arg(&p).status().unwrap();
         assert!(status.success());
         let decoded = Source::decode(&p);

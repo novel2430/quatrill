@@ -4,7 +4,7 @@ Status: source delivery, native calculator smoke/parity tests passed; Rust compi
 
 ## Decisions
 - Pin registry versions `minacalc-rs = =527.1.0`, `minacalc-sys = =527.1.0`. The uploaded reference source has the same version; the published package has not been byte-for-byte compared to the ZIP. Cargo.lock is intentionally updated by Cargo locally, not fabricated. Native code is built with C++20, bindgen/libclang and Git by the upstream build script. No changes to RSSP vendor or runtime audio/render/judgment behavior. Remove the old Mixer constructor dead-code warning by compiling it only in tests.
-- Implement `difficulty` in rhythm-content, independent of SDL/CPAL; use one calculator per calling thread, reuse it in headless corpus scan. No FFI on realtime threads. `Calculator::new` checks actual algorithm version 527.
+- Implement `difficulty` in quatrill-content, independent of SDL/CPAL; use one calculator per calling thread, reuse it in headless corpus scan. No FFI on realtime threads. `Calculator::new` checks actual algorithm version 527.
 - `NoteData::SerializeNoteData2` and `TapNote::IsNote`: take judgable nonempty rows (including non-tap-only rows as possible time origin), build one mask per row, only Tap/Hold/Roll heads included. Do not include tails, mines, lifts, explicit fakes or nonjudgable notes as mask bits. Use RSSP timing directly, cast elapsed time to f32 before subtraction as Etterna does; never preapply rate. Distinct rows with non-increasing float times return unavailable instead of merging. Exact original nonempty row preservation (e.g. auto keysounds) and float timing parity are not established.
 - `Steps::GetMSD`: use the native table of 14 rates 0.7 through 2.0, all 8 skillsets; interpolate between tenths, extrapolate below 0.7/above 2.0 by Etterna's rule. Standard MSD solver goal 0.93. No SSR calculation.
 - For future cache: chart content/identity, timing, MinaCalc version, serialization version (1), config/defaults. Persistent cache belongs to Phase 2. Native all-zero scores (short chart or internal skip) are retained and counted separately; zero does not certify a valid rating on a dense/pathological chart.
@@ -17,7 +17,7 @@ Status: source delivery, native calculator smoke/parity tests passed; Rust compi
 - No Rust toolchain in this environment; compile/test and UI still pending. The native probe is not a substitute for Rust FFI validation.
 
 ## Local initial validation
-- [ ] `cargo test -p rhythm-content` passes (row serialization, time origin, chord grouping, invalid timing, rates, native golden, reuse).
+- [ ] `cargo test -p quatrill-content` passes (row serialization, time origin, chord grouping, invalid timing, rates, native golden, reuse).
 - [ ] `cargo build --workspace && cargo test --workspace`.
 - [ ] `chartcheck msd "$SM_FILE" 0 all` prints 14 rows and 8 finite values.
 - [ ] `chartcheck msd-rows "$SM_FILE" 0 > msd-rows.tsv`.

@@ -1,4 +1,4 @@
-# StepMania-like 4K 音游 — Development Roadmap
+# Quatrill — Development Roadmap
 
 - 版本：v0.1
 - 日期：2026-12-11
@@ -99,7 +99,7 @@ flowchart TD
 - [ ] 独立于渲染 FPS 的事件推进与判定；建立可确定性重放的事件模型。
 - [ ] 对照 Etterna 的函数测试向量、判定事件及固定输入序列；测试倍率下的时间窗口。
 
-**交付：** 可 headless 测试的 Rhythm Core、判定日志及 Wife3 对照结果。
+**交付：** 可 headless 测试的 Quatrill Core、判定日志及 Wife3 对照结果。
 
 **验收：** Wife3 测试向量在约定浮点容差内与参考实现一致；相同谱面、设置与输入时间戳在不同 FPS 下产生一致的判定和分数。单独记录完整评分语义的任何差异。
 

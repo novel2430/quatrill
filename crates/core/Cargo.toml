@@ -1,4 +1,4 @@
 [package]
-name = "rhythm-core"
+name = "quatrill-core"
 version.workspace = true
 edition.workspace = true

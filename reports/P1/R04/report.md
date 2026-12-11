@@ -12,10 +12,10 @@ Base: user-supplied committed R03 archive (`rhythm-current(1).zip`). No new Carg
 ## Verify locally
 
 ```bash
-cargo test -p rhythm-core
+cargo test -p quatrill-core
 cargo test --workspace
-cargo build --release -p rhythm-app
-cargo run --release -p rhythm-app -- --simfile /path/to/chart.sm --chart 0 --buffer 128 --capture benchmark-output/r04-play
+cargo build --release -p quatrill-app
+cargo run --release -p quatrill-app -- --simfile /path/to/chart.sm --chart 0 --buffer 128 --capture benchmark-output/r04-play
 ```
 
 - [ ] Compile and unit tests pass; core tests cover reference curve vectors, inclusive windows, rate, chords, missed holds, mine, lift, roll, fake and advancement determinism.

@@ -1,5 +1,5 @@
-use rhythm_core::{autoplay::AutoPlayer,chart::CompiledChart,judgment::{Edge,Engine,Judgment}};
-use rhythm_media::Audio;
+use quatrill_core::{autoplay::AutoPlayer,chart::CompiledChart,judgment::{Edge,Engine,Judgment}};
+use quatrill_media::Audio;
 use std::{io::Write,path::Path};
 
 pub struct Game<'a> {

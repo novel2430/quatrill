@@ -1,6 +1,6 @@
 //! X-style rendering index. Coordinates come from RSSP SCROLLS; no assumption
 //! that displayed beat is monotonic (negative ratios and reversals are legal).
-use rhythm_content::LoadedChart;
+use quatrill_content::LoadedChart;
 
 pub struct ScrollIndex {
     pub positions: Vec<(f64,f64)>,

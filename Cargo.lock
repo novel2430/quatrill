@@ -1145,6 +1145,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "quatrill-app"
+version = "0.0.1"
+dependencies = [
+ "egui-sdl3",
+ "log",
+ "quatrill-content",
+ "quatrill-core",
+ "quatrill-media",
+ "sdl3",
+]
+
+[[package]]
+name = "quatrill-content"
+version = "0.0.1"
+dependencies = [
+ "minacalc-rs",
+ "minacalc-sys",
+ "quatrill-core",
+ "rssp-core",
+]
+
+[[package]]
+name = "quatrill-core"
+version = "0.0.1"
+
+[[package]]
+name = "quatrill-media"
+version = "0.0.1"
+dependencies = [
+ "cpal",
+ "crossbeam-queue",
+]
+
+[[package]]
 name = "quote"
 version = "1.0.47"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1206,40 +1240,6 @@ name = "regex-syntax"
 version = "0.8.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d902046e6a28a1e4c3cab97258a0ce11e994903f01c2d97a9447a0b3df85f4f6"
-
-[[package]]
-name = "rhythm-app"
-version = "0.0.1"
-dependencies = [
- "egui-sdl3",
- "log",
- "rhythm-content",
- "rhythm-core",
- "rhythm-media",
- "sdl3",
-]
-
-[[package]]
-name = "rhythm-content"
-version = "0.0.1"
-dependencies = [
- "minacalc-rs",
- "minacalc-sys",
- "rhythm-core",
- "rssp-core",
-]
-
-[[package]]
-name = "rhythm-core"
-version = "0.0.1"
-
-[[package]]
-name = "rhythm-media"
-version = "0.0.1"
-dependencies = [
- "cpal",
- "crossbeam-queue",
-]
 
 [[package]]
 name = "rpkg-config"

@@ -1,7 +1,7 @@
 //! Etterna-style MSD calculation. No SDL or audio device, and no work in the game loop.
 use crate::LoadedChart;
 use minacalc_rs::{Calc, CalcMode, Note as CalcNote, SkillsetScores};
-use rhythm_core::chart::{CompiledChart, NoteKind};
+use quatrill_core::chart::{CompiledChart, NoteKind};
 use std::collections::BTreeMap;
 
 pub const CALC_VERSION: i32 = 527;
@@ -108,7 +108,7 @@ impl Calculator {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rhythm_core::chart::Note;
+    use quatrill_core::chart::Note;
     fn n(row:i32, lane:u8, kind:NoteKind, judgable:bool)->Note {
         Note { row, lane, kind, hit_us:i64::from(row)*1000, tail_row:None, end_us:None, judgable, keysound_index:None }
     }

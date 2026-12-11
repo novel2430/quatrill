@@ -13,10 +13,10 @@ Status: source delivery; compile and runtime validation pending. R02 long-run te
 ```sh
 cargo build --workspace
 cargo test --workspace
-cargo run --release -p rhythm-content --bin chartcheck -- list /path/chart.sm
-cargo run --release -p rhythm-content --bin chartcheck -- dump /path/chart.sm 0
-cargo run --release -p rhythm-app -- --simfile /path/chart.sm --chart 0 --buffer 128
-cargo run --release -p rhythm-content --bin chartcheck -- scan /path/Songs 500 > r03-scan.tsv 2> r03-scan.log
+cargo run --release -p quatrill-content --bin chartcheck -- list /path/chart.sm
+cargo run --release -p quatrill-content --bin chartcheck -- dump /path/chart.sm 0
+cargo run --release -p quatrill-app -- --simfile /path/chart.sm --chart 0 --buffer 128
+cargo run --release -p quatrill-content --bin chartcheck -- scan /path/Songs 500 > r03-scan.tsv 2> r03-scan.log
 ```
 Indices are zero-based among dance-single charts only. Scan limit is files, not charts; .sm and .ssc count separately. Output includes failure details on stderr. Corpus scanner does not open audio files or verify audio assets.
 

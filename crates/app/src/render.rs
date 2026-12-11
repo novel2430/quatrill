@@ -1,7 +1,7 @@
 use egui_sdl3::sdl3::{pixels::Color, rect::Rect, render::{BlendMode, Canvas, FRect}, video::Window};
-use rhythm_content::LoadedChart;
+use quatrill_content::LoadedChart;
 use crate::scroll::ScrollIndex;
-use rhythm_core::{LaneState, note_y, pulse, chart::NoteKind, judgment::{Engine,State}};
+use quatrill_core::{LaneState, note_y, pulse, chart::NoteKind, judgment::{Engine,State}};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Style { Arrow, Circle, Block }
