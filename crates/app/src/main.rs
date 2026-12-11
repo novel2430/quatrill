@@ -4,22 +4,27 @@ mod render;
 use egui_sdl3::{EguiCanvas, egui, sdl3};
 use sdl3::{event::{Event, WindowEvent}, keyboard::Scancode, render::FRect};
 use rhythm_core::{LaneState, pulse};
+use rhythm_media::{Audio, Command, Snapshot, Source};
 use metrics::{Frame, Metrics};
 use render::{Settings, Style};
 use std::{path::PathBuf, time::{Duration, Instant}};
 
 #[derive(Debug, Default)]
-struct Args { capture: Option<PathBuf>, seconds: Option<f64>, fps: Option<u32>, vsync_off: bool, idle: bool }
+struct Args { capture: Option<PathBuf>, seconds: Option<f64>, fps: Option<u32>, vsync_off: bool, idle: bool, audio: bool, music: Option<PathBuf>, buffer: Option<u32>, rate: Option<f64> }
 fn parse_args() -> Result<Option<Args>, String> {
     let mut a=Args::default(); let mut it=std::env::args().skip(1);
     while let Some(arg)=it.next() {
         match arg.as_str() {
-            "--help" | "-h" => { println!("rhythm [--capture DIR] [--seconds N] [--fps N] [--no-vsync] [--idle]\nF1 switches UI/game input; DFJK test lanes; Escape quits."); return Ok(None); }
+            "--help" | "-h" => { println!("rhythm [--capture DIR] [--seconds N] [--fps N] [--no-vsync] [--idle] [--audio | --music FILE] [--buffer FRAMES] [--rate N]\nF1 switches UI/game input; DFJK test lanes; Escape quits."); return Ok(None); }
             "--capture" => a.capture=Some(it.next().ok_or("missing capture directory")?.into()),
             "--seconds" => { let v=it.next().ok_or("missing seconds")?.parse::<f64>().map_err(|_|"invalid seconds")?; if !v.is_finite() || v<=0.0 || v>3600.0 {return Err("seconds must be in (0, 3600]".into());} a.seconds=Some(v); }
             "--fps" => { let v=it.next().ok_or("missing fps")?.parse::<u32>().map_err(|_|"invalid fps")?; if v>1000 {return Err("fps must be 0 (unlimited) or 1–1000".into());} a.fps=Some(v); }
             "--no-vsync" => a.vsync_off=true,
             "--idle" => a.idle=true,
+            "--audio" => a.audio=true,
+            "--music" => { a.music=Some(it.next().ok_or("missing music path")?.into()); a.audio=true; }
+            "--buffer" => { let n=it.next().ok_or("missing buffer size")?.parse::<u32>().map_err(|_|"invalid buffer")?; if !(32..=8192).contains(&n) { return Err("buffer must be 32..8192".into()); } a.buffer=Some(n); a.audio=true; }
+            "--rate" => { let r=it.next().ok_or("missing rate")?.parse::<f64>().map_err(|_|"invalid rate")?; if !r.is_finite() || !(0.5..=2.0).contains(&r) {return Err("rate must be 0.5..2.0".into());} a.rate=Some(r); a.audio=true; }
             _ => return Err(format!("unknown argument: {arg}")),
         }
     }
@@ -42,7 +47,7 @@ fn set_vsync(g:&mut EguiCanvas,on:bool) -> Result<(),String> {
 #[derive(Default)]
 struct Input { lanes: LaneState, ui_mode: bool, last_age_ms: Option<f64>, quit: bool }
 impl Input {
-    fn event(&mut self, e: Event, g:&mut EguiCanvas, m:&mut Metrics, capture:bool) {
+    fn event(&mut self, e: Event, g:&mut EguiCanvas, m:&mut Metrics, capture:bool, audio: Option<&Audio>) {
         let received=ticks_ns();
         match &e {
             Event::Quit{..} | Event::Window{win_event:WindowEvent::CloseRequested,..} => {self.quit=true; return;}
@@ -54,6 +59,7 @@ impl Input {
                     if !*repeat && self.lanes.press(lane,*timestamp) {
                         self.last_age_ms=received.checked_sub(*timestamp).map(|ns|ns as f64/1e6);
                         m.input(*timestamp,received,lane,true,capture);
+                        if let Some(a)=audio { a.send(Command::Hit {event_ns:*timestamp,lane}); }
                     }
                     return; // DFJK never reaches egui in gameplay input mode.
                 }
@@ -75,7 +81,7 @@ impl Input {
 fn run(args: Args) -> Result<(),String> {
     let sdl=sdl3::init().map_err(|e|e.to_string())?;
     let video=sdl.video().map_err(|e|e.to_string())?;
-    let window=video.window("Rhythm | P1-R01 Rendering Foundation",1200,760)
+    let window=video.window("Rhythm | P1-R02 Audio Foundation",1200,760)
         .position_centered().resizable().high_pixel_density().build().map_err(|e|e.to_string())?;
     let mut g=EguiCanvas::new(window);
     let mut events=sdl.event_pump().map_err(|e|e.to_string())?;
@@ -101,6 +107,18 @@ fn run(args: Args) -> Result<(),String> {
     let mut text_input_active=false;
     let mut metrics=Metrics::default();
     let capture=args.capture.is_some();
+    let mut audio = if args.audio {
+        let source = match &args.music { Some(path) => Source::decode(path)?, None => Source::Metronome };
+        let a = Audio::open(source,args.buffer,args.rate.unwrap_or(1.0),ticks_ns,args.capture.as_deref())?;
+        println!("Audio: {} | duration={:?}", a.description, a.duration);
+        Some(a)
+    } else { None };
+    let mut audio_snapshot=Snapshot::default();
+    let mut audio_rate=args.rate.unwrap_or(1.0);
+    let mut music_volume=0.75_f32;
+    let mut hit_volume=0.35_f32;
+    let mut sound=1_usize;
+    let mut playing=true;
     let started=Instant::now();
     let mut last_frame:Option<Instant>=None;
     let mut sim_seconds=0.0_f64;
@@ -113,21 +131,27 @@ fn run(args: Args) -> Result<(),String> {
     let mut result=Ok(());
     while !input.quit {
         if args.seconds.is_some_and(|s|started.elapsed().as_secs_f64()>=s) {break;}
+        if let Some(a)=audio.as_mut() {
+            match a.poll(ticks_ns()) { Ok(s)=>audio_snapshot=s, Err(e)=>{result=Err(e);break;} }
+        }
         // When idle, block waiting for OS events or egui's scheduled repaint.
         let pulse_active=input.lanes.0.iter().any(|l|pulse(ticks_ns(),l.last_press_ns,125.0)>0.0);
         if !settings.animate && !pulse_active && !redraw && Instant::now()<next_repaint {
             let timeout=next_repaint.saturating_duration_since(Instant::now()).min(Duration::from_millis(200));
-            if let Some(e)=events.wait_event_timeout(timeout) { input.event(e,&mut g,&mut metrics,capture); redraw=true; }
+            if let Some(e)=events.wait_event_timeout(timeout) { input.event(e,&mut g,&mut metrics,capture,audio.as_ref()); redraw=true; }
             last_frame=None;
             continue;
         }
         let frame_start=Instant::now();
-        for e in events.poll_iter() {input.event(e,&mut g,&mut metrics,capture);}
+        for e in events.poll_iter() {input.event(e,&mut g,&mut metrics,capture,audio.as_ref());}
         if input.quit {break;}
         let interval=last_frame.map(|t|frame_start.duration_since(t).as_secs_f64()*1000.0).unwrap_or(0.0);
         last_frame=Some(frame_start);
         let delta=frame_start.duration_since(sim_clock).as_secs_f64(); sim_clock=frame_start;
-        if settings.animate {sim_seconds+=delta;}
+        if settings.animate {
+            if audio.is_some() { sim_seconds=audio_snapshot.song_seconds.unwrap_or(0.0); }
+            else { sim_seconds+=delta; }
+        }
         let (ww,wh)=g.painter.canvas.window().size();
         let (pw,ph)=match g.painter.canvas.output_size(){Ok(v)=>v,Err(e)=>{result=Err(e.to_string());break;}};
         if pw==0 || ph==0 {std::thread::sleep(Duration::from_millis(50)); last_frame=None;continue;}
@@ -163,8 +187,30 @@ fn run(args: Args) -> Result<(),String> {
                 ui.add(egui::Slider::new(&mut settings.fps_limit,0..=360).text("FPS cap (0 = off)"));
                 if ui.button("Reset frame statistics").clicked(){metrics.clear_recent();stats=(0.0,0.0,0.0,0.0);}
                 if ui.button("Quit").clicked(){input.quit=true;}
-                ui.small("Synthetic notes only. No scoring or audio in this round.");
+                ui.small("Synthetic notes only. DFJK triggers input sound, not judged hits.");
             });
+            if let Some(a)=audio.as_ref() {
+                egui::Window::new("P1-R02 / Audio Lab").default_pos([850.0,12.0]).default_width(300.0).show(ctx,|ui| {
+                    ui.small(&a.description);
+                    ui.monospace(format!("Song time: {} | epoch {}",audio_snapshot.song_seconds.map(|x|format!("{x:.3}s")).unwrap_or_else(||"warming up".into()),audio_snapshot.epoch));
+                    ui.label(format!("Buffer: {} frames | lead {:.2} ms",audio_snapshot.buffer_frames,audio_snapshot.playback_lead_ms));
+                    ui.label(format!("Mapping residual: {:?} ms",audio_snapshot.mapping_residual_ms));
+                    ui.label(format!("Playback continuity residual: {:?} ms",audio_snapshot.continuity_ms));
+                    ui.label(format!("Last input-to-predicted-buffer: {:?} ms",audio_snapshot.last_hit_ms));
+                    ui.small("Estimates only; not measured DAC or acoustic latency.");
+                    ui.label(format!("Callbacks {} | stream errors {}",audio_snapshot.callbacks,audio_snapshot.stream_errors));
+                    ui.label(format!("Queue drops: cmd {} / clock {} / hit {}",audio_snapshot.command_drops,audio_snapshot.clock_drops,audio_snapshot.hit_drops));
+                    ui.label(format!("Voice steals {} | clamped samples {}",audio_snapshot.voice_steals,audio_snapshot.clipped_samples));
+                    ui.horizontal(|ui| {
+                        if ui.button(if playing {"Pause music"} else {"Resume music"}).clicked() {playing=!playing;a.send(Command::Playing(playing));}
+                        if ui.button("Restart").clicked() {playing=true;a.send(Command::Restart);}
+                    });
+                    if ui.add(egui::Slider::new(&mut audio_rate,0.5..=2.0).text("Music rate")).changed() { a.send(Command::Rate(audio_rate)); }
+                    if ui.add(egui::Slider::new(&mut music_volume,0.0..=1.0).text("Music volume")).changed() {a.send(Command::MusicVolume(music_volume));}
+                    if ui.add(egui::Slider::new(&mut hit_volume,0.0..=1.0).text("Hit volume")).changed() {a.send(Command::HitVolume(hit_volume));}
+                    ui.horizontal(|ui| {for (i,name) in ["Click","Percussive","Digital"].iter().enumerate() { if ui.selectable_value(&mut sound,i,*name).changed() {a.send(Command::Sound(i));} }});
+                });
+            }
         });
         if old_mode!=input.ui_mode {input.lanes.clear();}
         if text_input_active != input.ui_mode {
@@ -184,10 +230,13 @@ fn run(args: Args) -> Result<(),String> {
         let end=Instant::now();
         metrics.push(Frame {elapsed_ms:started.elapsed().as_secs_f64()*1000.0,interval_ms:interval,work_ms:present_start.duration_since(frame_start).as_secs_f64()*1000.0,present_ms:end.duration_since(present_start).as_secs_f64()*1000.0},capture);
         redraw=old_mode!=input.ui_mode || old_vsync!=settings.vsync || pulse_active;
-        next_repaint=end+g.repaint_delay().min(Duration::from_secs(3600));
+        next_repaint=end+g.repaint_delay().min(if audio.is_some() {Duration::from_millis(100)} else {Duration::from_secs(3600)});
         if settings.animate || pulse_active {
             if settings.fps_limit>0 {let budget=Duration::from_secs_f64(1.0/settings.fps_limit as f64); if let Some(wait)=budget.checked_sub(frame_start.elapsed()) {std::thread::sleep(wait);}}
         }
+    }
+    if let Some(a)=audio.take() {
+        if let Err(e)=a.finish(ticks_ns(),args.capture.as_deref()) { if result.is_ok() {result=Err(e);} }
     }
     // egui-sdl3 enables SDL unsafe_textures; explicitly destroy while renderer is alive.
     unsafe { native_texture.destroy(); }

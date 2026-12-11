@@ -81,3 +81,7 @@ tar -czf P1-R01-results.tar.gz benchmark-output reports/P1/R01 build.log test.lo
 The egui adapter owns one Canvas; the game draws into the public Painter canvas, then egui paints and one present happens. The only SDL FFI calls in our main module concern VSync, text input, monotonic ticks and explicit texture destruction (adapter uses unsafe_textures). Rendering uses absolute demo time rather than frame increments; this is NOT the authoritative production audio clock.
 
 API references: https://docs.rs/egui-sdl3/0.4.0/egui_sdl3/ ; https://docs.rs/sdl3/0.18.4/sdl3/ ; https://wiki.libsdl.org/SDL3/SDL_SetRenderVSync ; https://wiki.libsdl.org/SDL3/SDL_GetTicksNS .
+
+## P1-R02 Audio Lab
+
+See [R02 test protocol](reports/P1/R02/report.md). Install FFmpeg and CPAL Linux build dependencies, then `cargo run --release -p rhythm-app -- --audio` or `--music /path/song.ogg`. `--buffer 128` is an optional device buffer request. R01 remains available without audio flags.
