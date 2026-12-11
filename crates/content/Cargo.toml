@@ -2,3 +2,7 @@
 name = "rhythm-content"
 version.workspace = true
 edition.workspace = true
+
+[dependencies]
+rhythm-core = { path = "../core" }
+rssp-core = { path = "../../vendor/rssp-core" }

@@ -4,23 +4,27 @@ mod render;
 use egui_sdl3::{EguiCanvas, egui, sdl3};
 use sdl3::{event::{Event, WindowEvent}, keyboard::Scancode, render::FRect};
 use rhythm_core::{LaneState, pulse};
+use rhythm_content::Simfile;
 use rhythm_media::{Audio, Command, Snapshot, Source};
 use metrics::{Frame, Metrics};
 use render::{Settings, Style};
 use std::{path::PathBuf, time::{Duration, Instant}};
 
 #[derive(Debug, Default)]
-struct Args { capture: Option<PathBuf>, seconds: Option<f64>, fps: Option<u32>, vsync_off: bool, idle: bool, audio: bool, music: Option<PathBuf>, buffer: Option<u32>, rate: Option<f64> }
+struct Args { capture: Option<PathBuf>, seconds: Option<f64>, fps: Option<u32>, vsync_off: bool, idle: bool, audio: bool, music: Option<PathBuf>, buffer: Option<u32>, rate: Option<f64>, simfile: Option<PathBuf>, chart: usize, list_charts: bool }
 fn parse_args() -> Result<Option<Args>, String> {
     let mut a=Args::default(); let mut it=std::env::args().skip(1);
     while let Some(arg)=it.next() {
         match arg.as_str() {
-            "--help" | "-h" => { println!("rhythm [--capture DIR] [--seconds N] [--fps N] [--no-vsync] [--idle] [--audio | --music FILE] [--buffer FRAMES] [--rate N]\nF1 switches UI/game input; DFJK test lanes; Escape quits."); return Ok(None); }
+            "--help" | "-h" => { println!("rhythm [--capture DIR] [--seconds N] [--fps N] [--no-vsync] [--idle] [--audio | --music FILE] [--buffer FRAMES] [--rate N] [--simfile FILE --chart N | --simfile FILE --list-charts]\nF1 switches UI/game input; DFJK test lanes; Escape quits."); return Ok(None); }
             "--capture" => a.capture=Some(it.next().ok_or("missing capture directory")?.into()),
             "--seconds" => { let v=it.next().ok_or("missing seconds")?.parse::<f64>().map_err(|_|"invalid seconds")?; if !v.is_finite() || v<=0.0 || v>3600.0 {return Err("seconds must be in (0, 3600]".into());} a.seconds=Some(v); }
             "--fps" => { let v=it.next().ok_or("missing fps")?.parse::<u32>().map_err(|_|"invalid fps")?; if v>1000 {return Err("fps must be 0 (unlimited) or 1–1000".into());} a.fps=Some(v); }
             "--no-vsync" => a.vsync_off=true,
             "--idle" => a.idle=true,
+            "--simfile" => a.simfile=Some(it.next().ok_or("missing simfile path")?.into()),
+            "--chart" => a.chart=it.next().ok_or("missing chart index")?.parse().map_err(|_|"invalid chart index")?,
+            "--list-charts" => a.list_charts=true,
             "--audio" => a.audio=true,
             "--music" => { a.music=Some(it.next().ok_or("missing music path")?.into()); a.audio=true; }
             "--buffer" => { let n=it.next().ok_or("missing buffer size")?.parse::<u32>().map_err(|_|"invalid buffer")?; if !(32..=8192).contains(&n) { return Err("buffer must be 32..8192".into()); } a.buffer=Some(n); a.audio=true; }
@@ -78,10 +82,25 @@ impl Input {
     }
 }
 
-fn run(args: Args) -> Result<(),String> {
+fn run(mut args: Args) -> Result<(),String> {
+    let simfile=args.simfile.as_deref().map(Simfile::open).transpose()?;
+    if args.list_charts {
+        let f=simfile.as_ref().ok_or("--list-charts requires --simfile")?;
+        for c in f.charts()? { println!("{} | {} | {} | {}",c.index,c.difficulty,c.meter,c.description); }
+        return Ok(());
+    }
+    let loaded=simfile.as_ref().map(|f|f.compile(args.chart)).transpose()?;
+    if let Some(c)=loaded.as_ref() {
+        if args.idle {return Err("--idle is for the synthetic renderer only".into());}
+        if args.music.is_none() {args.music=c.music.clone();}
+        if args.music.is_none() {return Err("chart has no MUSIC tag; specify --music FILE".into());}
+        args.audio=true;
+        if args.buffer.is_none() {args.buffer=Some(128);}
+        println!("Chart: {} / {} | {} | {} | {} notes",c.title,c.artist,c.info.index,c.info.difficulty,c.chart.notes().len());
+    }
     let sdl=sdl3::init().map_err(|e|e.to_string())?;
     let video=sdl.video().map_err(|e|e.to_string())?;
-    let window=video.window("Rhythm | P1-R02 Audio Foundation",1200,760)
+    let window=video.window("Rhythm | P1-R03 Simfile & Timing",1200,760)
         .position_centered().resizable().high_pixel_density().build().map_err(|e|e.to_string())?;
     let mut g=EguiCanvas::new(window);
     let mut events=sdl.event_pump().map_err(|e|e.to_string())?;
@@ -92,7 +111,7 @@ fn run(args: Args) -> Result<(),String> {
     let mut vsync_status=match set_vsync(&mut g,settings.vsync) {Ok(())=>format!("requested {}: accepted",settings.vsync),Err(e)=>format!("request failed: {e}")};
     let renderer=g.painter.canvas.renderer_name.clone();
     let driver=video.current_video_driver().to_string();
-    println!("P1-R01 | video={driver} renderer={renderer} | {vsync_status}");
+    println!("P1-R03 | video={driver} renderer={renderer} | {vsync_status}");
     // Texture test: build once on exactly the same SDL renderer used by egui.
     let creator=g.painter.canvas.texture_creator();
     let mut native_texture=creator.create_texture_streaming(sdl3::pixels::PixelFormat::RGBA32,64,64).map_err(|e|e.to_string())?;
@@ -161,6 +180,12 @@ fn run(args: Args) -> Result<(),String> {
         g.run(|ctx| {
             egui::Window::new("P1-R01 / Render Lab").default_pos([12.0,12.0]).default_width(290.0).show(ctx,|ui| {
                 ui.heading("Rendering foundation");
+                if let Some(c)=loaded.as_ref() {
+                    ui.label(&c.title);
+                    ui.label(format!("{} | {} | {} notes",c.artist,c.info.difficulty,c.chart.notes().len()));
+                    ui.monospace(format!("Beat {:.3} | Song {:.3}s",c.beat_at(sim_seconds),sim_seconds));
+                    ui.small("Time-based scroll (C-style); no judgment yet.");
+                }
                 ui.label(format!("Video: {driver} / renderer: {renderer}"));
                 ui.label(format!("Window {ww}×{wh} | Output {pw}×{ph}"));
                 ui.label(format!("DPI scale: {:.2}",ctx.pixels_per_point()));
@@ -177,17 +202,17 @@ fn run(args: Args) -> Result<(),String> {
                 ui.separator();
                 ui.horizontal(|ui| {ui.selectable_value(&mut settings.style,Style::Arrow,"Arrow");ui.selectable_value(&mut settings.style,Style::Circle,"Circle");ui.selectable_value(&mut settings.style,Style::Block,"Block");});
                 ui.add(egui::Slider::new(&mut settings.speed,150.0..=1200.0).text("Scroll px/s @720p"));
-                ui.add(egui::Slider::new(&mut settings.density,2.0..=32.0).text("Rows/s"));
+                if loaded.is_none() {ui.add(egui::Slider::new(&mut settings.density,2.0..=32.0).text("Rows/s"));}
                 ui.add(egui::Slider::new(&mut settings.width,0.25..=0.55).text("Field width"));
                 ui.add(egui::Slider::new(&mut settings.opacity,0.0..=1.0).text("Field opacity"));
                 ui.add(egui::Slider::new(&mut settings.intensity,0.0..=1.0).text("Input pulse"));
                 ui.checkbox(&mut settings.reverse,"Reverse");
-                ui.checkbox(&mut settings.animate,"Animate synthetic chart");
+                if loaded.is_none() {ui.checkbox(&mut settings.animate,"Animate synthetic chart");}
                 ui.checkbox(&mut settings.vsync,"Request VSync");
                 ui.add(egui::Slider::new(&mut settings.fps_limit,0..=360).text("FPS cap (0 = off)"));
                 if ui.button("Reset frame statistics").clicked(){metrics.clear_recent();stats=(0.0,0.0,0.0,0.0);}
                 if ui.button("Quit").clicked(){input.quit=true;}
-                ui.small("Synthetic notes only. DFJK triggers input sound, not judged hits.");
+                ui.small("DFJK triggers input sound, not judged hits.");
             });
             if let Some(a)=audio.as_ref() {
                 egui::Window::new("P1-R02 / Audio Lab").default_pos([850.0,12.0]).default_width(300.0).show(ctx,|ui| {
@@ -222,7 +247,7 @@ fn run(args: Args) -> Result<(),String> {
         if old_vsync!=settings.vsync {vsync_status=match set_vsync(&mut g,settings.vsync){Ok(())=>format!("requested {}: accepted",settings.vsync),Err(e)=>format!("request failed: {e}")};}
         // One clear, SDL game pass, SDL texture, egui pass, ONE present.
         g.clear([23,29,40,255]);
-        if let Err(e)=render::draw(&mut g.painter.canvas,&settings,&input.lanes,sim_seconds,ticks_ns()){result=Err(e);break;}
+        if let Err(e)=render::draw(&mut g.painter.canvas,&settings,&input.lanes,sim_seconds,ticks_ns(),loaded.as_ref().map(|c|&c.chart),audio_rate){result=Err(e);break;}
         if let Err(e)=g.painter.canvas.copy(&native_texture,None::<FRect>,FRect::new(pw as f32-52.0,8.0,44.0,44.0)){result=Err(e.to_string());break;}
         g.paint();
         let present_start=Instant::now();

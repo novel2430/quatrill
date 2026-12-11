@@ -1182,6 +1182,7 @@ version = "0.0.1"
 dependencies = [
  "egui-sdl3",
  "log",
+ "rhythm-content",
  "rhythm-core",
  "rhythm-media",
  "sdl3",
@@ -1190,6 +1191,10 @@ dependencies = [
 [[package]]
 name = "rhythm-content"
 version = "0.0.1"
+dependencies = [
+ "rhythm-core",
+ "rssp-core",
+]
 
 [[package]]
 name = "rhythm-core"
@@ -1208,6 +1213,13 @@ name = "rpkg-config"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5a2d2f3481209a6b42eec2fbb49063fb4e8d35b57023401495d4fe0f85c817f0"
+
+[[package]]
+name = "rssp-core"
+version = "0.4.292"
+dependencies = [
+ "memchr",
+]
 
 [[package]]
 name = "rustc-hash"
