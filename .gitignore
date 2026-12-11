@@ -1,0 +1,10 @@
+/target/
+/references/*
+!/references/README.md
+!/references/versions.lock
+
+/benchmark-output/
+/testdata/local/
+
+*.log
+*.tar.gz

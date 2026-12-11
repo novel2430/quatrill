@@ -1,0 +1,4 @@
+[package]
+name = "rhythm-core"
+version.workspace = true
+edition.workspace = true

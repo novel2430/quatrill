@@ -1,0 +1,214 @@
+mod metrics;
+mod render;
+
+use egui_sdl3::{EguiCanvas, egui, sdl3};
+use sdl3::{event::{Event, WindowEvent}, keyboard::Scancode, render::FRect};
+use rhythm_core::{LaneState, pulse};
+use metrics::{Frame, Metrics};
+use render::{Settings, Style};
+use std::{path::PathBuf, time::{Duration, Instant}};
+
+#[derive(Debug, Default)]
+struct Args { capture: Option<PathBuf>, seconds: Option<f64>, fps: Option<u32>, vsync_off: bool, idle: bool }
+fn parse_args() -> Result<Option<Args>, String> {
+    let mut a=Args::default(); let mut it=std::env::args().skip(1);
+    while let Some(arg)=it.next() {
+        match arg.as_str() {
+            "--help" | "-h" => { println!("rhythm [--capture DIR] [--seconds N] [--fps N] [--no-vsync] [--idle]\nF1 switches UI/game input; DFJK test lanes; Escape quits."); return Ok(None); }
+            "--capture" => a.capture=Some(it.next().ok_or("missing capture directory")?.into()),
+            "--seconds" => { let v=it.next().ok_or("missing seconds")?.parse::<f64>().map_err(|_|"invalid seconds")?; if !v.is_finite() || v<=0.0 || v>3600.0 {return Err("seconds must be in (0, 3600]".into());} a.seconds=Some(v); }
+            "--fps" => { let v=it.next().ok_or("missing fps")?.parse::<u32>().map_err(|_|"invalid fps")?; if v>1000 {return Err("fps must be 0 (unlimited) or 1–1000".into());} a.fps=Some(v); }
+            "--no-vsync" => a.vsync_off=true,
+            "--idle" => a.idle=true,
+            _ => return Err(format!("unknown argument: {arg}")),
+        }
+    }
+    Ok(Some(a))
+}
+
+fn ticks_ns() -> u64 {
+    // SDL's monotonic nanosecond clock is the same domain as SDL event timestamps.
+    unsafe { sdl3::sys::timer::SDL_GetTicksNS() }
+}
+fn lane_of(key: Scancode) -> Option<usize> {
+    match key { Scancode::D=>Some(0),Scancode::F=>Some(1),Scancode::J=>Some(2),Scancode::K=>Some(3),_=>None }
+}
+fn set_vsync(g:&mut EguiCanvas,on:bool) -> Result<(),String> {
+    // SDL 0.18.x does not expose Canvas::set_vsync. Use SDL3's typed FFI.
+    let ok=unsafe { sdl3::sys::render::SDL_SetRenderVSync(g.painter.canvas.raw(), if on { 1 } else { 0 }) };
+    if ok { Ok(()) } else { Err(sdl3::get_error().to_string()) }
+}
+
+#[derive(Default)]
+struct Input { lanes: LaneState, ui_mode: bool, last_age_ms: Option<f64>, quit: bool }
+impl Input {
+    fn event(&mut self, e: Event, g:&mut EguiCanvas, m:&mut Metrics, capture:bool) {
+        let received=ticks_ns();
+        match &e {
+            Event::Quit{..} | Event::Window{win_event:WindowEvent::CloseRequested,..} => {self.quit=true; return;}
+            Event::Window{win_event:WindowEvent::FocusLost,..} => self.lanes.clear(),
+            Event::KeyDown{scancode:Some(Scancode::F1),repeat:false,..} => {self.ui_mode=!self.ui_mode; self.lanes.clear(); return;}
+            Event::KeyDown{scancode:Some(Scancode::Escape),repeat:false,..} if !self.ui_mode => { self.quit=true; return; }
+            Event::KeyDown{scancode:Some(k),timestamp,repeat,..} if !self.ui_mode => {
+                if let Some(lane)=lane_of(*k) {
+                    if !*repeat && self.lanes.press(lane,*timestamp) {
+                        self.last_age_ms=received.checked_sub(*timestamp).map(|ns|ns as f64/1e6);
+                        m.input(*timestamp,received,lane,true,capture);
+                    }
+                    return; // DFJK never reaches egui in gameplay input mode.
+                }
+            }
+            Event::KeyUp{scancode:Some(k),timestamp,..} if !self.ui_mode => {
+                if let Some(lane)=lane_of(*k) {
+                    if self.lanes.0[lane].down { self.lanes.release(lane); m.input(*timestamp,received,lane,false,capture); }
+                    return;
+                }
+            }
+            Event::TextInput{..} | Event::TextEditing{..} if !self.ui_mode => return,
+            _=>{}
+        }
+        // All text/focus/clipboard handling stays in the adapter in UI mode.
+        let _=g.on_event(&e);
+    }
+}
+
+fn run(args: Args) -> Result<(),String> {
+    let sdl=sdl3::init().map_err(|e|e.to_string())?;
+    let video=sdl.video().map_err(|e|e.to_string())?;
+    let window=video.window("Rhythm | P1-R01 Rendering Foundation",1200,760)
+        .position_centered().resizable().high_pixel_density().build().map_err(|e|e.to_string())?;
+    let mut g=EguiCanvas::new(window);
+    let mut events=sdl.event_pump().map_err(|e|e.to_string())?;
+    let mut settings=Settings::default();
+    if let Some(fps)=args.fps {settings.fps_limit=fps;}
+    settings.vsync=!args.vsync_off;
+    settings.animate=!args.idle;
+    let mut vsync_status=match set_vsync(&mut g,settings.vsync) {Ok(())=>format!("requested {}: accepted",settings.vsync),Err(e)=>format!("request failed: {e}")};
+    let renderer=g.painter.canvas.renderer_name.clone();
+    let driver=video.current_video_driver().to_string();
+    println!("P1-R01 | video={driver} renderer={renderer} | {vsync_status}");
+    // Texture test: build once on exactly the same SDL renderer used by egui.
+    let creator=g.painter.canvas.texture_creator();
+    let mut native_texture=creator.create_texture_streaming(sdl3::pixels::PixelFormat::RGBA32,64,64).map_err(|e|e.to_string())?;
+    let mut checker=vec![0u8;64*64*4];
+    for y in 0..64 { for x in 0..64 {
+        let color=if (x/16+y/16)%2==0 {[79,124,158,255]} else {[26,47,67,255]};
+        let i=(y*64+x)*4;
+        checker[i..i+4].copy_from_slice(&color);
+    }}
+    native_texture.update(None,&checker,64*4).map_err(|e|e.to_string())?;
+    let mut input=Input::default();
+    let mut text_input_active=false;
+    let mut metrics=Metrics::default();
+    let capture=args.capture.is_some();
+    let started=Instant::now();
+    let mut last_frame:Option<Instant>=None;
+    let mut sim_seconds=0.0_f64;
+    let mut sim_clock=Instant::now();
+    let mut text=String::new();
+    let mut redraw=true;
+    let mut next_repaint=Instant::now();
+    let mut stats=(0.0,0.0,0.0,0.0);
+    let mut last_stats=Instant::now();
+    let mut result=Ok(());
+    while !input.quit {
+        if args.seconds.is_some_and(|s|started.elapsed().as_secs_f64()>=s) {break;}
+        // When idle, block waiting for OS events or egui's scheduled repaint.
+        let pulse_active=input.lanes.0.iter().any(|l|pulse(ticks_ns(),l.last_press_ns,125.0)>0.0);
+        if !settings.animate && !pulse_active && !redraw && Instant::now()<next_repaint {
+            let timeout=next_repaint.saturating_duration_since(Instant::now()).min(Duration::from_millis(200));
+            if let Some(e)=events.wait_event_timeout(timeout) { input.event(e,&mut g,&mut metrics,capture); redraw=true; }
+            last_frame=None;
+            continue;
+        }
+        let frame_start=Instant::now();
+        for e in events.poll_iter() {input.event(e,&mut g,&mut metrics,capture);}
+        if input.quit {break;}
+        let interval=last_frame.map(|t|frame_start.duration_since(t).as_secs_f64()*1000.0).unwrap_or(0.0);
+        last_frame=Some(frame_start);
+        let delta=frame_start.duration_since(sim_clock).as_secs_f64(); sim_clock=frame_start;
+        if settings.animate {sim_seconds+=delta;}
+        let (ww,wh)=g.painter.canvas.window().size();
+        let (pw,ph)=match g.painter.canvas.output_size(){Ok(v)=>v,Err(e)=>{result=Err(e.to_string());break;}};
+        if pw==0 || ph==0 {std::thread::sleep(Duration::from_millis(50)); last_frame=None;continue;}
+        if last_stats.elapsed()>=Duration::from_millis(250) {stats=metrics.summary();last_stats=Instant::now();}
+        let old_vsync=settings.vsync;
+        let old_mode=input.ui_mode;
+        g.run(|ctx| {
+            egui::Window::new("P1-R01 / Render Lab").default_pos([12.0,12.0]).default_width(290.0).show(ctx,|ui| {
+                ui.heading("Rendering foundation");
+                ui.label(format!("Video: {driver} / renderer: {renderer}"));
+                ui.label(format!("Window {ww}×{wh} | Output {pw}×{ph}"));
+                ui.label(format!("DPI scale: {:.2}",ctx.pixels_per_point()));
+                ui.monospace(format!("FPS {:.1} | p50 {:.2} ms\np95 {:.2} | p99 {:.2} ms",stats.0,stats.1,stats.2,stats.3));
+                ui.small(&vsync_status);
+                ui.separator();
+                ui.checkbox(&mut input.ui_mode,"UI input mode (F1)");
+                ui.label(if input.ui_mode {"UI mode: type or paste below"} else {"GAME mode: press D F J K"});
+                ui.add_enabled_ui(input.ui_mode,|ui| {ui.text_edit_singleline(&mut text);});
+                ui.small("Test text, IME, Ctrl+C / Ctrl+V; no lane events in UI mode.");
+                ui.horizontal(|ui| {for (i,k) in ["D","F","J","K"].iter().enumerate() {let l=input.lanes.0[i];ui.label(format!("{k}:{} {}",l.presses,if l.down {"↓"}else{"·"}));}});
+                ui.label(format!("SDL event queue age: {}",input.last_age_ms.map(|x|format!("{x:.3} ms")).unwrap_or_else(||"—".into())));
+                ui.small("Not hardware input-to-display latency.");
+                ui.separator();
+                ui.horizontal(|ui| {ui.selectable_value(&mut settings.style,Style::Arrow,"Arrow");ui.selectable_value(&mut settings.style,Style::Circle,"Circle");ui.selectable_value(&mut settings.style,Style::Block,"Block");});
+                ui.add(egui::Slider::new(&mut settings.speed,150.0..=1200.0).text("Scroll px/s @720p"));
+                ui.add(egui::Slider::new(&mut settings.density,2.0..=32.0).text("Rows/s"));
+                ui.add(egui::Slider::new(&mut settings.width,0.25..=0.55).text("Field width"));
+                ui.add(egui::Slider::new(&mut settings.opacity,0.0..=1.0).text("Field opacity"));
+                ui.add(egui::Slider::new(&mut settings.intensity,0.0..=1.0).text("Input pulse"));
+                ui.checkbox(&mut settings.reverse,"Reverse");
+                ui.checkbox(&mut settings.animate,"Animate synthetic chart");
+                ui.checkbox(&mut settings.vsync,"Request VSync");
+                ui.add(egui::Slider::new(&mut settings.fps_limit,0..=360).text("FPS cap (0 = off)"));
+                if ui.button("Reset frame statistics").clicked(){metrics.clear_recent();stats=(0.0,0.0,0.0,0.0);}
+                if ui.button("Quit").clicked(){input.quit=true;}
+                ui.small("Synthetic notes only. No scoring or audio in this round.");
+            });
+        });
+        if old_mode!=input.ui_mode {input.lanes.clear();}
+        if text_input_active != input.ui_mode {
+            // Start/stop SDL text events explicitly for the debug input mode.
+            let raw=g.painter.canvas.window().raw();
+            unsafe { if input.ui_mode { sdl3::sys::keyboard::SDL_StartTextInput(raw); } else { sdl3::sys::keyboard::SDL_StopTextInput(raw); } }
+            text_input_active=input.ui_mode;
+        }
+        if old_vsync!=settings.vsync {vsync_status=match set_vsync(&mut g,settings.vsync){Ok(())=>format!("requested {}: accepted",settings.vsync),Err(e)=>format!("request failed: {e}")};}
+        // One clear, SDL game pass, SDL texture, egui pass, ONE present.
+        g.clear([23,29,40,255]);
+        if let Err(e)=render::draw(&mut g.painter.canvas,&settings,&input.lanes,sim_seconds,ticks_ns()){result=Err(e);break;}
+        if let Err(e)=g.painter.canvas.copy(&native_texture,None::<FRect>,FRect::new(pw as f32-52.0,8.0,44.0,44.0)){result=Err(e.to_string());break;}
+        g.paint();
+        let present_start=Instant::now();
+        g.present();
+        let end=Instant::now();
+        metrics.push(Frame {elapsed_ms:started.elapsed().as_secs_f64()*1000.0,interval_ms:interval,work_ms:present_start.duration_since(frame_start).as_secs_f64()*1000.0,present_ms:end.duration_since(present_start).as_secs_f64()*1000.0},capture);
+        redraw=old_mode!=input.ui_mode || old_vsync!=settings.vsync || pulse_active;
+        next_repaint=end+g.repaint_delay().min(Duration::from_secs(3600));
+        if settings.animate || pulse_active {
+            if settings.fps_limit>0 {let budget=Duration::from_secs_f64(1.0/settings.fps_limit as f64); if let Some(wait)=budget.checked_sub(frame_start.elapsed()) {std::thread::sleep(wait);}}
+        }
+    }
+    // egui-sdl3 enables SDL unsafe_textures; explicitly destroy while renderer is alive.
+    unsafe { native_texture.destroy(); }
+    drop(creator);
+    g.destroy();
+    if let Some(dir)=args.capture {
+        metrics.write(&dir).map_err(|e|e.to_string())?;
+        std::fs::write(dir.join("environment.txt"),format!("video_driver={driver}\nrenderer={renderer}\nrequested_vsync={}\nvsync_status={vsync_status}\nfps_cap={}\nanimate={}\nwindow_session={}\n",settings.vsync,settings.fps_limit,settings.animate,std::env::var("XDG_SESSION_TYPE").unwrap_or_default())).map_err(|e|e.to_string())?;
+        println!("Capture: {} ({} frames, {} lane events)",dir.display(),metrics.captured.len(),metrics.input_events.len());
+    }
+    result
+}
+struct StderrLogger;
+impl log::Log for StderrLogger {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool { metadata.level() <= log::Level::Warn }
+    fn log(&self, record: &log::Record<'_>) { if self.enabled(record.metadata()) { eprintln!("{} {}: {}",record.level(),record.target(),record.args()); } }
+    fn flush(&self) {}
+}
+static LOGGER: StderrLogger=StderrLogger;
+fn main() {
+    let _=log::set_logger(&LOGGER); log::set_max_level(log::LevelFilter::Warn);
+    let result=parse_args().and_then(|a|match a {Some(a)=>run(a),None=>Ok(())});
+    if let Err(e)=result {eprintln!("rhythm: {e}");std::process::exit(1);}
+}

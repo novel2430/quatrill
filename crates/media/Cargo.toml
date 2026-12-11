@@ -1,0 +1,4 @@
+[package]
+name = "rhythm-media"
+version.workspace = true
+edition.workspace = true

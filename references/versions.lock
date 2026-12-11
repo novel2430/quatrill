@@ -1,0 +1,8 @@
+cpal 878d4a7f20bd4e12508815edf16d9de888a11bdb https://github.com/RustAudio/cpal.git
+deadsync b2e322622a21a50e375dbeda62f8e3bab089fe27 https://github.com/pnn64/deadsync.git
+egui-sdl b7eb9903aa953d0b71c97c5652f5a2a820e0ff33 https://github.com/mxmgorin/egui-sdl.git
+etterna 2d706147cc4bcf95a8ceb24dc4f4129be207f803 https://github.com/etternagame/etterna.git
+itgmania-reference-harness 5e846adf7f0c0b7bcd38e70cbc22d718ea0f7947 https://github.com/pnn64/itgmania-reference-harness.git
+minacalc-rs 99a9d6a2995e57f9e134b2175aecc337fbb80efd https://github.com/Glubus/minacalc-rs.git
+rssp 9e52485381d055f10012e59d3053e07f65b1cd06 https://github.com/pnn64/rssp.git
+sdl3-rs 98a40a2135ecf0ac100036396a1c14b4750589f0 https://github.com/vhspace/sdl3-rs.git

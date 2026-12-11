@@ -1,0 +1,20 @@
+[package]
+name = "rhythm-app"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "rhythm"
+path = "src/main.rs"
+
+[dependencies]
+log = "0.4"
+rhythm-core = { path = "../core" }
+egui-sdl3 = { version = "=0.4.0", default-features = false, features = ["canvas-backend"] }
+# Matches the SDL version exposed by egui-sdl3 0.4.0. Direct dependency enables build options.
+sdl3 = { version = "=0.18.4" }
+
+[features]
+default = ["bundled-sdl"]
+bundled-sdl = ["sdl3/build-from-source"]
+system-sdl = ["sdl3/use-pkg-config"]

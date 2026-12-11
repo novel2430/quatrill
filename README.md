@@ -1,0 +1,83 @@
+# Rhythm — P1-R01 Rendering Foundation
+
+Temporary project name: Rhythm. This is an **uncompiled source delivery**, not an accepted R01 release. It includes the minimum R00 workspace initialization and the R01 render lab; it does not play real charts yet. Audio, CPAL, FFmpeg, timing, scoring and MinaCalc will be implemented in later rounds. No reference repositories are build dependencies.
+
+## 1. Setup (Debian 13 / trixie)
+
+```bash
+bash tools/setup-debian.sh
+```
+
+If Rust is not installed, use the official installer at https://rustup.rs/ (or your existing rustup installation):
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rhythm-rustup.sh
+# Inspect the installer first if desired.
+sh /tmp/rhythm-rustup.sh -y --profile minimal
+. "$HOME/.cargo/env"
+rustup update stable
+rustup component add rustfmt clippy
+bash tools/check-env.sh
+```
+
+The default Cargo feature builds the SDL3 native library from source using the version selected by sdl3-rs; it does not require you to replace Debian's SDL3 installation. This is to avoid older system ABI/version mismatches. The other native packages support X11/Wayland/graphics. To try the system version instead:
+
+```bash
+pkg-config --modversion sdl3
+cargo build -p rhythm-app --release --no-default-features --features system-sdl
+```
+
+Use the bundled default first. System SDL may be too old for the crate; if so, use the default build. The first Cargo invocation needs network access to crates.io and to any source dependencies. No fabricated Cargo.lock is shipped; generate it locally and commit after the first successful resolution. Rust toolchain is stable, not yet pinned to an exact release. Direct SDL and adapter versions are pinned; their transitive versions are not locked until Cargo runs.
+
+## 2. Build and run
+
+```bash
+cargo generate-lockfile
+cargo build --workspace 2>&1 | tee build.log
+cargo test --workspace 2>&1 | tee test.log
+cargo run --release -p rhythm-app -- --fps 0
+```
+
+Optional after build: `cargo fmt --all`, `cargo clippy --workspace --all-targets`. The supplied source has not been rustfmt'd by a Rust toolchain. If the build fails, send the full first error block and `bash tools/check-env.sh` output; don't change several dependency versions simultaneously.
+
+In the render lab: DFJK triggers four visual lane pulses, F1 toggles UI text input vs game input, Escape quits in game mode. Click the text box in UI mode to test typing, clipboard and IME. The debug window allows changing style, scroll speed, synthetic note density, width, opacity, effects, reverse, animation, VSync and FPS cap. The checkerboard at the top right is a native SDL streaming texture; the debug panel is egui. No judgment or audio is performed. The temporary stage is on the right to leave space for debugging.
+
+## 3. Reference projects (optional, user-managed)
+
+See `references/README.md`. For this round, SDL3-rs, egui-sdl3 and DeadSync are the most relevant. Etterna can be linked from your existing local copy. Do not add reference sources to the workspace.
+
+## 4. Acceptance and measurements
+
+```bash
+# VSync only: cap 0 avoids interference from a second limiter.
+bash tools/bench.sh auto 0 30 vsync
+# Native Wayland (run within a Wayland session)
+bash tools/bench.sh wayland 0 30 vsync
+# X11; under Wayland this may be XWayland, not a native X11 session.
+bash tools/bench.sh x11 0 30 vsync
+# Explicit software cap, no vsync
+bash tools/bench.sh auto 144 30 no-vsync
+# No continuous animation: event-driven UI wakeups
+bash tools/bench.sh auto 0 30 idle
+```
+
+If a session isn't available, leave that check pending. Test at the actual monitor refresh (144 Hz if supported). Use a real X11 session to claim native X11 validation. For a manual capture with no time limit, run `cargo run --release -p rhythm-app -- --capture benchmark-output/manual`, then exit normally.
+
+The output directory includes frames.csv, inputs.csv, summary.json, capture.txt, environment.txt, run.log and build-environment.txt. Frame interval = time between consecutive frame starts, work = CPU-side time before present, present = time spent in the present call. None of these are GPU completion timestamps or physical input-to-display latency. Input event age = SDL monotonic now minus SDL event timestamp, and is not end-to-end latency. Captures are bounded and dropped rows are counted. For controlled FPS runs leave the animation and rendering settings unchanged; use separate captures for each setting. Idle summaries are not comparable to continuous-animation FPS.
+
+See `reports/P1/R01/report.md` for the test checklist. Package actual results after running:
+
+```bash
+tar -czf P1-R01-results.tar.gz benchmark-output reports/P1/R01 build.log test.log Cargo.lock
+```
+
+## 5. Architecture
+
+- crates/core: input edges, time-based visual envelope and pure position function; future judgment core.
+- crates/app: SDL3 event pump, egui integration, game renderer, capture tools.
+- crates/media and crates/content: empty reserved crates, no extra native dependencies.
+- docs: the three confirmed design documents, copied without edits.
+
+The egui adapter owns one Canvas; the game draws into the public Painter canvas, then egui paints and one present happens. The only SDL FFI calls in our main module concern VSync, text input, monotonic ticks and explicit texture destruction (adapter uses unsafe_textures). Rendering uses absolute demo time rather than frame increments; this is NOT the authoritative production audio clock.
+
+API references: https://docs.rs/egui-sdl3/0.4.0/egui_sdl3/ ; https://docs.rs/sdl3/0.18.4/sdl3/ ; https://wiki.libsdl.org/SDL3/SDL_SetRenderVSync ; https://wiki.libsdl.org/SDL3/SDL_GetTicksNS .

@@ -1,0 +1,11 @@
+[workspace]
+members = ["crates/core", "crates/content", "crates/media", "crates/app"]
+resolver = "2"
+default-members = ["crates/app"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+
+[profile.release]
+lto = "thin"

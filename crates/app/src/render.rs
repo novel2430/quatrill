@@ -1,0 +1,104 @@
+use egui_sdl3::sdl3::{pixels::Color, rect::Rect, render::{BlendMode, Canvas, FRect}, video::Window};
+use rhythm_core::{LaneState, note_y, pulse};
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub enum Style { Arrow, Circle, Block }
+#[derive(Debug)]
+pub struct Settings {
+    pub style: Style,
+    pub speed: f32,
+    pub density: f32,
+    pub width: f32,
+    pub opacity: f32,
+    pub intensity: f32,
+    pub reverse: bool,
+    pub animate: bool,
+    pub fps_limit: u32,
+    pub vsync: bool,
+}
+impl Default for Settings {
+    fn default() -> Self { Self {style: Style::Block, speed: 550.0, density: 8.0, width: 0.43, opacity: 0.55, intensity: 0.75, reverse: false, animate: true, fps_limit: 0, vsync: true} }
+}
+
+fn fill(c: &mut Canvas<Window>, x:f32,y:f32,w:f32,h:f32,color:Color) -> Result<(),String> {
+    if w <= 0.0 || h <= 0.0 { return Ok(()); }
+    c.set_draw_color(color); c.fill_rect(FRect::new(x,y,w,h)).map_err(|e|e.to_string())
+}
+fn outline(c:&mut Canvas<Window>, x:f32,y:f32,w:f32,h:f32,color:Color) -> Result<(),String> {
+    c.set_draw_color(color); c.draw_rect(FRect::new(x,y,w,h)).map_err(|e|e.to_string())
+}
+fn shape(c:&mut Canvas<Window>,style:Style,lane:usize,x:f32,y:f32,size:f32,color:Color) -> Result<(),String> {
+    c.set_draw_color(color);
+    match style {
+        Style::Block => fill(c,x-size*0.5,y-size*0.16,size,size*0.32,color),
+        Style::Circle => {
+            let mut rows = [FRect::new(0.0,0.0,1.0,1.0); 24];
+            let r=size*0.46;
+            for (i,row) in rows.iter_mut().enumerate() {
+                let t=(i as f32+0.5)/24.0*2.0-1.0;
+                let w=(1.0-t*t).sqrt()*r;
+                *row=FRect::new(x-w,y-r+i as f32*2.0*r/24.0,2.0*w,2.0*r/24.0+0.15);
+            }
+            c.fill_rects(&rows).map_err(|e|e.to_string())
+        }
+        Style::Arrow => {
+            // 12 strips for the triangular head and one for the stem. Rotate by lane.
+            let mut rows=[FRect::new(0.0,0.0,1.0,1.0);13];
+            let mut part=|i:usize,dx:f32,dy:f32,w:f32,h:f32| {
+                let (dx,dy,w,h)=match lane {0=>(dy,-dx,h,w),1=>(-dx,-dy,w,h),2=>(dx,dy,w,h),_=>(-dy,dx,h,w)};
+                rows[i]=FRect::new(x+dx-w/2.0,y+dy-h/2.0,w,h);
+            };
+            for i in 0..12 { let t=(i as f32+0.5)/12.0; part(i,0.0,(-0.47+t*0.55)*size,t*size,0.55*size/12.0+0.2); }
+            part(12,0.0,size*0.24,size*0.39,size*0.43);
+            c.fill_rects(&rows).map_err(|e|e.to_string())
+        }
+    }
+}
+
+pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u64) -> Result<(),String> {
+    // egui may change viewport, clip and blend state. Reset before the game pass.
+    c.set_viewport(None::<Rect>);
+    c.set_clip_rect(None::<Rect>);
+    c.set_scale(1.0,1.0).map_err(|e|e.to_string())?;
+    c.set_blend_mode(BlendMode::Blend);
+    let (w,h)=c.output_size().map_err(|e|e.to_string())?;
+    if w<4 || h<4 { return Ok(()); }
+    let (w,h)=(w as f32,h as f32);
+    // Right-side stage leaves room for the debug window. Production NoteField will be centered.
+    let field=(w*s.width).min(w*0.55); let left=w*0.70-field/2.0; let lane_w=field/4.0;
+    let top=h*0.045; let bottom=h*0.955; let receptor=if s.reverse {h*0.82} else {h*0.18};
+    let size=lane_w*0.68; let px_scale=h/720.0;
+    let palette=[Color::RGB(112,190,235),Color::RGB(173,151,232),Color::RGB(112,190,235),Color::RGB(231,151,167)];
+    for lane in 0..4 {
+        let x=left+lane_w*lane as f32; let state=lanes.0[lane];
+        fill(c,x+1.0,top,lane_w-2.0,bottom-top,Color::RGBA(4,8,15,(s.opacity*255.0) as u8))?;
+        let p=pulse(now,state.last_press_ns,125.0)*s.intensity;
+        if state.down { fill(c,x+1.0,top,lane_w-2.0,bottom-top,Color::RGBA(88,155,207,23))?; }
+        if p>0.0 { fill(c,x+1.0,receptor-24.0*px_scale,lane_w-2.0,48.0*px_scale,Color::RGBA(125,202,255,(p*100.0) as u8))?; }
+    }
+    // Synthetic time-based sequence: deterministic pattern, no chart parsing or judgment.
+    let speed=s.speed*px_scale; let step=1.0/s.density as f64;
+    let first=(seconds/step).ceil() as i64;
+    let last=first+((h/speed.max(1.0)) as f64/step).ceil() as i64+1;
+    for i in first..last {
+        let y=note_y(receptor,i as f64*step-seconds,speed,s.reverse);
+        if y<top+size*0.5 || y>bottom-size*0.5 { continue; }
+        let lane=(i*3+i/7).rem_euclid(4) as usize;
+        let x=left+lane_w*(lane as f32+0.5);
+        shape(c,s.style,lane,x,y,size,palette[lane])?;
+        if i%7==0 { let other=(lane+2)%4; shape(c,s.style,other,left+lane_w*(other as f32+0.5),y,size,palette[other])?; }
+    }
+    for lane in 0..4 {
+        let state=lanes.0[lane]; let x=left+lane_w*(lane as f32+0.5);
+        let p=pulse(now,state.last_press_ns,125.0)*s.intensity;
+        let color=if state.down {Color::RGB(225,245,255)} else {Color::RGB(89,111,138)};
+        shape(c,s.style,lane,x,receptor,size*(0.9+0.12*p),color)?;
+        if p>0.0 { let r=size*(0.55+0.25*(1.0-p)); outline(c,x-r,receptor-r,r*2.0,r*2.0,Color::RGBA(177,222,255,(p*220.0) as u8))?; }
+    }
+    // Small labels rendered by SDL debug font, not egui; keeps paths independent.
+    c.set_draw_color(Color::RGB(190,207,224));
+    for (i,key) in ["D","F","J","K"].iter().enumerate() {
+        c.draw_debug_text(key,(left+lane_w*(i as f32+0.5)-4.0,if s.reverse {bottom+4.0} else {top+4.0})).map_err(|e|e.to_string())?;
+    }
+    Ok(())
+}
