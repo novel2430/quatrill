@@ -4,7 +4,7 @@ use crate::source::{PCM_RATE, Source};
 pub enum Command {
     Hit { event_ns: u64, lane: usize },
     FeedbackHit { event_ns:u64, lane:usize, gain:f32, mine:bool },
-    Playing(bool), Restart, Rate(f64), MusicVolume(f32), HitVolume(f32),
+    Playing(bool), Restart, SeekPaused(f64), Rate(f64), MusicVolume(f32), HitVolume(f32),
 }
 /// User-facing reference level: 0.65 retains the previous R05 full-volume mix.
 pub const DEFAULT_HIT_VOLUME: f32 = 0.65;
@@ -56,6 +56,14 @@ impl Mixer {
             Command::FeedbackHit { gain,mine,.. } => self.trigger(if mine{MINE}else{PERCUSSIVE},gain),
             Command::Playing(p) => {self.playing=p;if !p{self.voices.fill(Voice::default());}},
             Command::Restart => { self.cursor = self.start_cursor; self.playing = true; self.epoch += 1; self.voices.fill(Voice::default()); }
+            // Seek is one atomic callback command: reposition, clear old hit voices,
+            // and publish a new epoch while paused. No extra allocation or decoding.
+            Command::SeekPaused(seconds) if seconds.is_finite() => {
+                if let Some(end)=self.end_cursor {
+                    self.cursor=(seconds*PCM_RATE as f64).clamp(self.start_cursor,end);
+                    self.playing=false;self.epoch+=1;self.voices.fill(Voice::default());
+                }
+            }
             Command::Rate(r) if r.is_finite() => self.rate = r.clamp(0.5, 2.0),
             Command::MusicVolume(v) if v.is_finite() => self.music_volume = v.clamp(0.0, 1.0),
             Command::HitVolume(v) if v.is_finite() => self.hit_volume = v.clamp(0.0, 1.0),
@@ -111,6 +119,17 @@ mod tests {
         assert!((m.cursor - 384.0).abs() < 1e-6);
         m.command(Command::Playing(false)); m.frame(); assert!((m.cursor-384.0).abs()<1e-6);
         m.command(Command::Restart); assert_eq!(m.cursor, 0.0); assert_eq!(m.epoch, 1);
+    }
+    #[test] fn seek_is_paused_bounded_and_resets_voices(){
+        let mut m=Mixer::with_range(Source::Pcm(vec![[0.5;2];48000].into()),48000,1.0,-2.0,Some(2.0));
+        m.command(Command::Hit{event_ns:0,lane:0});
+        m.command(Command::SeekPaused(0.5));assert_eq!(m.cursor,24000.0);assert_eq!(m.epoch,1);assert!(!m.playing);
+        assert!(m.voices.iter().all(|v|!v.active));assert_eq!(m.frame(),[0.0;2]);assert_eq!(m.cursor,24000.0);
+        m.command(Command::Playing(true));m.frame();assert_eq!(m.cursor,24001.0);
+        m.command(Command::SeekPaused(-100.0));assert_eq!(m.cursor,-96000.0);assert_eq!(m.epoch,2);
+        m.command(Command::SeekPaused(100.0));assert_eq!(m.cursor,96000.0);assert_eq!(m.epoch,3);
+        m.command(Command::SeekPaused(f64::NAN));assert_eq!(m.epoch,3);
+        m.command(Command::Restart);assert!(m.playing);assert_eq!(m.cursor,-96000.0);assert_eq!(m.epoch,4);
     }
     #[test] fn silent_pre_and_post_roll() {
         let mut m=Mixer::with_range(Source::Pcm(vec![[0.5;2];480].into()),48000,1.0,-0.01,Some(0.02));

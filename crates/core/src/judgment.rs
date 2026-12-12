@@ -40,7 +40,7 @@ pub enum State { Pending, Active, Hit, Miss, Held, Dropped, MineHit, Avoided, Ig
 pub struct Judged { pub note: usize, pub at_us: i64, pub kind: Judgment, pub offset_us: Option<i64> }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Edge { pub source_us: i64, pub lane: usize, pub down: bool }
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, PartialEq)]
 pub struct Score {
     pub counts: [u64;6], pub combo: u64, pub max_combo: u64,
     pub held: u64, pub dropped: u64, pub mines_hit: u64, pub mines_avoided: u64,
@@ -60,11 +60,18 @@ impl Score {
 // Static deadlines and dynamically scheduled hold/roll life deadlines.
 // Tail before expiration at the same microsecond. Stale gap entries are ignored.
 const TAIL:u8=0; const GAP:u8=1; const MINE:u8=2; const MISS:u8=3;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Operation { Advance(i64), Input(Edge), Clear(i64) }
+impl Operation {
+    pub fn source_us(self)->i64 { match self { Self::Advance(t)|Self::Clear(t)=>t, Self::Input(e)=>e.source_us } }
+    pub fn apply(self, engine:&mut Engine) { match self {Self::Advance(t)=>engine.advance(t),Self::Input(e)=>{engine.input(e);},Self::Clear(t)=>engine.clear_keys(t)} }
+}
 pub struct Engine {
     notes: Vec<Note>, times: Vec<i64>, tails: Vec<Option<i64>>, states: Vec<State>,
     lanes: [Vec<usize>;4], active: [Option<usize>;4], down: [bool;4], gap: Vec<Option<i64>>,
     deadlines: BinaryHeap<Reverse<(i64,u8,usize)>>, rate:f64, now: i64,
     pub roll_refreshes:[u64;4],
+    journal:Option<Vec<Operation>>,
     pub score: Score, pub events: Vec<Judged>, pub edges: Vec<Edge>, pub clears:Vec<i64>, pub late_edges:u64,
 }
 impl Engine {
@@ -82,7 +89,17 @@ impl Engine {
             else {score.total_heads+=1; deadlines.push(Reverse((times[i]+WINDOWS_US[4]+1,MISS,i)));}
         }
         let len=notes.len();
-        Self{notes,times,tails,states,lanes,active:[None;4],down:[false;4],gap:vec![None;len],deadlines,rate,now:i64::MIN,roll_refreshes:[0;4],score,events:Vec::new(),edges:Vec::new(),clears:Vec::new(),late_edges:0}
+        Self{notes,times,tails,states,lanes,active:[None;4],down:[false;4],gap:vec![None;len],deadlines,rate,now:i64::MIN,roll_refreshes:[0;4],journal:None,score,events:Vec::new(),edges:Vec::new(),clears:Vec::new(),late_edges:0}
+    }
+    /// Enable only on a fresh engine, before any scoring operations.
+    pub fn record_operations(&mut self) { assert!(self.now==i64::MIN);self.journal=Some(Vec::new()); }
+    pub fn operations(&self)->Option<&[Operation]> {self.journal.as_deref()}
+    fn log(&mut self,op:Operation) {
+        if let Some(log)=self.journal.as_mut(){
+            // A paused audio clock may repeatedly request the same advance.
+            if matches!(op,Operation::Advance(_))&&log.last()==Some(&op){return;}
+            log.push(op);
+        }
     }
     fn real(&self, source:i64)->i64 { (source as f64/self.rate).round() as i64 }
     pub fn state(&self,i:usize)->State { self.states[i] }
@@ -133,10 +150,11 @@ impl Engine {
         }
         self.now=t;
     }
-    pub fn advance(&mut self,source_us:i64){self.advance_real(self.real(source_us));}
+    pub fn advance(&mut self,source_us:i64){self.log(Operation::Advance(source_us));self.advance_real(self.real(source_us));}
     /// Returns the judgment of the matched head/mine, not passive timeouts.
     pub fn input(&mut self,edge:Edge)->Option<Judgment> {
         if edge.lane>=4 {return None;}
+        self.log(Operation::Input(edge));
         let t=self.real(edge.source_us);
         if t<self.now {self.late_edges+=1;return None;}
         // At exact mine center, let a release happen before the center check;
@@ -178,6 +196,7 @@ impl Engine {
     }
     /// Focus loss/pause is not a lift judgment. Clear held keys and start grace periods.
     pub fn clear_keys(&mut self,source_us:i64) {
+        self.log(Operation::Clear(source_us));
         let t=self.real(source_us).max(self.now);self.advance_real(t);self.clears.push(source_us);
         for lane in 0..4 {if self.down[lane] {self.down[lane]=false;if let Some(i)=self.active[lane] {if self.notes[i].kind==NoteKind::Hold {self.gap_at(i,t+HOLD_US+1);}}}}
     }
@@ -201,6 +220,15 @@ mod tests {
         e.advance(800_000);assert_eq!(e.active_kind(0),None);edge(&mut e,810_000,0,false);edge(&mut e,820_000,0,true);assert_eq!(e.roll_refreshes[0],1);
     }
     #[test] fn deterministic_frames(){let c=CompiledChart::new(vec![n(100000,0,NoteKind::Tap,None),n(400000,0,NoteKind::Tap,None)]);let mut a=Engine::new(&c,1.0);let mut b=Engine::new(&c,1.0);for (t,d) in [(100000,true),(150000,false),(410000,true)] {edge(&mut a,t,0,d);b.advance(t-1);edge(&mut b,t,0,d);}a.advance(1000000);b.advance(1000000);assert_eq!(a.events,b.events);assert_eq!(a.score.points,b.score.points);}
+    #[test] fn operation_journal_preserves_rejected_and_equal_time_calls(){
+        let c=CompiledChart::new(vec![n(0,0,NoteKind::Hold,Some(900_000)),n(300_000,1,NoteKind::Mine,None)]);
+        let mut a=Engine::new(&c,1.0);a.record_operations();
+        edge(&mut a,0,0,true);a.advance(200_000);a.advance(200_000);
+        a.clear_keys(200_000);edge(&mut a,200_000,0,true);edge(&mut a,199_999,1,true);a.advance(1_000_000);
+        let ops=a.operations().unwrap();assert_eq!(ops.len(),6);assert_eq!(a.late_edges,1);
+        let mut b=Engine::new(&c,1.0);for &op in ops{op.apply(&mut b);}
+        assert_eq!(a.events,b.events);assert_eq!(a.score,b.score);assert_eq!(a.late_edges,b.late_edges);assert!(b.finished());
+    }
     #[test] fn mine_same_timestamp_chord(){let c=CompiledChart::new(vec![n(100000,0,NoteKind::Tap,None),n(100000,1,NoteKind::Mine,None)]);let mut e=Engine::new(&c,1.0);assert_eq!(edge(&mut e,100000,0,true),Some(Judgment::W1));assert_eq!(edge(&mut e,100000,1,true),Some(Judgment::MineHit));assert_eq!(e.score.mines_hit,1);}
     #[test] fn missed_hold_and_late_edge(){let c=CompiledChart::new(vec![n(0,0,NoteKind::Hold,Some(500000))]);let mut e=Engine::new(&c,1.0);e.advance(200000);assert_eq!(e.score.points,-10.0);assert_eq!(edge(&mut e,0,0,true),None);assert_eq!(e.late_edges,1);}
 }

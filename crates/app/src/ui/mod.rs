@@ -6,3 +6,7 @@ mod media_cache;
 pub mod gameplay;
 
 pub mod results;
+pub mod navigation;
+pub mod scores;
+
+pub mod chart_history;

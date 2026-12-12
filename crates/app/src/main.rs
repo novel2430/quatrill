@@ -9,6 +9,7 @@ mod ui_canvas;
 mod feedback;
 mod background;
 mod scores;
+mod replay;
 
 use egui_sdl3::{egui, sdl3};
 use ui_canvas::EguiCanvas;
@@ -81,10 +82,17 @@ impl Input {
                 return;
             }
             Event::KeyDown{scancode:Some(Scancode::Escape),repeat:false,..} if self.library_session || !self.ui_mode => { self.back=self.library_session; self.quit=true; return; }
+            Event::KeyDown{scancode:Some(k),repeat,..} if self.production&&game.as_deref().is_some_and(|j|j.replaying()&&!j.complete)&&matches!(*k,Scancode::Left|Scancode::Right|Scancode::Space)=>{
+                if *repeat||!self.focused{return;}
+                if let (Some(a),Some(j))=(audio,game.as_deref_mut()){
+                    if *k==Scancode::Space{self.transport.toggle(a,j,received);}else if let Some((s,_,_))=a.position_at(received){self.transport.seek(a,j,received,s+if *k==Scancode::Left{-5.0}else{5.0});}
+                    self.lanes.clear();
+                }return;
+            }
             Event::KeyDown{scancode:Some(k),timestamp,repeat,..} if !self.ui_mode => {
                 if let Some(lane)=self.keys.iter().position(|v|v==k) {
                     if self.production&&(!self.focused||!self.transport.accepts_input()||game.as_deref().is_some_and(|j|j.complete)||audio.is_some_and(|a|!a.position_at(*timestamp).is_some_and(|(_,_,p)|p))){return;}
-                    if game.as_deref().is_some_and(|j|j.autoplay()){return;}
+                    if game.as_deref().is_some_and(|j|j.assisted()){return;}
                     if !*repeat && self.lanes.press(lane,*timestamp) {
                         self.last_age_ms=received.checked_sub(*timestamp).map(|ns|ns as f64/1e6);
                         m.input(*timestamp,received,lane,true,capture);
@@ -96,7 +104,7 @@ impl Input {
             Event::KeyUp{scancode:Some(k),timestamp,..} if !self.ui_mode => {
                 if let Some(lane)=self.keys.iter().position(|v|v==k) {
                     if self.production&&!self.transport.accepts_input(){return;}
-                    if game.as_deref().is_some_and(|j|j.autoplay()){return;}
+                    if game.as_deref().is_some_and(|j|j.assisted()){return;}
                     if self.lanes.0[lane].down { self.lanes.release(lane); m.input(*timestamp,received,lane,false,capture); if let (Some(a),Some(j))=(audio,game.as_deref_mut()){j.input(a,*timestamp,lane,false);} }
                     return;
                 }
@@ -131,22 +139,23 @@ fn run(args: Args) -> Result<(),String> {
             while let Some(launch)=screen.run(&mut g,&mut events){
                 let chart=launch.chart;
                 // Keep all former CLI/debug behavior in the shared gameplay session.
-                let session=Args{offset_ms:launch.options.offset_ms,rate:Some(launch.rate),music:chart.music.clone(),simfile:Some(chart.simfile.clone()),chart:chart.chart_index,autoplay:launch.autoplay,fps:args.fps,vsync_off:args.vsync_off,..Args::default()};
+                let replay=if let Some(id)=launch.replay_id{match screen.scores.as_ref().ok_or("Score database unavailable".to_string()).and_then(|db|db.replay(id,&chart.chart_id)){Ok(record)=>Some(record),Err(e)=>{screen.error(e);screen.resume();continue;}}}else{None};
+                let session=Args{offset_ms:replay.as_ref().map_or(launch.options.offset_ms,|r|r.offset_ms),rate:Some(replay.as_ref().map_or(launch.rate,|r|r.rate)),music:chart.music.clone(),simfile:Some(chart.simfile.clone()),chart:chart.chart_index,autoplay:launch.autoplay&&replay.is_none(),fps:args.fps,vsync_off:args.vsync_off,..Args::default()};
                 let theme=screen.theme().clone();
-                match run_session(session,&mut g,&mut events,&driver,Some((&chart,&launch.options,&theme)),screen.scores.as_mut(),Some(launch.artwork)) {
-                    Ok((back,_))=>{if !back{break;}},
+                match run_session(session,&mut g,&mut events,&driver,Some((&chart,&launch.options,&theme)),screen.scores.as_mut(),Some(launch.artwork),replay) {
+                    Ok((back,_,history))=>{if !back{break;}if let Some(id)=history{screen.completed_history(id);}},
                     Err(e)=>screen.error(format!("Cannot play: {e}")),
                 }
                 let _=set_vsync(&mut g,!args.vsync_off);
                 screen.resume();
             }
             Ok(())
-        } else {run_session(args,&mut g,&mut events,&driver,None,None,None).map(|_|())}
+        } else {run_session(args,&mut g,&mut events,&driver,None,None,None,None).map(|_|())}
     })();
     g.destroy();result
 }
 
-fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driver:&str,entry:Option<(&quatrill_content::library::ChartEntry,&Options,&ui::theme::Theme)>,mut score_store:Option<&mut scores::Store>,mut result_art:Option<ui::preview::ResultArt>) -> Result<(bool,bool),String> {
+fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driver:&str,entry:Option<(&quatrill_content::library::ChartEntry,&Options,&ui::theme::Theme)>,mut score_store:Option<&mut scores::Store>,mut result_art:Option<ui::preview::ResultArt>,replay_record:Option<replay::Record>) -> Result<(bool,bool,Option<i64>),String> {
     let loaded=if let Some((c,_,_))=entry{Some(c.load()?)}else{args.simfile.as_deref().map(Simfile::open).transpose()?.as_ref().map(|f|f.compile(args.chart)).transpose()?};
     if loaded.is_none() && (args.autoplay || args.offset_ms!=0.0 || args.xmod.is_some() || args.exit_on_complete) {return Err("--autoplay, --offset-ms, --xmod and --exit-on-complete require --simfile".into());}
     let scroll_index=loaded.as_ref().map(scroll::ScrollIndex::new);
@@ -168,7 +177,7 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
     let mut settings=Settings::default();
     let production=loaded.is_some()&&!args.lab;
     // Opt-in UI preview only; do not interfere with capture or automated tests.
-    let preview_results=production&&args.capture.is_none()&&!args.exit_on_complete
+    let preview_results=replay_record.is_none()&&production&&args.capture.is_none()&&!args.exit_on_complete
         &&std::env::var_os("QUATRILL_DEBUG_RESULTS").as_deref()==Some(std::ffi::OsStr::new("1"));
     let mut options=entry.map(|(_,o,_)|o.clone()).unwrap_or_default();
     if let Some(x)=args.xmod{options.xmod=true;options.x_multiplier=x;}
@@ -184,7 +193,7 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
     settings.animate=!args.idle;
     let mut vsync_status=match set_vsync(g,settings.vsync) {Ok(())=>format!("requested {}: accepted",settings.vsync),Err(e)=>format!("request failed: {e}")};
     let renderer=g.painter.canvas.renderer_name.clone();
-    println!("Quatrill | P2-R09 | feedback={feedback_mode:?} | video={driver} renderer={renderer} | {vsync_status}");
+    println!("Quatrill | P3-R01 | feedback={feedback_mode:?} | video={driver} renderer={renderer} | {vsync_status}");
     let mut input=Input{library_session:entry.is_some(),production,keys:options.bindings()?,..Default::default()};
     let overlay_key=performance::shortcut(&input.keys);
     println!("Performance overlay: {overlay_key:?} (off by default)");
@@ -195,6 +204,10 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
     let mut metrics=Metrics::default();
     let capture=args.capture.is_some();
     let mut game=loaded.as_ref().map(|c|game::Game::new(&c.chart,args.rate.unwrap_or(1.0),args.autoplay||preview_results,args.offset_ms,feedback_mode,options.hit_sound.enabled()));
+    if let Some(record)=replay_record{
+        let chart=&loaded.as_ref().ok_or("Replay requires a chart")?.chart;
+        game.as_mut().ok_or("Replay requires a game")?.set_replay(record.prepare(chart)?)?;
+    }
     if preview_results{if let Some(j)=game.as_mut(){j.preview_results()?;}}
     // Resolve the song-level background only when entering real gameplay. Start
     // image decoding before audio initialization; neither decoder touches CPAL.
@@ -243,6 +256,9 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
     let mut result=Ok(());
     let mut theme_pending=production;
     let mut saved_result:Option<scores::SaveStatus>=None;
+    let mut open_history=None;
+    let mut replay_error:Option<String>=None;
+    let mut replay_controls=ui::gameplay::ReplayControls::new();
     let mut was_results=false;
     let mut result_epoch=None;
     let mut result_bins=[0;19];
@@ -289,12 +305,12 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
         }
         if let (Some(a),Some(j))=(audio.as_ref(),game.as_mut()){
             j.update(a,ticks_ns());
-            if j.autoplay(){for lane in 0..4{input.lanes.0[lane].down=(!production||input.transport.accepts_input())&&j.engine.key_down(lane);}}
+            if j.assisted(){for lane in 0..4{input.lanes.0[lane].down=(!production||input.transport.accepts_input())&&j.engine.key_down(lane);}}
             if !j.complete {saved_result=None;}
             if j.complete && !j.restart_pending {
                 playing=false;
                 if production && (saved_result.is_none() || result_epoch!=j.attempt_epoch()){
-                    let status=if j.autoplay(){scores::SaveStatus::Autoplay}else if let (Some((c,_,_)),Some(store),Some(loaded))=(entry,score_store.as_deref_mut(),loaded.as_ref()){
+                    let status=if let Some(status)=j.replay_status(){status}else if j.autoplay(){scores::SaveStatus::Autoplay}else if let (Some((c,_,_)),Some(store),Some(loaded))=(entry,score_store.as_deref_mut(),loaded.as_ref()){
                         store.save(&c.chart_id,&c.title,&c.artist,&c.difficulty,&loaded.chart,j,audio_rate,args.offset_ms,msd.as_ref().and_then(|v|v.as_ref().ok()).map(|v|v[0]),&options).unwrap_or_else(scores::SaveStatus::Failed)
                     }else if entry.is_some(){scores::SaveStatus::Failed("Score database unavailable".into())}else{scores::SaveStatus::Unranked};
                     result_bins=ui::results::timing_bins(j);
@@ -338,14 +354,30 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
                 if theme_pending{if entry.is_none(){ui::theme::install_fonts(ctx);}ui::theme::apply(ctx,entry.map(|(_,_,t)|t).unwrap_or(&fallback_theme));theme_pending=false;}
                 if let (Some(c),Some(j))=(loaded.as_ref(),game.as_ref()) {
                     let rating=msd.as_ref().and_then(|v|v.as_ref().ok()).map(|v|v[0]);
+                    if !input.focused{replay_controls.clear_draft();}
                     let actions=if j.complete&&!j.restart_pending {
                         if let Some(art)=result_art.as_mut(){art.poll(ctx);}
-                        ui::results::draw(ctx,entry.map(|(_,_,t)|t).unwrap_or(&fallback_theme),c,j,audio_rate,rating,saved_result.as_ref().unwrap_or(&scores::SaveStatus::Unranked),&result_bins,input.library_session,entry.map(|(c,_,_)|c),result_art.as_ref(),result_history.as_ref())
-                    }else{ui::gameplay::draw(ctx,c,j,&options,audio_rate,rating,sim_seconds,input.transport,input.library_session,overlay_key)};
+                        ui::results::draw(ctx,entry.map(|(_,_,t)|t).unwrap_or(&fallback_theme),c,j,audio_rate,rating,saved_result.as_ref().unwrap_or(&scores::SaveStatus::Unranked),&result_bins,input.library_session,entry.map(|(c,_,_)|c),result_art.as_ref(),result_history.as_ref(),replay_error.as_deref())
+                    }else{ui::gameplay::draw(ctx,c,j,&options,audio_rate,rating,sim_seconds,input.transport,input.library_session,overlay_key,entry.map(|(_,_,t)|t).unwrap_or(&fallback_theme),&mut replay_controls)};
                     if actions.exit{input.back=input.library_session;input.quit=true;}
+                    if actions.view_history{if let Some(scores::SaveStatus::Saved{id,..})=saved_result.as_ref(){open_history=Some(*id);input.back=true;input.quit=true;}}
                     if let (Some(a),Some(j))=(audio.as_ref(),game.as_mut()){
-                        if actions.retry{input.transport.retry(a,j,ticks_ns());input.lanes.clear();}
+                        if actions.watch_replay {
+                            let prepared=(||{
+                                if a.position_at(ticks_ns()).is_none(){return Err("Audio clock unavailable; try again".to_string());}
+                                let id=match saved_result.as_ref(){Some(scores::SaveStatus::Saved{id,..})=>*id,_=>return Err("No saved attempt".to_string())};
+                                let chart_id=&entry.ok_or("Replay requires a library chart")?.0.chart_id;
+                                let record=score_store.as_deref().ok_or("Score database unavailable")?.replay(id,chart_id)?;
+                                record.prepare(&c.chart).and_then(|r|j.set_replay(r))
+                            })();
+                            match prepared{Ok(())=>{replay_error=None;input.transport.retry(a,j,ticks_ns());input.lanes.clear();},Err(e)=>replay_error=Some(e)}
+                        }
+                        if actions.retry{replay_controls.clear_draft();replay_error=None;input.transport.retry(a,j,ticks_ns());input.lanes.clear();}
                         if actions.toggle{input.transport.toggle(a,j,ticks_ns());input.lanes.clear();}
+                        if let Some(target)=actions.seek.filter(|_|input.focused){input.transport.seek(a,j,ticks_ns(),target);input.lanes.clear();}
+                        if let Some(speed)=actions.replay_speed{if j.replaying()&&input.focused&&input.transport.can_seek(){
+                            if let Some(effective)=ui::gameplay::viewing_rate(audio_rate,speed){if a.try_send(Command::Rate(effective)){replay_controls.speed=speed;}}
+                        }}
                     }
                 }
                 if input.performance && !game.as_ref().is_some_and(|j|j.complete&&!j.restart_pending) {
@@ -496,7 +528,7 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
         std::fs::write(dir.join("feedback-settings.txt"),format!("mode={feedback_mode:?}\nrate={audio_rate}\nchart_index={}\noffset_ms={}\nautoplay={}\nvisual_intensity={}\nhit_volume={}\nhit_sound={:?}\nscroll_speed={}\nxmod={}\nx_multiplier={}\nfield_width={}\nreverse={}\nstyle={:?}\n",args.chart,args.offset_ms,args.autoplay,settings.intensity,hit_volume,options.hit_sound,settings.speed,settings.xmod,settings.x_multiplier,settings.width,settings.reverse,settings.style)).map_err(|e|e.to_string())?;
         println!("Capture: {} ({} frames, {} lane events)",dir.display(),metrics.captured.len(),metrics.input_events.len());
     }
-    result.map(|_|(input.back,game.is_some()))
+    result.map(|_|(input.back,game.is_some(),open_history))
 }
 struct StderrLogger;
 impl log::Log for StderrLogger {

@@ -121,7 +121,7 @@ pub fn options_ui(ui:&mut egui::Ui,o:&mut Options,key_draft:&mut [String;4],noti
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Transport { Running, Pausing, Paused, Countdown{until:u64}, Resuming, Restarting{epoch:u64} }
+pub enum Transport { Running, Pausing, Paused, Countdown{until:u64}, Resuming, Restarting{epoch:u64}, Seeking{epoch:u64} }
 impl Default for Transport {fn default()->Self{Self::Running}}
 impl Transport {
     pub fn accepts_input(self)->bool{matches!(self,Self::Running)}
@@ -130,6 +130,7 @@ impl Transport {
             Self::Pausing if position.is_some_and(|(_,_,p)|!p)=>*self=Self::Paused,
             Self::Countdown{until} if now>=until=>{*self=Self::Resuming;return Some(Command::Playing(true));},
             Self::Resuming if position.is_some_and(|(_,_,p)|p)=>*self=Self::Running,
+            Self::Seeking{epoch} if position.is_some_and(|(_,e,p)|e>epoch&&!p)=>*self=Self::Paused,
             Self::Restarting{epoch} if position.is_some_and(|(_,e,_)|e>epoch)=>*self=Self::Running,
             _=>{}
         }None
@@ -138,6 +139,7 @@ impl Transport {
         if j.complete&&!j.restart_pending{return;}
         match *self {
             Self::Running|Self::Resuming=>self.pause(a,j,now),
+            Self::Paused if j.replaying()=>{if a.try_send(Command::Playing(true)){*self=Self::Resuming;}},
             Self::Paused=>*self=Self::Countdown{until:now.saturating_add(3_000_000_000)},
             Self::Countdown{..}=>*self=Self::Paused,
             _=>{}
@@ -146,19 +148,28 @@ impl Transport {
     pub fn pause(&mut self,a:&Audio,j:&mut Game<'_>,now:u64){
         if j.complete&&!j.restart_pending{return;}
         match *self {
-            Self::Running|Self::Resuming=>{j.clear(a,now);a.send(Command::Playing(false));*self=Self::Pausing;},
+            Self::Running|Self::Resuming=>{if a.try_send(Command::Playing(false)){j.clear(a,now);*self=Self::Pausing;}},
             Self::Countdown{..}=>*self=Self::Paused,
             _=>{}
         }
     }
     pub fn retry(&mut self,a:&Audio,j:&mut Game<'_>,now:u64){
-        if matches!(self,Self::Restarting{..}){return;}
-        if let Some((_,epoch,_))=a.position_at(now){j.restart_from(epoch);a.send(Command::Restart);*self=Self::Restarting{epoch};}
+        if matches!(self,Self::Restarting{..}|Self::Seeking{..}){return;}
+        if let Some((_,epoch,_))=a.position_at(now){if a.try_send(Command::Restart){j.restart_from(epoch);*self=Self::Restarting{epoch};}}
+    }
+    pub fn can_seek(self)->bool{matches!(self,Self::Running|Self::Paused)}
+    pub fn seek(&mut self,a:&Audio,j:&mut Game<'_>,now:u64,seconds:f64){
+        if !self.can_seek()||!j.replaying()||j.complete||!seconds.is_finite(){return;}
+        if let Some((_,epoch,_))=a.position_at(now){
+            if a.try_send(Command::SeekPaused(seconds.clamp(j.start,j.end))){
+                j.seek_from(epoch);*self=Self::Seeking{epoch};
+            }
+        }
     }
     fn countdown(self,now:u64)->Option<u64>{if let Self::Countdown{until}=self{Some(until.saturating_sub(now).div_ceil(1_000_000_000).max(1))}else{None}}
 }
 #[derive(Default)]
-pub struct Actions {pub toggle:bool,pub retry:bool,pub exit:bool}
+pub struct Actions {pub toggle:bool,pub retry:bool,pub exit:bool,pub watch_replay:bool,pub view_history:bool,pub seek:Option<f64>,pub replay_speed:Option<f64>}
 fn snap_pixel(v:f32,scale:f32)->f32{(v*scale).round()/scale}
 fn label(p:&egui::Painter,pos:Pos2,align:Align2,text:impl ToString,size:f32,color:Color32){
     let scale=p.pixels_per_point();
@@ -180,7 +191,73 @@ fn feedback_stack_top(receptor:f32,gap:f32,height:f32,reverse:bool,top:f32,botto
     desired.clamp(top,(bottom-height).max(top))
 }
 /// HUD is drawn in logical points, independent of application light/dark palette.
-pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,msd:Option<f32>,seconds:f64,transport:Transport,library:bool,overlay_key:Scancode)->Actions {
+pub struct ReplayControls {draft:Option<f64>,pub speed:f64}
+impl ReplayControls {pub fn new()->Self{Self{draft:None,speed:1.0}}pub fn clear_draft(&mut self){self.draft=None;}}
+fn clock_text(seconds:f64)->String{
+    let t=seconds.abs().floor() as u64;
+    format!("{}{}:{:02}",if seconds<0.0{"-"}else{""},t/60,t%60)
+}
+/// Viewing speed is relative to the recorded rate; never changes score semantics.
+pub fn viewing_rate(recorded:f64,speed:f64)->Option<f64>{
+    let rate=recorded*speed;
+    (speed.is_finite()&&speed>0.0&&(0.5..=2.0).contains(&rate)).then_some(rate)
+}
+fn replay_dock(ctx:&egui::Context,j:&Game<'_>,rate:f64,seconds:f64,transport:Transport,t:&super::theme::Theme,controls:&mut ReplayControls,actions:&mut Actions,library:bool)->f32{
+    let source=(seconds-j.chart_seconds(0.0)).clamp(j.start,j.end);
+    let enabled=transport.can_seek()&&!j.restart_pending;
+    let mut root=egui::Ui::new(ctx.clone(),egui::Id::new("replay-dock-root"),egui::UiBuilder::new().layer_id(egui::LayerId::background()).max_rect(ctx.content_rect()));
+    egui::Panel::bottom("replay-dock").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::symmetric(8,4))).show_inside(&mut root,|ui|{
+        // Local compact controls; do not change the global QDS or gameplay HUD.
+        ui.spacing_mut().item_spacing=Vec2::new(6.0,3.0);
+        ui.spacing_mut().button_padding=Vec2::new(6.0,2.0);
+        ui.spacing_mut().interact_size.y=20.0;
+        for style in [egui::TextStyle::Button,egui::TextStyle::Body,egui::TextStyle::Small] {
+            if let Some(font)=ui.style_mut().text_styles.get_mut(&style){font.size=12.0;}
+        }
+        if !enabled{controls.clear_draft();}
+        let mut target=controls.draft.unwrap_or(source);
+        let width=ui.available_width().max(1.0);
+        let response=ui.scope(|ui|{
+            ui.spacing_mut().slider_width=width;
+            // The default QDS extreme background equals the panel surface.
+            // Override only the timeline: visible track, elapsed fill, square handle.
+            let v=ui.visuals_mut();
+            v.extreme_bg_color=t.border;
+            v.selection.bg_fill=t.accent;
+            v.slider_trailing_fill=true;
+            v.widgets.noninteractive.bg_fill=t.border;
+            v.widgets.noninteractive.weak_bg_fill=t.border;
+            for w in [&mut v.widgets.inactive,&mut v.widgets.hovered,&mut v.widgets.active]{
+                w.bg_fill=t.accent;w.weak_bg_fill=t.accent;w.bg_stroke=egui::Stroke::new(1.0_f32,t.text);
+            }
+            ui.add_enabled(enabled,egui::Slider::new(&mut target,j.start..=j.end).show_value(false))
+        }).inner;
+        // Preview while dragging; commit only once on release (or a keyboard edit).
+        if enabled {
+            if response.is_pointer_button_down_on(){controls.draft=Some(target);}
+            else if controls.draft.take().is_some()||response.changed(){actions.seek=Some(target);}
+        }
+        ui.horizontal_wrapped(|ui|{
+            actions.toggle=ui.add_enabled(enabled,egui::Button::new(if transport==Transport::Paused{"Play (F3)"}else{"Pause (F3)"})).on_hover_text("Space / F3 · Play or pause").clicked();
+            if ui.add_enabled(enabled,egui::Button::new("-5s")).on_hover_text("Left · Seek backward").clicked(){actions.seek=Some(source-5.0);}
+            if ui.add_enabled(enabled,egui::Button::new("+5s")).on_hover_text("Right · Seek forward").clicked(){actions.seek=Some(source+5.0);}
+            actions.retry=ui.add_enabled(!matches!(transport,Transport::Seeking{..}|Transport::Restarting{..}),egui::Button::new("Restart (F2)")).clicked();
+            ui.add_enabled_ui(enabled,|ui|{
+                egui::ComboBox::from_id_salt("replay-speed").width(82.0).selected_text(format!("View {:.2}x",controls.speed)).show_ui(ui,|ui|{
+                    for speed in [0.5,0.75,1.0,1.25,1.5,2.0]{
+                        if ui.add_enabled(viewing_rate(rate,speed).is_some(),egui::Button::new(format!("{speed:.2}x")).selected(controls.speed==speed)).clicked(){actions.replay_speed=Some(speed);ui.close();}
+                    }
+                });
+            });
+            actions.exit=ui.button(if library{"Back (Esc)"}else{"Quit (Esc)"}).clicked();
+            let state=match transport{Transport::Running=>"Playing",Transport::Paused=>"Paused",Transport::Seeking{..}=>"Seeking…",Transport::Restarting{..}=>"Restarting…",Transport::Pausing=>"Pausing…",_=>"Resuming…"};
+            ui.label(egui::RichText::new(format!("{} / {}",clock_text(target),clock_text(j.end))).strong());
+            ui.label(egui::RichText::new("REPLAY · UNRANKED").strong().color(t.accent));
+            ui.small(format!("{state} · Recorded {rate:.2}x"));
+        });
+    }).response.rect.top()
+}
+pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,msd:Option<f32>,seconds:f64,transport:Transport,library:bool,overlay_key:Scancode,t:&super::theme::Theme,replay_controls:&mut ReplayControls)->Actions {
     let mut actions=Actions::default();let r=ctx.content_rect();
     let p=ctx.layer_painter(egui::LayerId::new(egui::Order::Background,egui::Id::new("gameplay-hud")));
     let fg=Color32::from_rgb(225,232,239);let muted=Color32::from_rgb(163,179,194);
@@ -231,7 +308,8 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,ms
     let count=if o.hud==Hud::Standard{4}else{3};
     let stack_height=offsets[count-1]+heights[count-1];
     let top_limit=y+if o.hud==Hud::Standard {52.0}else{12.0};
-    let bottom_limit=bottom-36.0;
+    let dock_top=if j.replaying(){Some(replay_dock(ctx,j,rate,seconds,transport,t,replay_controls,&mut actions,library))}else{None};
+    let bottom_limit=dock_top.map_or(bottom-36.0,|top|top-8.0);
     let top_y=feedback_stack_top(receptor_y,receptor_gap,stack_height,o.reverse,top_limit,bottom_limit);
     for (i,(galley,color,visible)) in rows.into_iter().take(count).enumerate(){
         if visible {
@@ -239,6 +317,7 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,ms
             p.galley(Pos2::new(snap_pixel(origin.x,scale),snap_pixel(origin.y,scale)),galley,color);
         }
     }
+    if j.replaying(){return actions;}
     let bar=Rect::from_min_size(Pos2::new(x,bottom-4.0),Vec2::new((right-x).max(0.0),3.0));
     p.rect_filled(bar,0.0,Color32::from_rgb(60,72,86));
     let fill=Rect::from_min_size(bar.min,Vec2::new(bar.width()*progress(seconds,j.chart_seconds(0.0),j.chart_seconds(j.end)),3.0));p.rect_filled(fill,0.0,Color32::from_rgb(143,184,204));
@@ -247,7 +326,7 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,ms
         let title=match transport{Transport::Pausing=>"Pausing…",Transport::Paused=>"Paused",Transport::Countdown{..}=>"Get ready",Transport::Resuming=>"Resuming…",Transport::Restarting{..}=>"Restarting…",_=>""};
         egui::Window::new(title).id(egui::Id::new("r03-pause")).anchor(Align2::CENTER_CENTER,[0.0,0.0]).collapsible(false).resizable(false).show(ctx,|ui|{
             if let Some(n)=transport.countdown(ticks_ns()){ui.heading(n.to_string());ui.label("Press F3 to cancel");}
-            ui.horizontal(|ui|{if transport==Transport::Paused{actions.toggle=ui.button("Resume (F3)").clicked();}else if matches!(transport,Transport::Countdown{..}){actions.toggle=ui.button("Cancel").clicked();}actions.retry=ui.button("Retry (F2)").clicked();actions.exit=ui.button(if library{"Back to library"}else{"Quit"}).clicked();});
+            ui.horizontal(|ui|{if transport==Transport::Paused{actions.toggle=ui.button("Resume (F3)").clicked();}else if matches!(transport,Transport::Countdown{..}){actions.toggle=ui.button("Cancel").clicked();}actions.retry=ui.button("Retry (F2)").clicked();actions.exit=ui.button(if library{"Back"}else{"Quit"}).clicked();});
         });
     }
     actions
@@ -279,6 +358,17 @@ mod tests {
     #[test] fn subdivisions(){for (row,i) in [(0,0),(48,0),(24,1),(16,2),(32,2),(12,3),(36,3),(6,4),(-12,3)]{assert_eq!(beat_color_index(row),i);}}
     #[test] fn countdown_waits_for_audio(){let mut t=Transport::Pausing;assert!(t.observe(Some((1.0,0,true)),0).is_none());assert_eq!(t,Transport::Pausing);t.observe(Some((1.1,0,false)),0);assert_eq!(t,Transport::Paused);t=Transport::Countdown{until:3_000_000_000};assert!(t.observe(None,2_999_999_999).is_none());assert!(matches!(t.observe(None,3_000_000_000),Some(Command::Playing(true))));assert!(!t.accepts_input());t.observe(Some((1.1,0,false)),3_000_000_001);assert_eq!(t,Transport::Resuming);t.observe(Some((1.2,0,true)),3_000_000_002);assert!(t.accepts_input());}
     #[test] fn retry_waits_for_new_epoch(){let mut t=Transport::Restarting{epoch:3};t.observe(Some((3.0,3,true)),0);assert!(!t.accepts_input());t.observe(Some((-2.0,4,true)),0);assert!(t.accepts_input());}
+    #[test] fn seek_ack_requires_new_paused_epoch(){
+        let mut t=Transport::Seeking{epoch:4};
+        for p in [None,Some((2.0,4,false)),Some((3.0,5,true))]{t.observe(p,0);assert_eq!(t,Transport::Seeking{epoch:4});assert!(!t.can_seek());}
+        t.observe(Some((3.0,5,false)),0);assert_eq!(t,Transport::Paused);assert!(t.can_seek());assert!(!t.accepts_input());
+    }
+    #[test] fn viewing_speed_keeps_original_rate_and_mixer_limits(){
+        assert_eq!(viewing_rate(1.0,0.5),Some(0.5));assert_eq!(viewing_rate(1.2,1.5),Some(1.2*1.5));
+        assert_eq!(viewing_rate(0.5,0.5),None);assert_eq!(viewing_rate(2.0,1.25),None);
+        assert_eq!(viewing_rate(1.0,f64::NAN),None);assert_eq!(viewing_rate(1.0,0.0),None);
+        assert_eq!(clock_text(-2.0),"-0:02");assert_eq!(clock_text(125.3),"2:05");
+    }
     #[test] fn progress_bounds(){assert_eq!(progress(-2.0,0.0,10.0),0.0);assert_eq!(progress(5.0,0.0,10.0),0.5);assert_eq!(progress(20.0,0.0,10.0),1.0);assert_eq!(progress(1.0,1.0,1.0),0.0);}
     #[test] fn key_validation(){let mut o=Options::default();assert_eq!(o.bindings().unwrap(),[Scancode::D,Scancode::F,Scancode::J,Scancode::K]);o.keys[0]="F".into();assert!(o.bindings().is_err());o.keys[0]="Escape".into();assert!(o.bindings().is_err());o.keys[0]="not a key".into();assert!(o.bindings().is_err());o.normalize();assert_eq!(o.keys,Options::default().keys);}
     #[test] fn old_preferences_default_gameplay(){let p:super::super::model::Preferences=toml::from_str("theme = \"fog\"

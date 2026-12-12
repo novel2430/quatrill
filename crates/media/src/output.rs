@@ -141,7 +141,11 @@ impl Audio {
     }
 
     pub fn send(&self, command: Command) {
-        if self.shared.commands.push(command).is_err() { self.shared.command_drops.fetch_add(1, Ordering::Relaxed); }
+        let _=self.try_send(command);
+    }
+    /// Allows replay transport to avoid entering a pending state if the queue is full.
+    pub fn try_send(&self, command: Command) -> bool {
+        if self.shared.commands.push(command).is_err() { self.shared.command_drops.fetch_add(1, Ordering::Relaxed);false } else {true}
     }
     pub fn song_at(&self, sdl_ns: u64) -> Option<(f64,u64)> { self.clock.at(sdl_ns) }
     pub fn position_at(&self, sdl_ns:u64) -> Option<(f64,u64,bool)> {
@@ -239,6 +243,17 @@ mod tests {
         c.push(block(130_000_000,0.0,480.0,1));
         assert_eq!(c.at(1_139_000_000).unwrap().1,0);
         assert_eq!(c.at(1_140_000_000).unwrap().1,1);
+    }
+    #[test] fn seek_epoch_and_rate_follow_audible_segments(){
+        let mut c=Clock::new(48_000);
+        c.push(block(100_000_000,0.0,480.0,0));
+        let mut seek=block(110_000_000,24_000.0,24_000.0,1);seek.playing=false;c.push(seek);
+        assert_eq!(c.at(1_119_000_000).unwrap().1,0);
+        assert_eq!(c.at(1_125_000_000),Some((0.5,1)));
+        let mut resumed=block(120_000_000,24_000.0,24_720.0,1);resumed.rate=1.5;c.push(resumed);
+        assert!((c.at(1_135_000_000).unwrap().0-0.5075).abs()<1e-9);
+        c.push(block(130_000_000,4800.0,4800.0,2));
+        assert_eq!(c.at(1_145_000_000),Some((0.1,2)));
     }
     #[test] fn clock_rejects_single_outlier() {
         let mut c=Clock::new(48_000);
