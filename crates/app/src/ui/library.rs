@@ -176,6 +176,11 @@ impl Screen {
             ui.add_space(8.0);
             let can_play=c.root_available&&c.music.as_ref().is_some_and(|p|p.is_file());
             if theme::primary(ui,&t,"Play",can_play).clicked(){self.launch=true;}
+            let key=(c.chart_id.clone(),crate::scores::rate_key(f64::from(self.filter.rate)));
+            if self.pb_key.as_ref()!=Some(&key){
+                self.pb_label=match &self.scores{Some(db)=>match db.best(&key.0,f64::from(self.filter.rate)){Ok(Some(b))=>format!("Personal best · {} · {:.2}% · {} combo",b.grade,b.accuracy,b.combo),Ok(None)=>"Personal best —".into(),Err(e)=>format!("Personal best unavailable: {e}")},None=>"Personal best unavailable".into()};self.pb_key=Some(key);
+            }
+            ui.label(RichText::new(&self.pb_label).size(12.0).color(t.muted));
             if !c.root_available{ui.colored_label(t.warning,"Songs root unavailable");}
             if c.root_available&&!can_play{ui.colored_label(t.warning,match &c.music{Some(p)=>format!("Missing music: {}",p.display()),None=>"No MUSIC file found".into()});}
             ui.add_space(10.0);
@@ -226,11 +231,7 @@ impl Screen {
             // The header refreshes on repaint; launch is revalidated in run().
             let c=&self.charts[self.selected.unwrap_or(i)];
             let favorite=self.prefs.favorites.contains(&c.chart_id);
-            ui.add_space(10.0);ui.horizontal(|ui|{ui.selectable_value(&mut self.prefs.gameplay.xmod,false,"C-Mod");ui.selectable_value(&mut self.prefs.gameplay.xmod,true,"X-Mod");});let width=ui.available_width().max(40.0);if self.prefs.gameplay.xmod{ui.label(format!("X-Mod {:.2}x",self.prefs.gameplay.x_multiplier));theme::slider(ui,&t,true,&mut self.prefs.gameplay.x_multiplier,0.25..=10.0,0.05,width);}else{ui.label(format!("C-Mod {:.0}",self.prefs.gameplay.speed));theme::slider(ui,&t,true,&mut self.prefs.gameplay.speed,150.0..=1200.0,10.0,width);}ui.checkbox(&mut self.autoplay,"Autoplay (unranked)");let key=(c.chart_id.clone(),crate::scores::rate_key(f64::from(self.filter.rate)));
-            if self.pb_key.as_ref()!=Some(&key){
-                self.pb_label=match &self.scores{Some(db)=>match db.best(&key.0,f64::from(self.filter.rate)){Ok(Some(b))=>format!("Personal best · {} · {:.2}% · {} combo",b.grade,b.accuracy,b.combo),Ok(None)=>"Personal best —".into(),Err(e)=>format!("Personal best unavailable: {e}")},None=>"Personal best unavailable".into()};self.pb_key=Some(key);
-            }
-            ui.label(RichText::new(&self.pb_label).size(12.0).color(t.muted));
+            ui.add_space(10.0);ui.horizontal(|ui|{ui.selectable_value(&mut self.prefs.gameplay.xmod,false,"C-Mod");ui.selectable_value(&mut self.prefs.gameplay.xmod,true,"X-Mod");});let width=ui.available_width().max(40.0);if self.prefs.gameplay.xmod{ui.label(format!("X-Mod {:.2}x",self.prefs.gameplay.x_multiplier));theme::slider(ui,&t,true,&mut self.prefs.gameplay.x_multiplier,0.25..=10.0,0.05,width);}else{ui.label(format!("C-Mod {:.0}",self.prefs.gameplay.speed));theme::slider(ui,&t,true,&mut self.prefs.gameplay.speed,150.0..=1200.0,10.0,width);}ui.checkbox(&mut self.autoplay,"Autoplay (unranked)");
             ui.horizontal(|ui|{if ui.button(if favorite{"Unfavorite"}else{"Favorite"}).clicked(){self.favorite();}if ui.checkbox(&mut self.prefs.preview,"Preview").changed(){self.save();}});
             if !self.preview.status.is_empty(){ui.label(RichText::new(&self.preview.status).size(12.0).color(t.muted));}
         });});

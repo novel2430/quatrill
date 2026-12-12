@@ -104,8 +104,20 @@ pub fn options_ui(ui:&mut egui::Ui,o:&mut Options,key_draft:&mut [String;4],noti
     ui.add(egui::Slider::new(&mut o.music_volume,0.0..=1.0).text("Music volume"));
     ui.add(egui::Slider::new(&mut o.offset_ms,-500.0..=500.0).step_by(1.0).text("Global offset (ms)"));
     ui.small("Positive offset advances chart time relative to music; negative delays it. Real-time milliseconds at any rate.");
-    ui.checkbox(&mut o.vsync,"Gameplay VSync");
-    ui.add(egui::Slider::new(&mut o.fps_limit,0..=1000).text("Gameplay FPS cap (0 = unlimited)"));
+    ui.horizontal_wrapped(|ui| {
+        ui.label("Present mode");
+        if ui.selectable_label(o.vsync&&o.fps_limit==0,"VSync").clicked(){o.vsync=true;o.fps_limit=0;}
+        if ui.selectable_label(!o.vsync&&o.fps_limit>0,"Fixed FPS").clicked(){o.vsync=false;if o.fps_limit==0{o.fps_limit=120;}}
+        if ui.selectable_label(!o.vsync&&o.fps_limit==0,"Unlimited").clicked(){o.vsync=false;o.fps_limit=0;}
+    });
+    if !o.vsync&&o.fps_limit>0 {
+        ui.add(egui::Slider::new(&mut o.fps_limit,1..=1000).text("Gameplay FPS cap"));
+        ui.horizontal_wrapped(|ui|{for fps in [60,120,144,240]{if ui.button(fps.to_string()).clicked(){o.fps_limit=fps;}}});
+    }else if o.vsync&&o.fps_limit>0 {
+        ui.small(format!("Legacy combined mode: VSync + {} FPS cap. Select a mode above to change it.",o.fps_limit));
+    }
+    let key=crate::performance::shortcut(&o.bindings().unwrap_or([Scancode::D,Scancode::F,Scancode::J,Scancode::K]));
+    ui.small(format!("{key:?}: toggle performance overlay during play (off by default)."));
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,7 +180,7 @@ fn feedback_stack_top(receptor:f32,gap:f32,height:f32,reverse:bool,top:f32,botto
     desired.clamp(top,(bottom-height).max(top))
 }
 /// HUD is drawn in logical points, independent of application light/dark palette.
-pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,msd:Option<f32>,seconds:f64,transport:Transport,library:bool)->Actions {
+pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,msd:Option<f32>,seconds:f64,transport:Transport,library:bool,overlay_key:Scancode)->Actions {
     let mut actions=Actions::default();let r=ctx.content_rect();
     let p=ctx.layer_painter(egui::LayerId::new(egui::Order::Background,egui::Id::new("gameplay-hud")));
     let fg=Color32::from_rgb(225,232,239);let muted=Color32::from_rgb(163,179,194);
@@ -230,7 +242,7 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,ms
     let bar=Rect::from_min_size(Pos2::new(x,bottom-4.0),Vec2::new((right-x).max(0.0),3.0));
     p.rect_filled(bar,0.0,Color32::from_rgb(60,72,86));
     let fill=Rect::from_min_size(bar.min,Vec2::new(bar.width()*progress(seconds,j.chart_seconds(0.0),j.chart_seconds(j.end)),3.0));p.rect_filled(fill,0.0,Color32::from_rgb(143,184,204));
-    label(&p,Pos2::new(x,bottom-8.0),Align2::LEFT_BOTTOM,"F3 Pause · F2 Retry · Esc Exit",11.0,muted);
+    label(&p,Pos2::new(x,bottom-8.0),Align2::LEFT_BOTTOM,format!("F3 Pause · F2 Retry · {overlay_key:?} Perf · Esc Exit"),11.0,muted);
     if transport!=Transport::Running {
         let title=match transport{Transport::Pausing=>"Pausing…",Transport::Paused=>"Paused",Transport::Countdown{..}=>"Get ready",Transport::Resuming=>"Resuming…",Transport::Restarting{..}=>"Restarting…",_=>""};
         egui::Window::new(title).id(egui::Id::new("r03-pause")).anchor(Align2::CENTER_CENTER,[0.0,0.0]).collapsible(false).resizable(false).show(ctx,|ui|{

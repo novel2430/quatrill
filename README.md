@@ -201,3 +201,16 @@ background media and formal hit-feedback system are later rounds.
 Use `--lab` with `--simfile` to retain the previous diagnostic windows and F1
 input-mode switch. `--capture DIR` records timing/score logs in either mode.
 See `reports/P2/R03/report.md` for scope and the local acceptance checklist.
+
+## P2-R09 — Frame stability (local acceptance pending)
+
+During gameplay press **F4** to toggle the read-only performance overlay (off by
+default). If F4 is already a lane key, the first unused key in F4–F8 is shown in
+Settings and the HUD. F3 pauses, F2 retries. The overlay includes application FPS,
+frame interval P95/P99/max, recent history, long-frame count, work/Present times,
+SDL display refresh and renderer VSync state. It does not measure display scanout.
+
+Settings → Audio / timing / display offers VSync, Fixed FPS and Unlimited. For a
+60 Hz display, try Fixed 120 FPS and compare with VSync; the original VSync default
+is unchanged until local acceptance. Explicit FPS caps now use absolute-deadline
+pacing. See `reports/P2/R09/report.md` and `tools/phase2-r09-check.sh`.
