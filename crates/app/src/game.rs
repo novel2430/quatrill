@@ -6,18 +6,23 @@ use std::{io::Write,path::Path};
 pub struct Game<'a> {
     chart:&'a CompiledChart, rate:f64, pub engine:Engine, epoch:Option<u64>,
     auto:Option<AutoPlayer>, replay:Option<crate::replay::Playback>, offset_seconds:f64,
+    pub timing:crate::timing::TimingContext,
     pub feedback:Feedback, sound_enabled:bool, feedback_cursor:usize, roll_seen:[u64;4], pub complete:bool, pub last:Option<Judgment>, pub last_offset:Option<i64>,
     pub clock_rejected:u64, pub end:f64, pub start:f64, pub restart_pending:bool, seek_pending:bool,
 }
 fn us(s:f64)->i64{(s*1e6).round() as i64}
 impl<'a> Game<'a> {
+    #[cfg(test)]
     pub fn new(chart:&'a CompiledChart,rate:f64,autoplay:bool,offset_ms:f64,mode:Mode,sound_enabled:bool)->Self {
+        Self::with_timing(chart,rate,autoplay,crate::timing::TimingContext::recorded(offset_ms,0.0),mode,sound_enabled)
+    }
+    pub fn with_timing(chart:&'a CompiledChart,rate:f64,autoplay:bool,timing:crate::timing::TimingContext,mode:Mode,sound_enabled:bool)->Self {
         let first=chart.notes().first().map(|n|n.hit_us).unwrap_or(0) as f64/1e6;
         let last=chart.notes().iter().map(|n|n.end_us.unwrap_or(n.hit_us).max(n.hit_us)).max().unwrap_or(0) as f64/1e6;
         // Positive offset advances chart time relative to audio, in real ms.
-        let offset_seconds=offset_ms*rate/1000.0;
+        let offset_seconds=timing.judgment_seconds(rate);
         let mut engine=Engine::new(chart,rate);if !autoplay{engine.record_operations();}
-        Self{chart,rate,engine,epoch:None,replay:None,auto:autoplay.then(||AutoPlayer::new(chart,rate)),offset_seconds,feedback:Feedback::new(mode),sound_enabled,feedback_cursor:0,roll_seen:[0;4],complete:false,last:None,last_offset:None,clock_rejected:0,start:(first-offset_seconds).min(0.0)-2.0*rate,end:(last-offset_seconds).max(0.0)+rate, restart_pending:false,seek_pending:false}
+        Self{chart,rate,engine,epoch:None,replay:None,auto:autoplay.then(||AutoPlayer::new(chart,rate)),offset_seconds,timing,feedback:Feedback::new(mode),sound_enabled,feedback_cursor:0,roll_seen:[0;4],complete:false,last:None,last_offset:None,clock_rejected:0,start:(first-offset_seconds).min(0.0)-2.0*rate,end:(last-offset_seconds).max(0.0)+rate, restart_pending:false,seek_pending:false}
     }
     pub fn autoplay(&self)->bool {self.auto.is_some()}
     pub fn replaying(&self)->bool{self.replay.is_some()}
@@ -82,12 +87,13 @@ impl<'a> Game<'a> {
         if self.assisted(){return;}
         let Some((s,e,playing))=a.position_at(ns) else {self.clock_rejected+=1;return;};
         if !self.sync(e)||self.complete {return;}
-        if !playing {if !down {self.engine.clear_keys(us(s+self.offset_seconds));self.collect_feedback(ns,false,|cmd|a.send(cmd));}return;}
-        self.engine.input(Edge{source_us:us(s+self.offset_seconds),lane,down});
+        if !playing {if !down {let target=us(self.chart_seconds(s));self.engine.clear_keys(target);self.collect_feedback(ns,false,|cmd|a.send(cmd));}return;}
+        let source_us=us(self.chart_seconds(s));
+        self.engine.input(Edge{source_us,lane,down});
         self.collect_feedback(ns,true,|cmd|a.send(cmd));
     }
     pub fn clear(&mut self,a:&Audio,ns:u64) {
-        if !self.assisted(){if let Some((s,e,_))=a.position_at(ns) {if self.sync(e)&&!self.complete {self.engine.clear_keys(us(s+self.offset_seconds));self.collect_feedback(ns,false,|cmd|a.send(cmd));}}}
+        if !self.assisted(){if let Some((s,e,_))=a.position_at(ns) {if self.sync(e)&&!self.complete {let target=us(self.chart_seconds(s));self.engine.clear_keys(target);self.collect_feedback(ns,false,|cmd|a.send(cmd));}}}
         self.feedback.clear();
     }
     pub fn update(&mut self,a:&Audio,now:u64) {
@@ -101,7 +107,7 @@ impl<'a> Game<'a> {
         let seeking=self.seek_pending;
         if !self.sync(e)||self.complete{return;}
         self.seek_pending=false;
-        let target=us(s+self.offset_seconds);
+        let target=us(self.chart_seconds(s));
         let before_edges=self.engine.edges.len();
         if let Some(replay)=self.replay.as_mut(){replay.advance(&mut self.engine,target);}else if let Some(auto)=self.auto.as_mut(){auto.advance(&mut self.engine,target);}else{self.engine.advance(target);}
         // Only tolerate final sample rounding; never fast-forward arbitrary
@@ -149,6 +155,52 @@ mod tests {
     use super::*;
     use quatrill_core::chart::{Note,NoteKind};
     fn note(t:i64,lane:u8,kind:NoteKind,end:Option<i64>)->Note{Note{row:0,lane,kind,hit_us:t,tail_row:end.map(|_|48),end_us:end,judgable:true,keysound_index:None}}
+    #[test] fn visual_offset_never_changes_engine_operations(){
+        use crate::timing::TimingContext;
+        let chart=CompiledChart::new(vec![note(1_000_000,0,NoteKind::Tap,None),note(1_500_000,1,NoteKind::Hold,Some(2_000_000))]);
+        let simulate=|visual|{
+            let rate=1.4;
+            let timing=TimingContext::live(-12.0,33.0,visual,rate);
+            let mut g=Game::with_timing(&chart,rate,false,timing,Mode::H0,false);
+            g.update_position(0.0,1,true,1,|_|{});
+            for (chart_time,lane,down) in [(1.0,0,true),(1.1,0,false),(1.5,1,true),(2.1,1,false)]{
+                let audio_time=chart_time-timing.judgment_seconds(rate);
+                let source_us=us(g.chart_seconds(audio_time));
+                g.engine.input(Edge{source_us,lane,down});
+            }
+            g.update_position(g.end,1,true,2,|_|{});
+            assert!(g.complete);
+            let render=g.timing.render_seconds(g.chart_seconds(1.0),rate);
+            (g.engine.score,g.engine.events,g.engine.edges,render)
+        };
+        let zero=simulate(0.0);
+        for visual in [-50.0,50.0]{let other=simulate(visual);assert_eq!(zero.0,other.0);assert_eq!(zero.1,other.1);assert_eq!(zero.2,other.2);assert!((other.3-zero.3-visual*1.4/1000.0).abs()<1e-12);}
+    }
+    #[test] fn timing_survives_pause_resume_and_restart_at_multiple_rates(){
+        use crate::timing::TimingContext;
+        let chart=CompiledChart::new(vec![note(1_000_000,0,NoteKind::Tap,None)]);
+        for rate in [0.5,0.7,1.0,1.4,2.0]{
+            let timing=TimingContext::live(-23.0,41.0,17.0,rate);
+            let mut g=Game::with_timing(&chart,rate,false,timing,Mode::H0,false);
+            let initial=g.chart_seconds(0.0);
+            let start=0.5-timing.judgment_seconds(rate);
+            g.update_position(start,1,true,1,|_|{});
+            g.update_position(start,1,false,2,|_|panic!("paused feedback"));
+            g.update_position(start,1,true,3,|_|{});
+            assert_eq!(g.chart_seconds(0.0).to_bits(),initial.to_bits());
+            let audio_hit=1.0-timing.judgment_seconds(rate);
+            g.engine.input(Edge{source_us:us(g.chart_seconds(audio_hit)),lane:0,down:true});
+            g.update_position(g.end,1,true,4,|_|{});
+            assert!(g.complete);assert_eq!(g.engine.score.counts,[1,0,0,0,0,0]);
+            g.restart_from(1);
+            g.update_position(start,1,true,5,|_|panic!("stale epoch feedback"));
+            assert!(g.restart_pending);
+            g.update_position(start,2,true,6,|_|{});
+            assert!(!g.restart_pending&&!g.complete);assert!(g.engine.events.is_empty());
+            assert_eq!(g.chart_seconds(0.0).to_bits(),initial.to_bits());
+            assert_eq!(g.timing.visual_ms,17.0);
+        }
+    }
     #[test] fn feedback_consumes_each_judgment_once_including_passive_mine(){
         let chart=CompiledChart::new(vec![note(0,0,NoteKind::Tap,None),note(300_000,1,NoteKind::Mine,None)]);
         let mut g=Game::new(&chart,1.0,false,0.0,Mode::H2,true);let mut cmds=Vec::new();

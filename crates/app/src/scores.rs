@@ -161,13 +161,20 @@ impl Store {
     }
     // Only completed manual attempts from the Library are eligible. One atomic
     // row contains both the summary and raw replay inputs; no orphan files.
-    pub fn save(&mut self,id:&str,title:&str,artist:&str,difficulty:&str,chart:&CompiledChart,j:&Game<'_>,rate:f64,offset_ms:f64,msd:Option<f32>,options:&Options)->Result<SaveStatus,String>{
+    pub fn save(&mut self,id:&str,title:&str,artist:&str,difficulty:&str,chart:&CompiledChart,j:&Game<'_>,rate:f64,msd:Option<f32>,options:&Options)->Result<SaveStatus,String>{
         if let Some(status)=j.replay_status(){return Ok(status);}
         if j.autoplay(){return Ok(SaveStatus::Autoplay);}
         if !j.complete||j.restart_pending||j.engine.score.total_heads==0{return Ok(SaveStatus::Unranked);}
         let started=std::time::Instant::now();
         let s=&j.engine.score;
-        let settings=toml::to_string(options).map_err(err)?;
+        let offset_ms=j.timing.effective_ms();
+        let mut snapshot=toml::Value::try_from(options).map_err(err)?;
+        let table=snapshot.as_table_mut().ok_or("Invalid settings snapshot")?;
+        table.insert("offset_ms".into(),toml::Value::Float(j.timing.global_ms));
+        table.insert("song_offset_ms".into(),toml::Value::Float(j.timing.song_ms));
+        table.insert("visual_offset_ms".into(),toml::Value::Float(j.timing.visual_ms));
+        table.insert("effective_offset_ms".into(),toml::Value::Float(offset_ms));
+        let settings=toml::to_string(&snapshot).map_err(err)?;
         let judgments=crate::replay::judgments(chart,&j.engine);
         let journal=j.engine.operations().map(crate::replay::encode);
         let inputs=crate::replay::inputs(&j.engine);
@@ -198,12 +205,32 @@ fn best(conn:&Connection,id:&str,rate:f64)->Result<Option<Best>,String>{
         let bins=recorded_bins(raw).unwrap();assert_eq!((bins[8],bins[9],bins[18]),(1,1,1));assert_eq!(bins.iter().sum::<usize>(),3);
         assert!(recorded_bins("bad header").is_none());
     }
+    #[test]fn combined_offset_roundtrip_preserves_original_replay(){
+        use crate::timing::TimingContext;
+        let chart=CompiledChart::new(vec![Note{row:0,lane:0,kind:NoteKind::Tap,hit_us:0,tail_row:None,end_us:None,judgable:true,keysound_index:None}]);
+        let mut db=Store::init(Connection::open_in_memory().unwrap()).unwrap();
+        let rate=0.5;
+        let timing=TimingContext::live(300.0,450.0,-20.0,rate);
+        let mut game=Game::with_timing(&chart,rate,false,timing,Mode::H0,false);
+        game.engine.input(Edge{source_us:0,lane:0,down:true});game.engine.advance(500_000);game.complete=true;
+        let SaveStatus::Saved{id,..}=db.save("a","Song","Artist","Hard",&chart,&game,rate,None,&Options::default()).unwrap() else{panic!("not saved")};
+        let record=db.replay(id,"a").unwrap();assert_eq!(record.offset_ms,1200.0);
+        let raw:String=db.conn.query_row("SELECT settings_toml FROM scores WHERE id=?1",[id],|r|r.get(0)).unwrap();
+        let snapshot:toml::Value=toml::from_str(&raw).unwrap();
+        for (key,value) in [("offset_ms",300.0),("song_offset_ms",450.0),("visual_offset_ms",-20.0),("effective_offset_ms",1200.0)]{assert_eq!(snapshot.get(key).and_then(toml::Value::as_float),Some(value));}
+        let current=TimingContext::live(-100.0,-50.0,35.0,rate);
+        let recovered=TimingContext::recorded(record.offset_ms,current.visual_ms);
+        let mut playback=Game::with_timing(&chart,rate,false,recovered,Mode::H0,false);
+        assert_eq!(game.chart_seconds(0.0).to_bits(),playback.chart_seconds(0.0).to_bits());
+        playback.set_replay(record.prepare(&chart).unwrap()).unwrap();
+        assert_eq!(playback.timing.visual_ms,35.0);
+    }
     #[test]fn migration_and_replay_roundtrip(){
         let chart=CompiledChart::new(vec![Note{row:0,lane:0,kind:NoteKind::Tap,hit_us:0,tail_row:None,end_us:None,judgable:true,keysound_index:None}]);
         let mut db=Store::init(Connection::open_in_memory().unwrap()).unwrap();
         let mut game=Game::new(&chart,1.0,false,0.0,Mode::H0,false);
         game.engine.input(Edge{source_us:0,lane:0,down:true});game.engine.advance(500_000);game.complete=true;
-        let saved=db.save("a","Song","Artist","Hard",&chart,&game,1.0,0.0,None,&Options::default()).unwrap();
+        let saved=db.save("a","Song","Artist","Hard",&chart,&game,1.0,None,&Options::default()).unwrap();
         let SaveStatus::Saved{id,..}=saved else{panic!("not saved")};
         let recorded=db.recorded(id).unwrap();
         assert_eq!(recorded.record.id,id);assert_eq!(recorded.record.accuracy,100.0);
@@ -214,7 +241,7 @@ fn best(conn:&Connection,id:&str,rate:f64)->Result<Option<Best>,String>{
         let replay=db.replay(id,"a").unwrap().prepare(&chart).unwrap();
         assert!(!replay.legacy);
         game.set_replay(replay).unwrap();
-        assert!(matches!(db.save("a","Song","Artist","Hard",&chart,&game,1.0,0.0,None,&Options::default()).unwrap(),SaveStatus::Replay{..}));
+        assert!(matches!(db.save("a","Song","Artist","Hard",&chart,&game,1.0,None,&Options::default()).unwrap(),SaveStatus::Replay{..}));
         assert_eq!(db.top_five("a",1.0).unwrap().len(),1);
         // Recreate the P2 schema by dropping only the additive column.
         db.conn.execute_batch("ALTER TABLE scores DROP COLUMN replay_tsv; PRAGMA user_version=1;").unwrap();
@@ -239,7 +266,7 @@ fn best(conn:&Connection,id:&str,rate:f64)->Result<Option<Best>,String>{
             ("a",1.0,500,90.0,50,ENGINE_VERSION),
             ("a",1.0,250,97.0,80,ENGINE_VERSION),
         ]{
-            let SaveStatus::Saved{id,..}=db.save(chart_id,"Same title","Artist","Hard",&chart,&game,rate,0.0,None,&Options::default()).unwrap() else{panic!("not saved")};
+            let SaveStatus::Saved{id,..}=db.save(chart_id,"Same title","Artist","Hard",&chart,&game,rate,None,&Options::default()).unwrap() else{panic!("not saved")};
             db.conn.execute("UPDATE scores SET played_at=?1,accuracy=?2,max_combo=?3,engine_version=?4 WHERE id=?5",params![time,accuracy,combo,version,id]).unwrap();
         }
         let h=db.history().unwrap();
@@ -253,7 +280,7 @@ fn best(conn:&Connection,id:&str,rate:f64)->Result<Option<Best>,String>{
         let chart=CompiledChart::new(vec![Note{row:0,lane:0,kind:NoteKind::Tap,hit_us:0,tail_row:None,end_us:None,judgable:true,keysound_index:None}]);
         let mut db=Store::init(Connection::open_in_memory().unwrap()).unwrap();let options=Options::default();
         let mut game=Game::new(&chart,1.0,false,0.0,Mode::H0,false);
-        let save=|db:&mut Store,j:&Game<'_>,id:&str,rate:f64|db.save(id,"Song","Artist","Hard",&chart,j,rate,0.0,None,&options).unwrap();
+        let save=|db:&mut Store,j:&Game<'_>,id:&str,rate:f64|db.save(id,"Song","Artist","Hard",&chart,j,rate,None,&options).unwrap();
         assert!(matches!(save(&mut db,&game,"a",1.0),SaveStatus::Unranked));
         game.engine.input(Edge{source_us:0,lane:0,down:true});game.engine.advance(500_000);game.complete=true;
         assert!(matches!(save(&mut db,&game,"a",1.0),SaveStatus::Saved{new_best:true,..}));

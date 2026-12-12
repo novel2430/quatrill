@@ -4,6 +4,7 @@ pub enum Page {
     Library,
     Scores,
     Settings,
+    Calibration,
     ChartHistory,
     RecordedResults,
 }
@@ -41,6 +42,14 @@ mod tests {
         assert!(stack.pop());assert_eq!(stack.current(),Page::ChartHistory);
         assert!(stack.pop());assert_eq!(stack.current(),Page::Scores);
         stack.reset();assert_eq!(stack.current(),Page::Library);assert!(!stack.pop());
+    }
+    #[test]
+    fn calibration_returns_to_settings_and_origin(){
+        let mut stack=PageStack::default();
+        stack.push(Page::Scores);stack.push(Page::Settings);stack.push(Page::Calibration);
+        assert_eq!(stack.current(),Page::Calibration);
+        assert!(stack.pop());assert_eq!(stack.current(),Page::Settings);
+        assert!(stack.pop());assert_eq!(stack.current(),Page::Scores);
     }
     #[test]
     fn root_is_never_removed_and_duplicate_push_is_ignored() {

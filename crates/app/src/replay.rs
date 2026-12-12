@@ -85,7 +85,7 @@ pub struct Playback {
 impl Record {
     pub fn prepare(self,chart:&CompiledChart)->Result<Playback,String>{
         if self.engine_version!=crate::scores::ENGINE_VERSION{return Err("Replay uses a different judgment engine".into());}
-        if !self.rate.is_finite()||!(0.5..=2.0).contains(&self.rate)||!self.offset_ms.is_finite()||self.offset_ms.abs()>500.0{return Err("Invalid replay rate or offset".into());}
+        if !self.rate.is_finite()||!(0.5..=2.0).contains(&self.rate)||!crate::timing::valid_recorded_offset(self.offset_ms,self.rate){return Err("Invalid replay rate or offset".into());}
         let started=Instant::now();
         let is_legacy=self.journal.is_none();
         let ops=if let Some(s)=&self.journal{decode(s)?}else{legacy(chart,self.rate,&self.inputs,&self.clears)?};

@@ -6,8 +6,13 @@ use std::{collections::{BTreeMap,BTreeSet},path::{Path,PathBuf}};
 #[derive(Clone,Default,Serialize,Deserialize)]
 #[serde(default)]
 pub struct Preferences { pub theme:String,pub pack:String,pub root:Option<PathBuf>,pub scope:String,pub favorites:BTreeSet<String>,pub recent:Vec<String>,pub selected:Option<String>,pub preview:bool,
-    pub songs_dirs:Option<Vec<PathBuf>>,pub pack_panel_width:Option<f32>,pub detail_panel_width:Option<f32>, pub gameplay:super::gameplay::Options }
+    pub songs_dirs:Option<Vec<PathBuf>>,pub pack_panel_width:Option<f32>,pub detail_panel_width:Option<f32>, pub gameplay:super::gameplay::Options, pub song_offsets:BTreeMap<String,f64> }
 impl Preferences {
+    pub fn song_correction(&self,key:&str)->f64{crate::timing::normalize_ms(self.song_offsets.get(key).copied().unwrap_or(0.0))}
+    pub fn set_song_correction(&mut self,key:String,value:f64){
+        let value=crate::timing::normalize_ms(value);
+        if value==0.0{self.song_offsets.remove(&key);}else{self.song_offsets.insert(key,value);}
+    }
     pub fn load(p:&Path)->Result<Self,String>{match std::fs::read_to_string(p){Ok(s)=>toml::from_str(&s).map_err(|e|e.to_string()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(Self{theme:"fog".into(),preview:true,..Default::default()}),Err(e)=>Err(e.to_string())}}
     pub fn save(&self,p:&Path)->Result<(),String>{std::fs::create_dir_all(p.parent().ok_or("invalid preferences path")?).map_err(|e|e.to_string())?;let tmp=p.with_extension("tmp");std::fs::write(&tmp,toml::to_string(self).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;std::fs::rename(tmp,p).map_err(|e|e.to_string())}
 }
@@ -81,6 +86,36 @@ mod query_tests {
         ChartEntry{root:root.into(),pack:pack.into(),song:song.into(),simfile:PathBuf::from(root).join(pack).join(song).join("test.sm"),chart_index:0,chart_id:id.into(),title:song.into(),subtitle:String::new(),artist:"Example Artist".into(),description:String::new(),credit:"Charter".into(),difficulty:"Hard".into(),meter:"8".into(),music:None,banner:None,background:None,preview_start:None,preview_length:None,bpm_min:Some(120.0),bpm_max:Some(120.0),note_count:100,duration_us:60_000_000,msd:Some(quatrill_content::difficulty::MsdTable{rates:[[msd;8];14]}),root_available:true}
     }
     #[test]fn group_filter_and_scope(){let c=vec![chart("/a","Pack","Morning Light","a",8.0),chart("/a","Pack","Morning Light","b",12.0),chart("/b","Pack","Morning Light","c",9.0),chart("/a","Other","Night","d",7.0)];let h=haystacks(&c);let mut f=Filter::default();let mut p=Preferences::default();assert_eq!(query(&c,&h,&f,&p).len(),3);f.text="mrng charter".into();f.limit=true;f.min=7.5;f.max=10.0;let r=query(&c,&h,&f,&p);assert_eq!(r.len(),2);assert_eq!(r.iter().map(|r|r.charts.len()).sum::<usize>(),2);p.root=Some("/a".into());p.pack="Pack".into();assert_eq!(query(&c,&h,&f,&p)[0].charts,vec![0]);p.scope="favorites".into();assert!(query(&c,&h,&f,&p).is_empty());p.favorites.insert("a".into());assert_eq!(query(&c,&h,&f,&p).len(),1);}
+    #[test]fn song_offset_preferences_are_isolated_and_resettable(){
+        let mut prefs:Preferences=toml::from_str("[gameplay]\noffset_ms = -12.5").unwrap();
+        assert_eq!(prefs.gameplay.offset_ms,-12.5);assert_eq!(prefs.gameplay.visual_offset_ms,0.0);
+        assert_eq!(prefs.song_correction("song1:a"),0.0);
+        prefs.set_song_correction("song1:a".into(),-35.4);
+        prefs.set_song_correction("song1:b".into(),700.0);
+        let raw=toml::to_string(&prefs).unwrap();
+        let mut next:Preferences=toml::from_str(&raw).unwrap();
+        assert_eq!(next.song_correction("song1:a"),-35.4);assert_eq!(next.song_correction("song1:b"),500.0);
+        assert_eq!(next.song_correction("song1:c"),0.0);
+        next.set_song_correction("song1:a".into(),0.0);assert!(!next.song_offsets.contains_key("song1:a"));
+        next.set_song_correction("song1:b".into(),f64::NAN);assert!(next.song_offsets.is_empty());
+    }
+    #[test]fn calibration_apply_and_gameplay_reset_preserve_other_offsets(){
+        use crate::calibration::Mode;
+        let mut p=Preferences::default();
+        p.gameplay.offset_ms=-12.5;p.gameplay.visual_offset_ms=6.0;
+        p.gameplay.speed=800.0;
+        p.set_song_correction("song1:a".into(),-35.4);
+        let mut expected=p.gameplay.clone();expected.offset_ms=-18.2;
+        p.gameplay.apply_calibration(Mode::Audio,-18.2);assert_eq!(p.gameplay,expected);
+        expected.visual_offset_ms=25.3;
+        p.gameplay.apply_calibration(Mode::Visual,25.3);assert_eq!(p.gameplay,expected);
+        let saved=toml::to_string(&p).unwrap();
+        let mut next:Preferences=toml::from_str(&saved).unwrap();
+        assert_eq!(next.gameplay,expected);assert_eq!(next.song_correction("song1:a"),-35.4);
+        next.gameplay.reset_gameplay();
+        let mut defaults=super::super::gameplay::Options::default();defaults.offset_ms=-18.2;defaults.visual_offset_ms=25.3;
+        assert_eq!(next.gameplay,defaults);assert_eq!(next.song_correction("song1:a"),-35.4);
+    }
     #[test]fn preference_roundtrip(){let mut p=Preferences::default();p.theme="matcha".into();p.favorites.insert("q1:test".into());p.root=Some("/tmp/Songs".into());let raw=toml::to_string(&p).unwrap();let out:Preferences=toml::from_str(&raw).unwrap();assert_eq!(out.theme,p.theme);assert_eq!(out.favorites,p.favorites);assert_eq!(out.root,p.root);}
 }
 

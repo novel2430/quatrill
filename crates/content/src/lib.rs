@@ -20,6 +20,14 @@ impl LoadedChart {
     pub fn displayed_beat(&self,beat:f64)->f64 {timing::get_displayed_beat(&self.timing,beat)}
     pub fn scroll_speed(&self,beat:f64,seconds:f64)->f64 {timing::get_speed_multiplier(&self.timing,beat,seconds)}
 }
+/// A transient, constant-tempo chart for the shared native renderer. Caller
+/// provides matching beat rows and source timestamps; no file or library ID.
+pub fn transient_constant_bpm_chart(bpm: f32, notes: Vec<Note>) -> LoadedChart {
+    let segments = timing::TimingSegments { bpms: vec![(0.0, bpm)], ..Default::default() };
+    LoadedChart { title: "Calibration".into(), artist: String::new(),
+        info: ChartInfo { index: 0, description: String::new(), difficulty: String::new(), meter: String::new() },
+        music: None, chart: CompiledChart::new(notes), timing: timing::timing_data_from_segments(0.0, 0.0, &segments) }
+}
 pub struct Simfile { path: PathBuf, data: Vec<u8>, ext: String }
 fn tag(v: Option<&[u8]>) -> String { v.map(parse::decode_unescape_trim).unwrap_or_default().into_owned() }
 fn timing_tag(v: Option<&[u8]>) -> Option<String> { v.map(|x| parse::decode_bytes(x).into_owned()) }
@@ -43,8 +51,7 @@ impl Simfile {
         let p=self.parsed()?;
         self.compile_parsed(&p,index)
     }
-    fn compile_parsed(&self, p:&ParsedSimfileData<'_>, index:usize) -> Result<LoadedChart,String> {
-        let e=p.notes_list.iter().filter(|e|is_4k(e)).nth(index).ok_or_else(||format!("no dance-single chart at index {index}"))?;
+    fn timing_parts(&self,p:&ParsedSimfileData<'_>,e:&ParsedChartEntry<'_>)->(f64,timing::TimingSegments){
         let fmt=timing::timing_format_from_ext(&self.ext);
         let allow=timing::steps_timing_allowed(parse::parse_version(p.version,fmt),fmt);
         let global=[p.bpms,p.stops,p.delays,p.warps,p.speeds,p.scrolls,p.fakes].map(|v|timing_tag(v).unwrap_or_default());
@@ -52,7 +59,40 @@ impl Simfile {
         let t=timing::resolve_chart_timing(allow,parse::parse_offset_seconds(p.offset),e.chart_offset.as_deref(),raw[0],raw[1],raw[2],raw[3],raw[4],raw[5],raw[6],e.chart_time_signatures.as_deref(),e.chart_labels.as_deref(),e.chart_tickcounts.as_deref(),e.chart_combos.as_deref(),&global[0],&global[1],&global[2],&global[3],&global[4],&global[5],&global[6]);
         let local=raw.map(|x| if allow {timing_tag(x)} else {None});
         let segments=timing::compute_timing_segments(local[0].as_deref(),t.global_bpms,local[1].as_deref(),t.global_stops,local[2].as_deref(),t.global_delays,local[3].as_deref(),t.global_warps,local[4].as_deref(),t.global_speeds,local[5].as_deref(),t.global_scrolls,local[6].as_deref(),t.global_fakes,fmt,false);
-        let td=timing::timing_data_from_segments(t.chart_offset_seconds,0.0,&segments);
+        (t.chart_offset_seconds,segments)
+    }
+    fn music_path(&self,p:&ParsedSimfileData<'_>,e:&ParsedChartEntry<'_>)->Option<PathBuf>{
+        let music=tag(e.chart_music.as_deref().filter(|v|!v.trim_ascii().is_empty()).or(p.music));
+        let music=if music.is_empty(){None}else{Some(self.path.parent().unwrap_or(Path::new(".")).join(music.replace('\\',"/")))};
+        assets::resolve_music(&self.path,music)
+    }
+    /// Local song correction identity. Share across charts with the same resolved
+    /// audio and timing in one song directory; never key by title or note pattern.
+    /// This intentionally does not survive moving a song directory.
+    pub fn song_offset_key(&self,index:usize)->Result<String,String>{
+        use sha2::{Digest,Sha256};
+        let p=self.parsed()?;
+        let e=p.notes_list.iter().filter(|e|is_4k(e)).nth(index).ok_or("missing chart for song offset")?;
+        let (offset,t)=self.timing_parts(&p,e);
+        let music=self.music_path(&p,e).ok_or("missing audio for song offset")?;
+        let directory=self.path.parent().unwrap_or(Path::new("."));
+        let mut h=Sha256::new();h.update(b"quatrill-song-offset-v1\0");
+        for path in [directory,music.as_path()]{
+            let path=std::fs::canonicalize(path).unwrap_or_else(|_|path.to_owned());
+            let bytes=path.as_os_str().as_encoded_bytes();h.update((bytes.len() as u64).to_le_bytes());h.update(bytes);
+        }
+        h.update(offset.to_le_bytes());h.update(t.beat0_offset_adjust.to_le_bytes());
+        for pairs in [&t.bpms,&t.stops,&t.delays,&t.warps,&t.scrolls,&t.fakes]{
+            h.update((pairs.len() as u64).to_le_bytes());for &(a,b) in pairs{h.update(a.to_le_bytes());h.update(b.to_le_bytes());}
+        }
+        h.update((t.speeds.len() as u64).to_le_bytes());
+        for &(a,b,c,u) in &t.speeds{h.update(a.to_le_bytes());h.update(b.to_le_bytes());h.update(c.to_le_bytes());h.update([match u{timing::SpeedUnit::Beats=>0,timing::SpeedUnit::Seconds=>1}]);}
+        Ok(format!("song1:{:x}",h.finalize()))
+    }
+    fn compile_parsed(&self, p:&ParsedSimfileData<'_>, index:usize) -> Result<LoadedChart,String> {
+        let e=p.notes_list.iter().filter(|e|is_4k(e)).nth(index).ok_or_else(||format!("no dance-single chart at index {index}"))?;
+        let (offset,segments)=self.timing_parts(p,e);
+        let td=timing::timing_data_from_segments(offset,0.0,&segments);
         let mut rows=stats::TypedRowsScratch::<4>::default();
         let mut events=stats::ChartNotesScratch::default();
         let (_,_,_,beats,_)=stats::minimize_rows_typed_in_notes(e.note_data,&mut rows,&mut events);
@@ -69,9 +109,7 @@ impl Simfile {
             notes.push(Note {row,lane:n.column as u8,kind,hit_us,tail_row,end_us,judgable:kind!=NoteKind::Fake && timing::is_judgable_at_row(&td,row),keysound_index:n.keysound_index});
         }
         if notes.is_empty() {return Err("chart contains no supported notes".into());}
-        let music=tag(e.chart_music.as_deref().filter(|v|!v.trim_ascii().is_empty()).or(p.music));
-        let music=if music.is_empty(){None}else{Some(self.path.parent().unwrap_or(Path::new(".")).join(music.replace('\\',"/")))};
-        let music=assets::resolve_music(&self.path,music);
+        let music=self.music_path(p,e);
         Ok(LoadedChart {title:tag(p.title),artist:tag(p.artist),info:info(index,e),music,chart:CompiledChart::new(notes),timing:td})
     }
 }
@@ -80,6 +118,26 @@ impl Simfile {
 mod tests {
     use super::*;
     fn load(data:&str,ext:&str)->LoadedChart { Simfile{path:PathBuf::from(format!("fixture.{ext}")),data:data.as_bytes().to_vec(),ext:ext.into()}.compile(0).unwrap() }
+    #[test] fn song_offset_identity_shares_timing_not_note_patterns(){
+        let global="#TITLE:Test;#MUSIC:track.ogg;#OFFSET:0;#BPMS:0=120;";
+        let first="#NOTES:dance-single::Easy:2:0,0,0,0,0:\n1000\n0000\n0000\n0000\n;";
+        let second="#NOTES:dance-single::Hard:8:0,0,0,0,0:\n0001\n0010\n0100\n1000\n;";
+        let fixture=|dir:&str,ext:&str,data:String|Simfile{path:PathBuf::from(dir).join(format!("fixture.{ext}")),data:data.into_bytes(),ext:ext.into()};
+        let sm=fixture("/quatrill-test/song-a","sm",format!("{global}{first}{second}"));
+        let key=sm.song_offset_key(0).unwrap();
+        assert_eq!(key,sm.song_offset_key(1).unwrap());
+        let other=fixture("/quatrill-test/song-b","sm",format!("{global}{first}{second}"));
+        assert_ne!(key,other.song_offset_key(0).unwrap());
+        let ssc=fixture("/quatrill-test/song-a","ssc",format!("#VERSION:0.83;{global}\n{}{}{}{}",
+            "#NOTEDATA:;#STEPSTYPE:dance-single;#DIFFICULTY:Easy;#METER:2;#NOTES:\n1000\n0000\n0000\n0000\n;",
+            "#NOTEDATA:;#STEPSTYPE:dance-single;#DIFFICULTY:Hard;#METER:8;#NOTES:\n0001\n0010\n0100\n1000\n;",
+            "#NOTEDATA:;#STEPSTYPE:dance-single;#DIFFICULTY:Challenge;#METER:10;#OFFSET:0.1;#BPMS:0=120;#NOTES:\n1000\n0000\n0000\n0000\n;",
+            "#NOTEDATA:;#STEPSTYPE:dance-single;#DIFFICULTY:Medium;#METER:5;#MUSIC:alternate.ogg;#NOTES:\n1000\n0000\n0000\n0000\n;"));
+        let a=ssc.song_offset_key(0).unwrap();
+        assert_eq!(a,ssc.song_offset_key(1).unwrap());
+        assert_ne!(a,ssc.song_offset_key(2).unwrap());
+        assert_ne!(a,ssc.song_offset_key(3).unwrap());
+    }
     #[test] fn sm_offset_bpm_stop_hold() {
         let c=load("#TITLE:Test;#MUSIC:song.ogg;#OFFSET:0.25;#BPMS:0=120,4=240;#STOPS:2=1;#NOTES:dance-single::Hard:5:0,0,0,0,0:\n1000\n0200\n0000\n0300\n,\n0010\n0000\n0000\n0001\n;","sm");
         let n=c.chart.notes(); assert_eq!(n.len(),4); assert_eq!(n[0].hit_us,-250000); assert_eq!(n[1].kind,NoteKind::Hold); assert_eq!(n[1].hit_us,250000); assert_eq!(n[1].end_us,Some(2250000)); assert_eq!(n[2].hit_us,2750000); assert_eq!(n[3].hit_us,3500000);

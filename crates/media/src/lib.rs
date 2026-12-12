@@ -3,6 +3,6 @@ mod source;
 pub mod video;
 mod mixer;
 mod output;
-pub use source::Source;
+pub use source::{Source, PCM_RATE};
 pub use mixer::{Command, DEFAULT_HIT_VOLUME};
 pub use output::{Audio, Snapshot};

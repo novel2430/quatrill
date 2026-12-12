@@ -48,7 +48,7 @@ fn song_header(ui:&egui::Ui,t:&Theme,header:egui::Rect,columns:(f32,f32)){
     p.text(egui::pos2(right,y),egui::Align2::RIGHT_CENTER,"MSD",font,t.muted);
 }
 
-pub struct Launch {pub chart:ChartEntry,pub rate:f64,pub options:super::gameplay::Options,pub autoplay:bool,pub artwork:super::preview::ResultArt,pub replay_id:Option<i64>}
+pub struct Launch {pub chart:ChartEntry,pub rate:f64,pub song_offset_ms:f64,pub options:super::gameplay::Options,pub autoplay:bool,pub artwork:super::preview::ResultArt,pub replay_id:Option<i64>}
 struct RecordedPage {
     score:crate::scores::RecordedScore,
     history:Result<Vec<crate::scores::Ranked>,String>,
@@ -58,10 +58,10 @@ pub struct Screen {
     pub scores:Option<crate::scores::Store>, pb_key:Option<(String,i64)>, pb_label:String,pb_count:usize,pb_replays:Vec<crate::scores::Ranked>,replay_id:Option<i64>,
     db:PathBuf,pref_path:PathBuf,prefs:Preferences,roots:Vec<PathBuf>,root_input:String,
     charts:Vec<ChartEntry>,hay:Vec<String>,rows:Vec<SongRow>,packs:Vec<(PathBuf,String)>,
-    filter:Filter,selected:Option<usize>,cursor:usize,scroll_to:bool,song_offset:Option<f32>,search_focus:bool,search_request:bool,dirty:bool,
+    filter:Filter,selected:Option<usize>,cursor:usize,scroll_to:bool,song_scroll_offset:Option<f32>,correction_key:Option<(usize,Result<String,String>)>,offset_focus:bool,search_focus:bool,search_request:bool,dirty:bool,
     themes:Vec<Theme>,theme_idx:usize,theme_dirty:bool,theme_dir:PathBuf,
     refresh:Option<Receiver<ScanEvent>>,status:String,notice:String,preview:Preview,
-    fonts_installed:bool,pages:PageStack,score_page:super::scores::Screen,history_pages:Vec<super::chart_history::Screen>,recorded_pages:Vec<RecordedPage>,available:HashSet<String>,history_launch:Option<(String,f64,Option<i64>)>,key_draft:[String;4],autoplay:bool,launch:bool,quit:bool,
+    fonts_installed:bool,pages:PageStack,calibration:super::calibration::Screen,score_page:super::scores::Screen,history_pages:Vec<super::chart_history::Screen>,recorded_pages:Vec<RecordedPage>,available:HashSet<String>,history_launch:Option<(String,f64,Option<i64>)>,key_draft:[String;4],autoplay:bool,launch:bool,quit:bool,
 }
 impl Screen {
     pub fn new(db:PathBuf,explicit:Vec<PathBuf>)->Result<Self,String>{
@@ -72,7 +72,7 @@ impl Screen {
         let media_db=db.with_extension("media.db");
         let score_result=crate::scores::path().and_then(|p|crate::scores::Store::open(&p));
         let (scores,score_notice)=match score_result{Ok(db)=>(Some(db),String::new()),Err(e)=>(None,format!("Scores: {e}"))};
-        let mut s=Self{scores,pb_key:None,pb_label:String::new(),pb_count:0,pb_replays:Vec::new(),replay_id:None,db,pref_path,prefs,roots:vec![],root_input:String::new(),charts:vec![],hay:vec![],rows:vec![],packs:vec![],filter:Filter::default(),selected:None,cursor:0,scroll_to:true,song_offset:None,search_focus:false,search_request:false,dirty:true,themes,theme_idx,theme_dirty:true,theme_dir,refresh:None,status:String::new(),notice:[notice,score_notice,errors.join("; ")].into_iter().filter(|x|!x.is_empty()).collect::<Vec<_>>().join("; "),preview:Preview::new(media_db),fonts_installed:false,pages:PageStack::default(),score_page:super::scores::Screen::default(),history_pages:vec![],recorded_pages:vec![],available:HashSet::new(),history_launch:None,key_draft,autoplay:false,launch:false,quit:false};
+        let mut s=Self{scores,pb_key:None,pb_label:String::new(),pb_count:0,pb_replays:Vec::new(),replay_id:None,db,pref_path,prefs,roots:vec![],root_input:String::new(),charts:vec![],hay:vec![],rows:vec![],packs:vec![],filter:Filter::default(),selected:None,cursor:0,scroll_to:true,song_scroll_offset:None,correction_key:None,offset_focus:false,search_focus:false,search_request:false,dirty:true,themes,theme_idx,theme_dirty:true,theme_dir,refresh:None,status:String::new(),notice:[notice,score_notice,errors.join("; ")].into_iter().filter(|x|!x.is_empty()).collect::<Vec<_>>().join("; "),preview:Preview::new(media_db),fonts_installed:false,pages:PageStack::default(),calibration:super::calibration::Screen::default(),score_page:super::scores::Screen::default(),history_pages:vec![],recorded_pages:vec![],available:HashSet::new(),history_launch:None,key_draft,autoplay:false,launch:false,quit:false};
         if s.db.exists(){if let Err(e)=s.reload(){s.notice=e;}}
         if !explicit.is_empty(){s.roots=explicit;}else if let Some(roots)=s.prefs.songs_dirs.clone(){s.roots=roots;}else if s.roots.is_empty(){if let Some(h)=std::env::var_os("HOME").map(PathBuf::from){s.roots=[h.join(".local/share/etterna/Songs"),h.join("Games/etterna/Songs")].into_iter().filter(|p|p.is_dir()).collect();}}
         s.refresh_recent();
@@ -80,11 +80,11 @@ impl Screen {
         Ok(s)
     }
     pub fn theme(&self)->&Theme{&self.themes[self.theme_idx]}
-    pub fn resume(&mut self){self.score_page.invalidate();for p in &mut self.history_pages{p.reload(self.scores.as_ref());}if let Some(db)=&self.scores{for p in &mut self.recorded_pages{let r=&p.score.record;p.history=db.top_five_version(&r.chart_id,r.rate,&r.engine_version);}}self.pb_key=None;self.refresh_recent();self.theme_dirty=true;self.search_focus=false;self.search_request=false;self.preview.stop();}
+    pub fn resume(&mut self){self.correction_key=None;self.offset_focus=false;self.score_page.invalidate();for p in &mut self.history_pages{p.reload(self.scores.as_ref());}if let Some(db)=&self.scores{for p in &mut self.recorded_pages{let r=&p.score.record;p.history=db.top_five_version(&r.chart_id,r.rate,&r.engine_version);}}self.pb_key=None;self.refresh_recent();self.theme_dirty=true;self.search_focus=false;self.search_request=false;self.preview.stop();}
     pub fn error(&mut self,e:String){self.notice=e;}
     fn refresh_recent(&mut self){if let Some(db)=&self.scores{match db.recent(){Ok(ids)=>{self.prefs.recent=ids;self.dirty=true;},Err(e)=>self.notice=format!("Recent scores: {e}")}}}
     fn save(&mut self){if let Err(e)=self.prefs.save(&self.pref_path){self.notice=format!("Save preferences: {e}");}}
-    fn reload(&mut self)->Result<(),String>{let db=Library::open_reader(&self.db)?;self.roots=db.roots()?;self.charts=db.charts()?;self.available=self.charts.iter().filter(|c|Self::can_play(c)).map(|c|c.chart_id.clone()).collect();self.hay=model::haystacks(&self.charts);self.packs=self.charts.iter().map(|c|(c.root.clone(),c.pack.clone())).collect::<std::collections::BTreeSet<_>>().into_iter().collect();self.selected=None;self.dirty=true;Ok(())}
+    fn reload(&mut self)->Result<(),String>{let db=Library::open_reader(&self.db)?;self.roots=db.roots()?;self.charts=db.charts()?;self.available=self.charts.iter().filter(|c|Self::can_play(c)).map(|c|c.chart_id.clone()).collect();self.hay=model::haystacks(&self.charts);self.packs=self.charts.iter().map(|c|(c.root.clone(),c.pack.clone())).collect::<std::collections::BTreeSet<_>>().into_iter().collect();self.selected=None;self.correction_key=None;self.offset_focus=false;self.dirty=true;Ok(())}
     fn start_refresh(&mut self){if self.refresh.is_some(){return;}if self.roots.is_empty(){self.notice="At least one Songs directory is required".into();return;}match library::refresh_background(self.db.clone(),self.roots.clone()){Ok(rx)=>{self.prefs.songs_dirs=Some(self.roots.clone());self.save();self.refresh=Some(rx);self.status="Scanning library…".into();},Err(e)=>self.notice=e}}
     fn poll_refresh(&mut self){let mut finished=false;let mut reload=false;if let Some(rx)=&self.refresh{loop{match rx.try_recv(){
         Ok(ScanEvent::RootStarted(p))=>self.status=format!("Scanning {}",p.display()),
@@ -105,14 +105,15 @@ impl Screen {
     fn favorite(&mut self){if let Some(i)=self.selected{let id=self.charts[i].chart_id.clone();if !self.prefs.favorites.remove(&id){self.prefs.favorites.insert(id);}self.dirty=true;self.save();}}
     fn random(&mut self){if !self.rows.is_empty(){let r=(crate::ticks_ns() as usize)%self.rows.len();self.select_row(r,true);}}
     fn open_page(&mut self,page:Page){
-        self.pages.push(page);self.launch=false;self.replay_id=None;self.history_launch=None;self.search_focus=false;self.search_request=false;
+        self.pages.push(page);self.offset_focus=false;self.launch=false;self.replay_id=None;self.history_launch=None;self.search_focus=false;self.search_request=false;
         self.score_page.search_focus=false;self.preview.stop();
         if page==Page::Scores{self.score_page.invalidate();}
+        if page==Page::Calibration{self.calibration.reset();}
     }
     fn back_page(&mut self){
         let page=self.pages.current();
         if self.pages.pop(){
-            match page{Page::ChartHistory=>{self.history_pages.pop();},Page::RecordedResults=>{self.recorded_pages.pop();},_=>{}}
+            match page{Page::ChartHistory=>{self.history_pages.pop();},Page::RecordedResults=>{self.recorded_pages.pop();},Page::Calibration=>self.calibration.reset(),_=>{}}
             self.search_focus=false;self.search_request=false;self.score_page.search_focus=false;self.preview.stop();
         }
     }
@@ -161,11 +162,12 @@ impl Screen {
         }
     }
     fn key(&mut self,k:Scancode)->bool{
+        if self.pages.current()==Page::Calibration{if k==Scancode::Escape{self.back_page();return true;}return false;}
         if matches!(self.pages.current(),Page::Scores|Page::ChartHistory|Page::RecordedResults){
             if k==Scancode::Escape&&(self.pages.current()!=Page::Scores||!self.score_page.search_focus){self.back_page();return true;}
             return false;
         }
-        if self.pages.current()!=Page::Library||self.search_focus{return false;}match k{
+        if self.pages.current()!=Page::Library||self.search_focus||self.offset_focus{return false;}match k{
         Scancode::J|Scancode::Down=>self.move_row(1),Scancode::K|Scancode::Up=>self.move_row(-1),Scancode::H|Scancode::Left=>self.move_chart(-1),Scancode::L|Scancode::Right=>self.move_chart(1),Scancode::PageDown=>self.move_row(10),Scancode::PageUp=>self.move_row(-10),Scancode::Home=>self.select_row(0,true),Scancode::End=>self.select_row(self.rows.len().saturating_sub(1),true),Scancode::Return=>self.launch=true,Scancode::Slash=>{self.search_request=true;self.search_focus=true;},_=>return false}true}
     fn top(&mut self,root:&mut egui::Ui,t:&Theme){
         egui::Panel::top("library-top").frame(egui::Frame::NONE.fill(t.background).inner_margin(egui::Margin::same(20))).show_inside(root,|ui|{
@@ -180,7 +182,7 @@ impl Screen {
                         if ui.button("Settings").clicked(){self.open_page(Page::Settings);}
                         if ui.button("Back to library").clicked(){self.back_page();}
                     },
-                    Page::Settings|Page::ChartHistory|Page::RecordedResults=>{if ui.button("Back").clicked(){self.back_page();}},
+                    Page::Settings|Page::Calibration|Page::ChartHistory|Page::RecordedResults=>{if ui.button("Back").clicked(){self.back_page();}},
                 }
             });});
             if self.pages.current()==Page::Library {ui.add_space(8.0);ui.horizontal_wrapped(|ui|{
@@ -208,6 +210,11 @@ impl Screen {
         ui.horizontal(|ui|{ui.text_edit_singleline(&mut self.root_input);if ui.add_enabled(self.refresh.is_none(),egui::Button::new("Add")).clicked(){let p=PathBuf::from(self.root_input.trim());if p.is_absolute()&&!self.roots.contains(&p){self.roots.push(p);self.root_input.clear();}else{self.notice="Enter a new absolute Songs path".into();}}});
         if ui.add_enabled(self.refresh.is_none(),egui::Button::new("Apply and refresh")).clicked(){self.start_refresh();}
         ui.add_space(20.0);theme::section(ui,t,"PREVIEW");if ui.checkbox(&mut self.prefs.preview,"Automatically preview selected song").changed(){self.save();}ui.add_space(20.0);theme::section(ui,t,"GAMEPLAY");let old=self.prefs.gameplay.clone();super::gameplay::options_ui(ui,&mut self.prefs.gameplay,&mut self.key_draft,&mut self.notice);if self.prefs.gameplay!=old{self.save();}
+        ui.add_space(20.0);theme::section(ui,t,"TIMING & CALIBRATION");
+        let old=self.prefs.gameplay.clone();
+        let calibrate=super::gameplay::timing_ui(ui,&mut self.prefs.gameplay);
+        if self.prefs.gameplay!=old{self.save();}
+        if calibrate{self.open_page(Page::Calibration);}
     });});}
     fn draw(&mut self,ctx:&egui::Context){
         if !self.fonts_installed{theme::install_fonts(ctx);self.fonts_installed=true;}
@@ -218,6 +225,13 @@ impl Screen {
             egui::UiBuilder::new().layer_id(egui::LayerId::background()).max_rect(ctx.content_rect()));
         let root=&mut root_ui;
         let t=self.theme().clone();self.top(root,&t);
+        if self.pages.current()==Page::Calibration{
+            if !self.notice.is_empty(){egui::Panel::bottom("calibration-notice").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(10))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|{ui.colored_label(t.warning,&self.notice);if ui.small_button("Dismiss").clicked(){self.notice.clear();}});});}
+            if let Some((mode,offset))=self.calibration.draw(root,&t,&self.prefs.gameplay){
+                self.prefs.gameplay.apply_calibration(mode,offset);self.save();
+            }
+            return;
+        }
         if matches!(self.pages.current(),Page::Scores|Page::ChartHistory|Page::RecordedResults){
             if !self.notice.is_empty(){egui::Panel::bottom("history-notice").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(10))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|{ui.colored_label(t.warning,&self.notice);if ui.small_button("Dismiss").clicked(){self.notice.clear();}});});}
             let action=match self.pages.current(){
@@ -259,6 +273,7 @@ impl Screen {
         let detail_max=(root.available_rect_before_wrap().width()-widths.center_min).max(0.0);
         let detail_min=widths.detail_min.min(detail_max);
         let mut chart_history_request=None;
+        self.offset_focus=false;
         let detail_panel=egui::Panel::right("chart-details").resizable(true).show_separator_line(true)
             .default_size(widths.detail.clamp(detail_min,detail_max)).size_range(detail_min..=detail_max)
             .frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(18))).show_inside(root,|ui|{
@@ -337,7 +352,20 @@ impl Screen {
             // The header refreshes on repaint; launch is revalidated in run().
             let c=&self.charts[self.selected.unwrap_or(i)];
             let favorite=self.prefs.favorites.contains(&c.chart_id);
-            ui.add_space(10.0);ui.horizontal(|ui|{ui.selectable_value(&mut self.prefs.gameplay.xmod,false,"C-Mod");ui.selectable_value(&mut self.prefs.gameplay.xmod,true,"X-Mod");});let width=ui.available_width().max(40.0);if self.prefs.gameplay.xmod{ui.label(format!("X-Mod {:.2}x",self.prefs.gameplay.x_multiplier));theme::slider(ui,&t,true,&mut self.prefs.gameplay.x_multiplier,0.25..=10.0,0.05,width);}else{ui.label(format!("C-Mod {:.0}",self.prefs.gameplay.speed));theme::slider(ui,&t,true,&mut self.prefs.gameplay.speed,150.0..=1200.0,10.0,width);}ui.checkbox(&mut self.autoplay,"Autoplay (unranked)");
+            ui.add_space(10.0);ui.horizontal(|ui|{ui.selectable_value(&mut self.prefs.gameplay.xmod,false,"C-Mod");ui.selectable_value(&mut self.prefs.gameplay.xmod,true,"X-Mod");});let width=ui.available_width().max(40.0);if self.prefs.gameplay.xmod{ui.label(format!("X-Mod {:.2}x",self.prefs.gameplay.x_multiplier));theme::slider(ui,&t,true,&mut self.prefs.gameplay.x_multiplier,0.25..=10.0,0.05,width);}else{ui.label(format!("C-Mod {:.0}",self.prefs.gameplay.speed));theme::slider(ui,&t,true,&mut self.prefs.gameplay.speed,150.0..=1200.0,10.0,width);}
+            ui.add_space(6.0);
+            // Resolve once per selected chart, not on each render frame. The
+            // source is re-read at launch in case timing changed on disk.
+            let selected=self.selected.unwrap_or(i);
+            if self.correction_key.as_ref().is_none_or(|(index,_)|*index!=selected){
+                self.correction_key=Some((selected,quatrill_content::Simfile::open(&c.simfile).and_then(|f|f.song_offset_key(c.chart_index))));
+            }
+            if let Some((_,Ok(key)))=&self.correction_key{
+                let mut value=self.prefs.song_correction(key);let previous=value;
+                self.offset_focus=ui.push_id(key,|ui|super::gameplay::offset_control(ui,"Song Offset",&mut value,"Source-audio ms; shared by charts with the same audio and timing.")).inner;
+                if value!=previous{self.prefs.set_song_correction(key.clone(),value);self.save();}
+            }else{ui.small("Song Offset unavailable");}
+            ui.checkbox(&mut self.autoplay,"Autoplay (unranked)");
             ui.horizontal(|ui|{if ui.button(if favorite{"Unfavorite"}else{"Favorite"}).clicked(){self.favorite();}if ui.checkbox(&mut self.prefs.preview,"Preview").changed(){self.save();}});
             if !self.preview.status.is_empty(){ui.label(RichText::new(&self.preview.status).size(12.0).color(t.muted));}
         });});
@@ -349,14 +377,14 @@ impl Screen {
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.background).inner_margin(egui::Margin::same(18))).show_inside(root,|ui|{
             ui.label(RichText::new(if self.prefs.pack.is_empty(){"Your music"}else{&self.prefs.pack}).size(25.0));ui.add_space(12.0);let (header,_)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(1.0),18.0),egui::Sense::hover());ui.separator();
-            if self.rows.is_empty(){self.song_offset=None;song_header(ui,&t,header,song_columns(header));ui.add_space(30.0);ui.label("No songs to display. Adjust the filters or add a Songs directory in Settings.");return;}
+            if self.rows.is_empty(){self.song_scroll_offset=None;song_header(ui,&t,header,song_columns(header));ui.add_space(30.0);ui.label("No songs to display. Adjust the filters or add a Songs directory in Settings.");return;}
             let row_h=SONG_ROW_HEIGHT;
             // Explicitly match the geometry used by song_scroll_target. Vertical
             // scrolling has no horizontal scrollbar to subtract from the height.
             let mut scroll=egui::ScrollArea::vertical().id_salt("songs").auto_shrink([false,false])
                 .content_margin(egui::Margin::ZERO).min_scrolled_height(SONG_MIN_VIEWPORT);
-            if self.scroll_to || self.song_offset.is_none(){
-                if let Some(target)=song_scroll_target(self.song_offset,self.cursor,self.rows.len(),ui.spacing().item_spacing.y,ui.available_height()){
+            if self.scroll_to || self.song_scroll_offset.is_none(){
+                if let Some(target)=song_scroll_target(self.song_scroll_offset,self.cursor,self.rows.len(),ui.spacing().item_spacing.y,ui.available_height()){
                     scroll=scroll.vertical_scroll_offset(target);
                 }
                 self.scroll_to=false;
@@ -367,7 +395,7 @@ impl Screen {
                 p.text(egui::pos2(right,rect.top()+11.0),egui::Align2::RIGHT_TOP,model::rating(c,self.filter.rate).map(|v|format!("{v:.2}")).unwrap_or_else(||"—".into()),egui::FontId::proportional(16.0),t.text);p.text(egui::pos2(right,rect.top()+34.0),egui::Align2::RIGHT_TOP,format!("{} charts",row.charts.len()),egui::FontId::proportional(11.0),t.muted);p.line_segment([rect.left_bottom(),rect.right_bottom()],egui::Stroke::new(1.0_f32,t.border));
                 if response.clicked(){clicked=Some(r);}if response.double_clicked(){clicked=Some(r);play=true;}
             }});
-            self.song_offset=Some(output.state.offset.y);
+            self.song_scroll_offset=Some(output.state.offset.y);
             // Draw after show_rows so the header uses the actual row anchors,
             // including any scrollbar reservation made during this frame.
             song_header(ui,&t,header,columns.unwrap_or_else(||song_columns(output.inner_rect)));
@@ -375,33 +403,69 @@ impl Screen {
         });
         if let Some((id,rate))=chart_history_request{self.open_history(id,rate);}
     }
+    fn launch_song_correction(&mut self,c:&ChartEntry,replay_id:Option<i64>)->f64{
+        if replay_id.is_some()||self.prefs.song_offsets.is_empty(){return 0.0;}
+        match quatrill_content::Simfile::open(&c.simfile).and_then(|f|f.song_offset_key(c.chart_index)){
+            Ok(key)=>self.prefs.song_correction(&key),
+            Err(e)=>{eprintln!("Song offset unavailable: {e}");0.0}
+        }
+    }
     /// Returns a validated locator. The session uses the same window and existing gameplay renderer.
-    pub fn run(&mut self,g:&mut EguiCanvas,events:&mut sdl3::EventPump)->Option<Launch>{
+    pub fn run(&mut self,g:&mut EguiCanvas,events:&mut sdl3::EventPump,vsync_off:bool,fps_override:Option<u32>)->Option<Launch>{
+        let mut visual_paced=false;let mut visual_pacer=crate::pacing::Pacer::default();
         let mut text=false;let mut pending:Option<Event>=None;
         let (ww,wh)=g.painter.canvas.window().size();
         eprintln!("Quatrill UI: window={ww}x{wh}, renderer output={:?}",g.painter.canvas.output_size());
         let mut dpi_logged=false;self.quit=false;self.launch=false;self.replay_id=None;self.history_launch=None;self.theme_dirty=true;
         loop{let start=Instant::now();self.poll_refresh();self.rebuild();
-            for e in pending.take().into_iter().chain(events.poll_iter()){match &e{Event::Quit{..}|Event::Window{win_event:WindowEvent::CloseRequested,..}=>self.quit=true,
+            for e in pending.take().into_iter().chain(events.poll_iter()){
+                if self.pages.current()==Page::Calibration&&self.calibration.event(&e){continue;}
+                match &e{Event::Quit{..}|Event::Window{win_event:WindowEvent::CloseRequested,..}=>self.quit=true,
                 Event::KeyDown{scancode:Some(k),repeat,keymod,..} if !keymod.intersects(Mod::LCTRLMOD|Mod::RCTRLMOD|Mod::LALTMOD|Mod::RALTMOD|Mod::LGUIMOD|Mod::RGUIMOD) && (!*repeat||matches!(k,Scancode::J|Scancode::K|Scancode::Up|Scancode::Down|Scancode::H|Scancode::L|Scancode::Left|Scancode::Right))=>{if self.key(*k){continue;}},_=>{}}let _=g.on_event(&e);}
-            if self.quit{break;}self.preview.select(if self.pages.current()!=Page::Library{None}else{self.selected.map(|i|&self.charts[i])},self.prefs.preview);self.preview.tick();
+            if self.quit{break;}if self.pages.current()==Page::Calibration{self.calibration.tick();}self.preview.select(if self.pages.current()!=Page::Library{None}else{self.selected.map(|i|&self.charts[i])},self.prefs.preview);self.preview.tick();
             g.run(|ctx|{if !dpi_logged{eprintln!("Quatrill UI: egui pixels_per_point={}",ctx.pixels_per_point());dpi_logged=true;}self.draw(ctx);});
-            let want_text=match self.pages.current(){Page::Library=>self.search_focus,Page::Scores=>self.score_page.search_focus,Page::Settings=>true,Page::ChartHistory|Page::RecordedResults=>false};if text!=want_text{unsafe{if want_text{sdl3::sys::keyboard::SDL_StartTextInput(g.painter.canvas.window().raw());}else{sdl3::sys::keyboard::SDL_StopTextInput(g.painter.canvas.window().raw());}}text=want_text;}
-            let bg=self.theme().background;g.clear([bg.r(),bg.g(),bg.b(),255]);g.paint();g.present();
+            let want_text=match self.pages.current(){Page::Library=>self.search_focus||self.offset_focus,Page::Scores=>self.score_page.search_focus,Page::Settings=>true,Page::ChartHistory|Page::RecordedResults|Page::Calibration=>false};if text!=want_text{unsafe{if want_text{sdl3::sys::keyboard::SDL_StartTextInput(g.painter.canvas.window().raw());}else{sdl3::sys::keyboard::SDL_StopTextInput(g.painter.canvas.window().raw());}}text=want_text;}
+            // The visual test shares the gameplay frame pacing, not the idle
+            // Library's 30 Hz polling. Restore Library VSync on every exit.
+            let visual=self.pages.current()==Page::Calibration&&self.calibration.visual_running();
+            if visual!=visual_paced {
+                visual_pacer.reset();
+                let vsync=if visual{self.prefs.gameplay.vsync&&!vsync_off}else{!vsync_off};
+                match crate::set_vsync(g,vsync){
+                    Ok(())=>visual_paced=visual,
+                    Err(e) if visual=>{
+                        self.calibration.fail(format!("Cannot use gameplay VSync for visual calibration: {e}"));
+                        let _=crate::set_vsync(g,!vsync_off);
+                        visual_paced=false;
+                    },
+                    Err(e)=>{eprintln!("Restore Library VSync: {e}");visual_paced=false;},
+                }
+            }
+            if visual_paced {
+                g.clear([23,29,40,255]);
+                self.calibration.paint_visual(g);
+            }else{let bg=self.theme().background;g.clear([bg.r(),bg.g(),bg.b(),255]);}
+            g.paint();g.present();
             if let Some((id,rate,replay_id))=self.history_launch.take(){
                 if let Some(c)=self.charts.iter().find(|c|c.chart_id==id&&Self::can_play(c)).cloned(){
                     let artwork=self.preview.result_art(&c);self.preview.stop();
                     unsafe{sdl3::sys::keyboard::SDL_StopTextInput(g.painter.canvas.window().raw());}
-                    return Some(Launch{chart:c,rate,options:self.prefs.gameplay.clone(),autoplay:false,artwork,replay_id});
+                    let song_offset_ms=self.launch_song_correction(&c,replay_id);
+                    return Some(Launch{chart:c,rate,song_offset_ms,options:self.prefs.gameplay.clone(),autoplay:false,artwork,replay_id});
                 }else{self.notice="Chart or song audio unavailable; refresh the Library".into();}
             }
-            if self.launch&&self.pages.current()==Page::Library{self.launch=false;let replay_id=self.replay_id.take();if let Some(i)=self.selected{let c=self.charts[i].clone();if !c.root_available||!c.music.as_ref().is_some_and(|p|p.is_file()){self.notice="Song audio is missing or root is offline".into();}else{let artwork=self.preview.result_art(&c);self.preview.stop();self.prefs.selected=Some(c.chart_id.clone());self.save();unsafe{sdl3::sys::keyboard::SDL_StopTextInput(g.painter.canvas.window().raw());}return Some(Launch{chart:c,rate:f64::from(self.filter.rate),options:self.prefs.gameplay.clone(),autoplay:self.autoplay,artwork,replay_id});}}}
+            if self.launch&&self.pages.current()==Page::Library{self.launch=false;let replay_id=self.replay_id.take();if let Some(i)=self.selected{let c=self.charts[i].clone();if !c.root_available||!c.music.as_ref().is_some_and(|p|p.is_file()){self.notice="Song audio is missing or root is offline".into();}else{let artwork=self.preview.result_art(&c);self.preview.stop();self.prefs.selected=Some(c.chart_id.clone());self.save();unsafe{sdl3::sys::keyboard::SDL_StopTextInput(g.painter.canvas.window().raw());}let song_offset_ms=self.launch_song_correction(&c,replay_id);return Some(Launch{chart:c,rate:f64::from(self.filter.rate),song_offset_ms,options:self.prefs.gameplay.clone(),autoplay:self.autoplay,artwork,replay_id});}}}
+            if visual_paced {
+                visual_pacer.wait(start,fps_override.unwrap_or(self.prefs.gameplay.fps_limit));
+                continue;
+            }
             // Event-driven wakeup, with bounded polling for worker results and audio.
-            let poll=if self.refresh.is_some()||self.preview.active(){Duration::from_millis(33)}else{Duration::from_millis(250)};
+            let poll=if self.calibration.running()||self.refresh.is_some()||self.preview.active(){Duration::from_millis(33)}else{Duration::from_millis(250)};
             let wait=g.repaint_delay().min(poll).max(Duration::from_millis(16)).saturating_sub(start.elapsed());
             if !wait.is_zero(){pending=events.wait_event_timeout(wait.max(Duration::from_millis(1)));}
         }
-        self.preview.stop();if let Some(i)=self.selected{self.prefs.selected=Some(self.charts[i].chart_id.clone());}self.save();unsafe{sdl3::sys::keyboard::SDL_StopTextInput(g.painter.canvas.window().raw());}None
+        if visual_paced{let _=crate::set_vsync(g,!vsync_off);}
+        self.calibration.reset();self.preview.stop();if let Some(i)=self.selected{self.prefs.selected=Some(self.charts[i].chart_id.clone());}self.save();unsafe{sdl3::sys::keyboard::SDL_StopTextInput(g.painter.canvas.window().raw());}None
     }
 }
 

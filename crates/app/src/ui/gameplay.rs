@@ -25,7 +25,7 @@ pub struct Options {
     pub width: f32, pub opacity: f32, pub keys: [String;4],
     pub visual_intensity:f32, pub hit_sound:Sound, pub hit_volume:f32, pub dynamic_feedback:bool,
     pub background_brightness:f32, pub background_video:bool,
-    pub music_volume:f32,pub offset_ms:f64,pub vsync:bool,pub fps_limit:u32,
+    pub music_volume:f32,pub offset_ms:f64,pub visual_offset_ms:f64,pub vsync:bool,pub fps_limit:u32,
     pub lane_colors: [[u8;3];4], pub beat_colors: [[u8;3];5],
 }
 impl Default for Options {
@@ -33,7 +33,7 @@ impl Default for Options {
         reverse:false, speed:550.0, xmod:false, x_multiplier:2.0, width:DEFAULT_FIELD_WIDTH, opacity:DEFAULT_FIELD_OPACITY,
         visual_intensity:VISUAL_REFERENCE,hit_sound:Sound::Percussive,hit_volume:quatrill_media::DEFAULT_HIT_VOLUME,dynamic_feedback:true,
         background_brightness:DEFAULT_BACKGROUND_BRIGHTNESS,background_video:true,
-        music_volume:0.75,offset_ms:0.0,vsync:true,fps_limit:0,
+        music_volume:0.75,offset_ms:0.0,visual_offset_ms:0.0,vsync:true,fps_limit:0,
         keys:["D","F","J","K"].map(str::to_owned),
         lane_colors:[[112,190,235],[173,151,232],[112,190,235],[231,151,167]],
         beat_colors:[[232,119,119],[117,167,235],[170,214,126],[228,199,111],[188,155,232]],
@@ -51,9 +51,20 @@ impl Options {
         self.hit_volume=bounded(self.hit_volume,0.0,1.0,d.hit_volume);
         self.background_brightness=bounded(self.background_brightness,0.0,1.0,d.background_brightness);
         self.music_volume=bounded(self.music_volume,0.0,1.0,d.music_volume);
-        self.offset_ms=if self.offset_ms.is_finite(){self.offset_ms.clamp(-500.0,500.0)}else{0.0};
+        self.offset_ms=crate::timing::normalize_ms(self.offset_ms);
+        self.visual_offset_ms=crate::timing::normalize_ms(self.visual_offset_ms);
         self.fps_limit=self.fps_limit.min(1000);
         if self.bindings().is_err(){self.keys=d.keys;}
+    }
+    /// Applying calibration must never change the other offset or any play option.
+    pub fn apply_calibration(&mut self,mode:crate::calibration::Mode,value:f64){
+        let value=crate::timing::normalize_ms(value);
+        match mode{crate::calibration::Mode::Audio=>self.offset_ms=value,crate::calibration::Mode::Visual=>self.visual_offset_ms=value}
+    }
+    pub fn reset_gameplay(&mut self){
+        // Timing now has its own section and explicit Reset controls.
+        let (global,visual)=(self.offset_ms,self.visual_offset_ms);
+        *self=Self::default();self.offset_ms=global;self.visual_offset_ms=visual;
     }
     pub fn bindings(&self)->Result<[Scancode;4],String> {
         let mut result=[Scancode::D,Scancode::F,Scancode::J,Scancode::K];
@@ -77,6 +88,31 @@ impl Options {
 /// StepMania rows use 48 units per beat. More unusual subdivisions share Other.
 pub fn beat_color_index(row:i32)->usize {let r=row.rem_euclid(48);if r==0{0}else if r%24==0{1}else if r%16==0{2}else if r%12==0{3}else{4}}
 
+/// Consistent editable value and Reset; narrow panels wrap the label first.
+pub fn offset_control(ui:&mut egui::Ui,label:&str,value:&mut f64,help:&str)->bool{
+    let mut focused=false;
+    let wide=ui.available_width()>=300.0;
+    if !wide{ui.label(label).on_hover_text(help);}
+    ui.horizontal_wrapped(|ui|{
+        if wide{
+            ui.allocate_ui_with_layout(egui::vec2(120.0,0.0),egui::Layout::left_to_right(egui::Align::Center),|ui|{ui.label(label).on_hover_text(help);});
+        }
+        let response=ui.add_sized([100.0,ui.spacing().interact_size.y],egui::DragValue::new(value).range(-500.0..=500.0).speed(0.1).fixed_decimals(1).suffix(" ms")).on_hover_text(help);
+        focused=response.has_focus();
+        if ui.button("Reset").clicked(){*value=0.0;response.surrender_focus();focused=false;}
+        *value=crate::timing::normalize_ms(*value);
+    });
+    focused
+}
+
+/// Settings owns the Calibrate navigation action; timing controls share a row geometry.
+pub fn timing_ui(ui:&mut egui::Ui,o:&mut Options)->bool{
+    let _=ui.push_id("global-offset",|ui|offset_control(ui,"Global Offset",&mut o.offset_ms,"Real-time ms; positive advances judgment and notes relative to audio."));
+    let _=ui.push_id("visual-offset",|ui|offset_control(ui,"Visual Offset",&mut o.visual_offset_ms,"Real-time ms; positive advances only note rendering."));
+    ui.add_space(6.0);
+    ui.horizontal_wrapped(|ui|{let start=ui.button("Calibrate").clicked();ui.small("Calibrate audio and visual timing.");start}).inner
+}
+
 pub fn options_ui(ui:&mut egui::Ui,o:&mut Options,key_draft:&mut [String;4],notice:&mut String){
     ui.horizontal_wrapped(|ui|{ui.label("Notes");for (v,n) in [(Style::Arrow,"Arrow"),(Style::Circle,"Circle"),(Style::Block,"Block")]{ui.selectable_value(&mut o.style,v,n);}});
     ui.horizontal_wrapped(|ui|{ui.label("Coloring");ui.selectable_value(&mut o.coloring,Coloring::Lane,"Lane");ui.selectable_value(&mut o.coloring,Coloring::Beat,"Beat");});
@@ -89,7 +125,7 @@ pub fn options_ui(ui:&mut egui::Ui,o:&mut Options,key_draft:&mut [String;4],noti
     if o.xmod{ui.add(egui::Slider::new(&mut o.x_multiplier,0.25..=10.0).text("X multiplier"));}else{ui.add(egui::Slider::new(&mut o.speed,150.0..=1200.0).text("C-Mod"));}
     ui.label("Lane keys (SDL physical key names; e.g. D, F, J, K, Left, Space)");
     ui.horizontal_wrapped(|ui|{for (i,k) in key_draft.iter_mut().enumerate(){ui.label(format!("{}",i+1));ui.add(egui::TextEdit::singleline(k).desired_width(85.0));}});
-    ui.horizontal(|ui|{if ui.button("Apply keys").clicked(){let mut next=o.clone();next.keys=key_draft.clone();match next.bindings(){Ok(_)=>{o.keys=next.keys;*notice="Lane keys updated".into();},Err(e)=>*notice=e}}if ui.button("Reset gameplay defaults").clicked(){*o=Options::default();*key_draft=o.keys.clone();*notice="Gameplay defaults restored".into();}});
+    ui.horizontal(|ui|{if ui.button("Apply keys").clicked(){let mut next=o.clone();next.keys=key_draft.clone();match next.bindings(){Ok(_)=>{o.keys=next.keys;*notice="Lane keys updated".into();},Err(e)=>*notice=e}}if ui.button("Reset gameplay defaults").clicked(){o.reset_gameplay();*key_draft=o.keys.clone();*notice="Gameplay defaults restored (timing preserved)".into();}});
     ui.small("Esc, F1, F2 and F3 are reserved. Music rate and autoplay are selected before play.");
     ui.separator();ui.label("Hit feedback");
     ui.add(egui::Slider::new(&mut o.visual_intensity,0.0..=1.0).text("Visual intensity"));
@@ -100,10 +136,8 @@ pub fn options_ui(ui:&mut egui::Ui,o:&mut Options,key_draft:&mut [String;4],noti
     ui.add(egui::Slider::new(&mut o.background_brightness,0.0..=1.0).text("Background brightness"));
     ui.checkbox(&mut o.background_video,"Background video");
     ui.small("0 brightness disables background media. Video is always muted.");
-    ui.separator();ui.label("Audio / timing / display");
+    ui.separator();ui.label("Audio / display");
     ui.add(egui::Slider::new(&mut o.music_volume,0.0..=1.0).text("Music volume"));
-    ui.add(egui::Slider::new(&mut o.offset_ms,-500.0..=500.0).step_by(1.0).text("Global offset (ms)"));
-    ui.small("Positive offset advances chart time relative to music; negative delays it. Real-time milliseconds at any rate.");
     ui.horizontal_wrapped(|ui| {
         ui.label("Present mode");
         if ui.selectable_label(o.vsync&&o.fps_limit==0,"VSync").clicked(){o.vsync=true;o.fps_limit=0;}
@@ -418,8 +452,8 @@ mod r07_settings_tests {
     use super::*;
     #[test]fn r07_defaults_and_roundtrip(){
         let old:Options=toml::from_str("width = 0.30\nopacity = 0.65").unwrap();
-        assert_eq!(old.music_volume,0.75);assert_eq!(old.offset_ms,0.0);assert!(old.vsync);assert_eq!(old.fps_limit,0);
-        let mut o=old;o.music_volume=0.4;o.offset_ms=-17.0;o.vsync=false;o.fps_limit=240;
+        assert_eq!(old.music_volume,0.75);assert_eq!(old.offset_ms,0.0);assert_eq!(old.visual_offset_ms,0.0);assert!(old.vsync);assert_eq!(old.fps_limit,0);
+        let mut o=old;o.music_volume=0.4;o.offset_ms=-17.0;o.visual_offset_ms=12.3;o.vsync=false;o.fps_limit=240;
         assert_eq!(toml::from_str::<Options>(&toml::to_string(&o).unwrap()).unwrap(),o);
         o.offset_ms=f64::NAN;o.music_volume=2.0;o.fps_limit=2000;o.normalize();assert_eq!(o.offset_ms,0.0);assert_eq!(o.music_volume,1.0);assert_eq!(o.fps_limit,1000);
     }

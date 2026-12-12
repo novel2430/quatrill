@@ -60,6 +60,17 @@ impl Clock {
         let song = (a.block.source_start + elapsed * a.block.rate * PCM_RATE as f64).min(a.block.source_end);
         Some((song / PCM_RATE as f64, a.block.epoch))
     }
+    fn covered_at(&self, sdl_ns:u64) -> Option<(f64,u64)> {
+        let a=self.anchors.iter().rev().find(|a|a.sdl_playback_ns<=sdl_ns)?;
+        let elapsed=(sdl_ns-a.sdl_playback_ns) as f64/1e9;
+        // Unlike the gameplay query, do not clamp a stale event to the end
+        // of an old block. Gaps are rejected rather than inventing a sample.
+        if !a.block.playing || a.block.rate<=0.0 || a.block.source_end<=a.block.source_start
+            || elapsed>=a.block.frames as f64/self.output_rate as f64
+            || a.block.source_start+elapsed*a.block.rate*PCM_RATE as f64>=a.block.source_end {return None;}
+        self.at(sdl_ns)
+    }
+
 }
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -153,6 +164,10 @@ impl Audio {
         let a=self.clock.anchors.iter().rev().find(|a|a.sdl_playback_ns<=sdl_ns)?;
         Some((song,epoch,a.block.playing && (a.block.source_end>a.block.source_start)))
     }
+    /// Calibration only: reject timestamps outside a covered playback block.
+    pub fn covered_position_at(&self, sdl_ns:u64) -> Option<(f64,u64)> {
+        self.clock.covered_at(sdl_ns)
+    }
     pub fn poll(&mut self, now_ns: u64) -> Result<Snapshot,String> {
         while let Some(b) = self.shared.blocks.pop() {
             let (a,residual,continuity) = self.clock.push(b);
@@ -231,6 +246,19 @@ mod tests {
         assert_eq!(buffer_candidates(Some(256)),vec![Some(256),Some(512),None]);
         assert_eq!(buffer_candidates(Some(1024)),vec![Some(1024),None]);
         assert_eq!(buffer_candidates(None),vec![None]);
+    }
+    #[test] fn calibration_requires_covered_playing_block() {
+        let mut c=Clock::new(48_000);
+        c.push(block(100_000_000,0.0,480.0,0));
+        assert!(c.covered_at(1_109_999_999).is_none());
+        assert!((c.covered_at(1_115_000_000).unwrap().0-0.005).abs()<1e-9);
+        assert!(c.covered_at(1_120_000_000).is_none());
+        assert!(c.at(1_121_000_000).is_some()); // gameplay behavior unchanged
+        c.push(block(112_000_000,480.0,960.0,0));
+        assert!(c.covered_at(1_121_000_000).is_none());
+        assert!((c.covered_at(1_127_000_000).unwrap().0-0.015).abs()<1e-9);
+        let mut paused=block(122_000_000,960.0,960.0,0);paused.playing=false;c.push(paused);
+        assert!(c.covered_at(1_133_000_000).is_none());
     }
     #[test] fn clock_segments() {
         let mut c=Clock::new(48_000);
