@@ -19,3 +19,15 @@ shadows or decorative animation. Circle notes are gameplay shapes, not UI corner
 
 R01 does not implement or change GUI rendering. This document preserves the
 approved direction and distinguishes it from proposed visual details.
+
+## R02 implementation
+
+QDS lives in `crates/app/src/ui/theme.rs`: eight built-ins (Fog default), semantic colors,
+zero corner radii, rectangular slider handles, no window/popup shadows. Main text
+and muted text on all four primary surface states, and accent button text, are statically
+checked for 4.5:1 contrast. Theme switching is live in Settings and persisted. User
+TOML themes inherit a built-in theme (or light/dark alias), override named colors,
+and are discovered under XDG_CONFIG_HOME/quatrill/themes. Example in assets/themes.
+Gameplay palette is kept independent; only the temporary HUD uses application styling.
+Real GUI and font rendering validation is pending. Final Settings/Results and full
+NoteField personalization remain later rounds.

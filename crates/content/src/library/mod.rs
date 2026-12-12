@@ -167,7 +167,7 @@ impl Library {
             let asset=|i| -> rusqlite::Result<Option<PathBuf>> {Ok(r.get::<_,Option<String>>(i)?.map(|p|simfile.parent().unwrap_or(&root).join(p)))};
             let blob:Option<Vec<u8>>=r.get(22)?;
             let msd=blob.as_deref().map(decode_msd).transpose().map_err(|e|rusqlite::Error::FromSqlConversionFailure(22,rusqlite::types::Type::Blob,Box::new(std::io::Error::new(std::io::ErrorKind::InvalidData,e))))?;
-            Ok(ChartEntry{root:root.clone(),pack:r.get(1)?,song:r.get(2)?,simfile:simfile.clone(),chart_index:r.get(4)?,chart_id:r.get(5)?,title:r.get(6)?,subtitle:r.get(7)?,artist:r.get(8)?,description:r.get(9)?,credit:r.get(10)?,difficulty:r.get(11)?,meter:r.get(12)?,music:asset(13)?,banner:asset(14)?,background:asset(15)?,preview_start:r.get(16)?,preview_length:r.get(17)?,bpm_min:r.get(18)?,bpm_max:r.get(19)?,note_count:r.get(20)?,duration_us:r.get(21)?,msd,root_available:r.get(23)?})
+            Ok(ChartEntry{root:root.clone(),pack:r.get(1)?,song:r.get(2)?,simfile:simfile.clone(),chart_index:r.get(4)?,chart_id:r.get(5)?,title:r.get(6)?,subtitle:r.get(7)?,artist:r.get(8)?,description:r.get(9)?,credit:r.get(10)?,difficulty:r.get(11)?,meter:r.get(12)?,music:crate::assets::resolve_music(&simfile,asset(13)?),banner:asset(14)?,background:asset(15)?,preview_start:r.get(16)?,preview_length:r.get(17)?,bpm_min:r.get(18)?,bpm_max:r.get(19)?,note_count:r.get(20)?,duration_us:r.get(21)?,msd,root_available:r.get(23)?})
         }).map_err(err)?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)
     }

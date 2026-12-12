@@ -39,3 +39,16 @@ fn ssc_and_worker(){
 }
 #[test]
 fn database_inside_root_rejected_before_creation(){let t=Temp::new();let root=t.0.join("Songs");fs::create_dir(&root).unwrap();let db=root.join("nested/library.db");assert!(Library::open(&db,&[root.clone()]).is_err());assert!(!root.join("nested").exists());}
+#[test]
+fn legacy_music_resolution_uses_same_file_for_catalog_and_gameplay(){
+    let t=Temp::new();let root=t.0.join("Songs");let db=t.0.join("library.db");
+    let f=make(&root,"P","Black ｢ﾓ White",&sm("Legacy",120).replace("song.ogg","Black \u{201c} White.mp3"));
+    let dir=f.parent().unwrap();let actual=dir.join("Black ｢ﾓ White.mp3");fs::write(&actual,b"fixture").unwrap();
+    let mut lib=Library::open(&db,&[root.clone()]).unwrap();lib.refresh(&[root.clone()], |_|{}).unwrap();
+    let c=lib.charts().unwrap().remove(0);assert_eq!(c.music,Some(actual.clone()));assert_eq!(c.load().unwrap().music,Some(actual.clone()));
+    fs::write(dir.join("second.ogg"),b"fixture").unwrap();
+    assert!(!lib.charts().unwrap()[0].music.as_ref().unwrap().is_file());
+    fs::remove_file(dir.join("second.ogg")).unwrap();
+    assert_eq!(lib.refresh(&[root], |_|{}).unwrap().files_reused,1);
+    assert_eq!(lib.charts().unwrap()[0].music,Some(actual));
+}

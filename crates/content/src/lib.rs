@@ -1,6 +1,7 @@
 //! Adapter from RSSP's parser/timing/event APIs to the game's native chart.
 pub mod difficulty;
 pub mod library;
+mod assets;
 use std::path::{Path, PathBuf};
 use quatrill_core::chart::{CompiledChart, Note, NoteKind};
 use rssp_core::{parse::{self, ParsedSimfileData, ParsedChartEntry}, stats::{self, ChartNoteType}, timing::{self, TimingData}};
@@ -68,6 +69,7 @@ impl Simfile {
         if notes.is_empty() {return Err("chart contains no supported notes".into());}
         let music=tag(e.chart_music.as_deref().filter(|v|!v.trim_ascii().is_empty()).or(p.music));
         let music=if music.is_empty(){None}else{Some(self.path.parent().unwrap_or(Path::new(".")).join(music.replace('\\',"/")))};
+        let music=assets::resolve_music(&self.path,music);
         Ok(LoadedChart {title:tag(p.title),artist:tag(p.artist),info:info(index,e),music,chart:CompiledChart::new(notes),timing:td})
     }
 }

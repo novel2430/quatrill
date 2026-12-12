@@ -164,3 +164,25 @@ the same judge rather than forcing a score. `--exit-on-complete` is useful with
 explicit requested buffer first, then larger standard sizes and backend default
 on stream creation/start failure; inspect the selected and actual size in logs.
 See `reports/P1/R06/report.md` for scope and outstanding validation.
+
+## P2-R02 — Library UI and QDS
+
+Default `quatrill` opens the Library. `--lab` opens the original synthetic renderer;
+existing `--simfile`/capture commands still run directly. Start with:
+
+```sh
+cargo run --release -p quatrill-app -- --songs "$HOME/Games/etterna/Songs"
+```
+
+The previous Library database is reused; `--songs` is repeatable and `--library-db`
+selects a different cache. Roots can also be configured in Settings. Use j/k to browse,
+h/l to switch chart, / to search, Enter to play, Esc to return from gameplay.
+Settings offers eight square-geometry QDS themes and user TOML themes, with live switching.
+Copy `assets/themes/example.toml` into `${XDG_CONFIG_HOME:-$HOME/.config}/quatrill/themes/`
+and reload themes. For Japanese/Chinese glyph fallback on Debian, optionally install
+`fonts-noto-cjk`. Preview and artwork use installed FFmpeg. Preferences are separate from
+original simfiles and the cache. See `reports/P2/R02/report.md` for limitations and acceptance.
+
+```sh
+bash tools/phase2-r02-check.sh "$HOME/Games/etterna/Songs"
+```

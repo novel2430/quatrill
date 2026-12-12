@@ -9,6 +9,12 @@ path = "src/main.rs"
 
 [dependencies]
 log = "0.4"
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+nucleo-matcher = "=0.3.1"
+# Same versions/features already used by quatrill-content.
+rusqlite = { version = "0.37", features = ["bundled"] }
+sha2 = "0.10"
 quatrill-core = { path = "../core" }
 quatrill-content = { path = "../content" }
 quatrill-media = { path = "../media" }
