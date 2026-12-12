@@ -15,6 +15,7 @@ pub struct LoadedChart {
 }
 impl LoadedChart {
     pub fn beat_at(&self, seconds:f64)->f64 {timing::get_beat_for_time(&self.timing,seconds)}
+    pub fn bpm_at(&self,seconds:f64)->f64 {timing::get_bpm_for_beat(&self.timing,self.beat_at(seconds))}
     pub fn displayed_beat(&self,beat:f64)->f64 {timing::get_displayed_beat(&self.timing,beat)}
     pub fn scroll_speed(&self,beat:f64,seconds:f64)->f64 {timing::get_speed_multiplier(&self.timing,beat,seconds)}
 }

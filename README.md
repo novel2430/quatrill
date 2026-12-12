@@ -186,3 +186,18 @@ original simfiles and the cache. See `reports/P2/R02/report.md` for limitations 
 ```sh
 bash tools/phase2-r02-check.sh "$HOME/Games/etterna/Songs"
 ```
+
+## P2-R03 — Gameplay Presentation & Control
+
+Normal Library play and direct `--simfile` play now use a centered NoteField and
+Standard/Minimal HUD. Library Settings exposes note shape, lane/beat colors,
+width, opacity, reverse and four SDL scancode bindings. Settings persist in
+`library-ui.toml`; C-Mod/X-Mod, rate and autoplay are chosen before launching.
+F3 pauses/resumes with a three-second cancellable countdown; F2 retries, Esc
+exits. Focus loss pauses. Held keys are cleared on pause; re-grip after resume.
+No Fail remains the sole mode, and autoplay is unranked. The full results screen,
+background media and formal hit-feedback system are later rounds.
+
+Use `--lab` with `--simfile` to retain the previous diagnostic windows and F1
+input-mode switch. `--capture DIR` records timing/score logs in either mode.
+See `reports/P2/R03/report.md` for scope and the local acceptance checklist.

@@ -1,13 +1,20 @@
 use egui_sdl3::sdl3::{pixels::Color, rect::Rect, render::{BlendMode, Canvas, FRect}, video::Window};
 use quatrill_content::LoadedChart;
-use crate::scroll::ScrollIndex;
+use crate::{scroll::ScrollIndex,ui::gameplay::{Coloring,DEFAULT_FIELD_WIDTH,beat_color_index}};
+use serde::{Deserialize,Serialize};
 use quatrill_core::{LaneState, note_y, pulse, chart::NoteKind, judgment::{Engine,State}};
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all="snake_case")]
 pub enum Style { Arrow, Circle, Block }
 #[derive(Debug)]
 pub struct Settings {
     pub style: Style,
+    pub production: bool,
+    pub coloring: Coloring,
+    pub lane_colors: [[u8;3];4],
+    pub beat_colors: [[u8;3];5],
+    pub key_labels: [String;4],
     pub speed: f32,
     pub xmod: bool,
     pub x_multiplier: f32,
@@ -21,7 +28,7 @@ pub struct Settings {
     pub vsync: bool,
 }
 impl Default for Settings {
-    fn default() -> Self { Self {style: Style::Block, speed: 550.0, xmod:false, x_multiplier:2.0, density: 8.0, width: 0.43, opacity: 0.55, intensity: 0.75, reverse: false, animate: true, fps_limit: 0, vsync: true} }
+    fn default() -> Self { Self {style: Style::Block, production:false, coloring:Coloring::Lane, lane_colors:[[112,190,235],[173,151,232],[112,190,235],[231,151,167]], beat_colors:[[232,119,119],[117,167,235],[170,214,126],[228,199,111],[188,155,232]], key_labels:["D","F","J","K"].map(str::to_owned), speed: 550.0, xmod:false, x_multiplier:2.0, density: 8.0, width: DEFAULT_FIELD_WIDTH, opacity: 0.55, intensity: 0.75, reverse: false, animate: true, fps_limit: 0, vsync: true} }
 }
 
 fn fill(c: &mut Canvas<Window>, x:f32,y:f32,w:f32,h:f32,color:Color) -> Result<(),String> {
@@ -68,11 +75,12 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
     let (w,h)=c.output_size().map_err(|e|e.to_string())?;
     if w<4 || h<4 { return Ok(()); }
     let (w,h)=(w as f32,h as f32);
-    // Right-side stage leaves room for the debug window. Production NoteField will be centered.
-    let field=(w*s.width).min(w*0.55); let left=w*0.70-field/2.0; let lane_w=field/4.0;
-    let top=h*0.045; let bottom=h*0.955; let receptor=if s.reverse {h*0.82} else {h*0.18};
-    let size=lane_w*0.68; let px_scale=h/720.0;
-    let palette=[Color::RGB(112,190,235),Color::RGB(173,151,232),Color::RGB(112,190,235),Color::RGB(231,151,167)];
+    // Center normal gameplay. Keep the right-side stage only in the diagnostic lab.
+    let field=(w*s.width).min(w*0.55); let left=w*(if s.production{0.50}else{0.70})-field/2.0; let lane_w=field/4.0;
+    let top=h*if s.production{0.12}else{0.045}; let bottom=h*if s.production{0.88}else{0.955}; let receptor=if s.reverse {h*if s.production{0.78}else{0.82}} else {h*if s.production{0.22}else{0.18}};
+    let size=if s.production{(lane_w*0.68).min(h*0.15)}else{lane_w*0.68}; let px_scale=h/720.0;
+    let palette=s.lane_colors.map(|[r,g,b]|Color::RGB(r,g,b));
+    let beat_palette=s.beat_colors.map(|[r,g,b]|Color::RGB(r,g,b));
     for lane in 0..4 {
         let x=left+lane_w*lane as f32; let state=lanes.0[lane];
         fill(c,x+1.0,top,lane_w-2.0,bottom-top,Color::RGBA(4,8,15,(s.opacity*255.0) as u8))?;
@@ -106,10 +114,10 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
                 note_y(receptor,if tail{b-displayed}else{a-displayed},x_scale as f32,s.reverse)
             }else{note_y(receptor,(if tail{n.end_us.unwrap_or(n.hit_us)}else{n.hit_us}) as f64/1e6-seconds,scale,s.reverse)}
         };
-        let color_for=|kind:NoteKind,lane:usize,judgable:bool| {
+        let color_for=|kind:NoteKind,lane:usize,judgable:bool,row:i32| {
             if !judgable {Color::RGBA(130,138,153,110)} else {match kind {
                 NoteKind::Mine=>Color::RGB(242,100,95), NoteKind::Lift=>Color::RGB(236,205,108),
-                NoteKind::Roll=>Color::RGB(148,213,160), _=>palette[lane],
+                NoteKind::Roll=>Color::RGB(148,213,160), _=>if s.coloring==Coloring::Beat{beat_palette[beat_color_index(row)]}else{palette[lane]},
             }}
         };
         // Bodies first, then heads. Cull by actual visible time, not frame count.
@@ -123,8 +131,8 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
                 let x=left+lane_w*(lane as f32+0.5);
                 let a=if state==State::Active && n.hit_us<= (seconds*1e6) as i64 {receptor}else{y_at(i,false)}; let b=y_at(i,true);
                 let y0=a.min(b).max(top); let y1=a.max(b).min(bottom);
-                let color=color_for(n.kind,lane,n.judgable);
-                let body=if state==State::Active {Color::RGBA(195,235,255,210)} else if !n.judgable {Color::RGBA(130,138,153,55)} else if n.kind==NoteKind::Roll {Color::RGBA(148,213,160,120)} else {Color::RGBA(112,190,235,120)};
+                let color=color_for(n.kind,lane,n.judgable,n.row);
+                let body=if state==State::Active {Color::RGBA(195,235,255,210)} else if !n.judgable {Color::RGBA(130,138,153,55)} else if n.kind==NoteKind::Roll {Color::RGBA(148,213,160,120)} else {let [r,g,b]=if s.coloring==Coloring::Beat{s.beat_colors[beat_color_index(n.row)]}else{s.lane_colors[lane]};Color::RGBA(r,g,b,120)};
                 fill(c,x-size*0.18,y0,size*0.36,y1-y0,body)?;
                 if b>=top && b<=bottom {fill(c,x-size*0.35,b-2.0,size*0.7,4.0,color)?;}
             }
@@ -137,7 +145,7 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
             if y<top+size*0.5 || y>bottom-size*0.5 {continue;}
             let lane=n.lane as usize;
             let x=left+lane_w*(lane as f32+0.5);
-            let color=color_for(n.kind,lane,n.judgable);
+            let color=color_for(n.kind,lane,n.judgable,n.row);
             match n.kind {
                 NoteKind::Mine=>{outline(c,x-size*0.23,y-size*0.23,size*0.46,size*0.46,color)?;fill(c,x-2.0,y-size*0.23,4.0,size*0.46,color)?;}
                 NoteKind::Lift=>outline(c,x-size*0.45,y-size*0.16,size*0.9,size*0.32,color)?,
@@ -164,10 +172,12 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
         shape(c,s.style,lane,x,receptor,size*(0.9+0.12*p),color)?;
         if p>0.0 { let r=size*(0.55+0.25*(1.0-p)); outline(c,x-r,receptor-r,r*2.0,r*2.0,Color::RGBA(177,222,255,(p*220.0) as u8))?; }
     }
-    // Small labels rendered by SDL debug font, not egui; keeps paths independent.
-    c.set_draw_color(Color::RGB(190,207,224));
-    for (i,key) in ["D","F","J","K"].iter().enumerate() {
-        c.draw_debug_text(key,(left+lane_w*(i as f32+0.5)-4.0,if s.reverse {bottom+4.0} else {top+4.0})).map_err(|e|e.to_string())?;
+    // Key legends are useful in the diagnostic lab, not during production play.
+    if !s.production {
+        c.set_draw_color(Color::RGB(190,207,224));
+        for (i,key) in s.key_labels.iter().enumerate() {
+            c.draw_debug_text(key.as_str(),(left+lane_w*(i as f32+0.5)-4.0*key.len() as f32,if s.reverse {bottom+4.0} else {top+4.0})).map_err(|e|e.to_string())?;
+        }
     }
     Ok(())
 }

@@ -5,7 +5,7 @@ use std::{io::Write,path::Path};
 pub struct Game<'a> {
     chart:&'a CompiledChart, rate:f64, pub engine:Engine, epoch:Option<u64>,
     auto:Option<AutoPlayer>, offset_seconds:f64,
-    pub hit_pulses:[Option<u64>;4], pub complete:bool, pub last:Option<Judgment>,
+    pub hit_pulses:[Option<u64>;4], pub complete:bool, pub last:Option<Judgment>, pub last_offset:Option<i64>,
     pub clock_rejected:u64, pub end:f64, pub start:f64, pub restart_pending:bool,
 }
 fn us(s:f64)->i64{(s*1e6).round() as i64}
@@ -15,14 +15,14 @@ impl<'a> Game<'a> {
         let last=chart.notes().iter().map(|n|n.end_us.unwrap_or(n.hit_us).max(n.hit_us)).max().unwrap_or(0) as f64/1e6;
         // Positive offset advances chart time relative to audio, in real ms.
         let offset_seconds=offset_ms*rate/1000.0;
-        Self{chart,rate,engine:Engine::new(chart,rate),epoch:None,auto:autoplay.then(||AutoPlayer::new(chart,rate)),offset_seconds,hit_pulses:[None;4],complete:false,last:None,clock_rejected:0,start:(first-offset_seconds).min(0.0)-2.0*rate,end:(last-offset_seconds).max(0.0)+rate, restart_pending:false}
+        Self{chart,rate,engine:Engine::new(chart,rate),epoch:None,auto:autoplay.then(||AutoPlayer::new(chart,rate)),offset_seconds,hit_pulses:[None;4],complete:false,last:None,last_offset:None,clock_rejected:0,start:(first-offset_seconds).min(0.0)-2.0*rate,end:(last-offset_seconds).max(0.0)+rate, restart_pending:false}
     }
     pub fn autoplay(&self)->bool {self.auto.is_some()}
     pub fn chart_seconds(&self,s:f64)->f64 {s+self.offset_seconds}
     fn sync(&mut self,epoch:u64)->bool {
         if self.epoch.is_some_and(|e|epoch<e) {return false;}
         if self.epoch!=Some(epoch) {
-            self.engine=Engine::new(self.chart,self.rate);if let Some(a)=self.auto.as_mut(){a.reset();}self.epoch=Some(epoch);self.hit_pulses=[None;4];self.complete=false;self.last=None;self.clock_rejected=0;self.restart_pending=false;
+            self.engine=Engine::new(self.chart,self.rate);if let Some(a)=self.auto.as_mut(){a.reset();}self.epoch=Some(epoch);self.hit_pulses=[None;4];self.complete=false;self.last=None;self.last_offset=None;self.clock_rejected=0;self.restart_pending=false;
         }
         !self.restart_pending
     }
@@ -31,8 +31,9 @@ impl<'a> Game<'a> {
         let Some((s,e,playing))=a.position_at(ns) else {self.clock_rejected+=1;return false;};
         if !self.sync(e)||self.complete {return false;}
         if !playing {if !down {self.engine.clear_keys(us(s+self.offset_seconds));}return false;}
+        let before=self.engine.events.len();
         if let Some(j)=self.engine.input(Edge{source_us:us(s+self.offset_seconds),lane,down}) {
-            self.last=Some(j);
+            self.last=Some(j);self.last_offset=self.engine.events[before..].iter().rev().find(|e|e.kind==j).and_then(|e|e.offset_us);
             if j.is_hit(){self.hit_pulses[lane]=Some(ns);return true;}
         }
         false
@@ -51,13 +52,14 @@ impl<'a> Game<'a> {
             if self.auto.is_some(){
                 for j in &self.engine.events[before..] {if j.kind.is_hit(){self.hit_pulses[self.chart.notes()[j.note].lane as usize]=Some(now);}}
             }
-            if let Some(j)=self.engine.events[before..].iter().rev().find(|j|j.kind!=Judgment::MineAvoided){self.last=Some(j.kind);}
+            if let Some(j)=self.engine.events[before..].iter().rev().find(|j|j.kind!=Judgment::MineAvoided){self.last=Some(j.kind);self.last_offset=j.offset_us;}
             if self.engine.finished() && s+0.000001>=self.end {
                 self.complete=true;
                 println!("Results{}: Wife3 {:.4}% | max combo {} | counts {:?} | held {} dropped {} | mines {} | late edges {}",if self.autoplay(){" (AUTOPLAY, unranked)"}else{""},self.engine.score.final_accuracy(),self.engine.score.max_combo,self.engine.score.counts,self.engine.score.held,self.engine.score.dropped,self.engine.score.mines_hit,self.engine.late_edges);
             }
         }
     }
+    pub fn restart_from(&mut self,epoch:u64){self.epoch=Some(epoch);self.restart();}
     pub fn restart(&mut self){self.restart_pending=true;self.hit_pulses=[None;4];}
     pub fn write(&self,dir:&Path)->Result<(),String>{
         let mut f=std::io::BufWriter::new(std::fs::File::create(dir.join("judgments.tsv")).map_err(|e|e.to_string())?);
