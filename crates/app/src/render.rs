@@ -1,6 +1,6 @@
 use egui_sdl3::sdl3::{pixels::Color, rect::Rect, render::{BlendMode, Canvas, FRect}, video::Window};
 use quatrill_content::LoadedChart;
-use crate::feedback::Feedback;
+use crate::feedback::{Feedback,VISUAL_REFERENCE,visual_gain};
 use crate::{scroll::ScrollIndex,ui::gameplay::{Coloring,DEFAULT_FIELD_WIDTH,beat_color_index}};
 use serde::{Deserialize,Serialize};
 use quatrill_core::{LaneState, note_y, pulse, chart::NoteKind, judgment::{Engine,State}};
@@ -29,7 +29,7 @@ pub struct Settings {
     pub vsync: bool,
 }
 impl Default for Settings {
-    fn default() -> Self { Self {style: Style::Block, production:false, coloring:Coloring::Lane, lane_colors:[[112,190,235],[173,151,232],[112,190,235],[231,151,167]], beat_colors:[[232,119,119],[117,167,235],[170,214,126],[228,199,111],[188,155,232]], key_labels:["D","F","J","K"].map(str::to_owned), speed: 550.0, xmod:false, x_multiplier:2.0, density: 8.0, width: DEFAULT_FIELD_WIDTH, opacity: 0.55, intensity: 1.0, reverse: false, animate: true, fps_limit: 0, vsync: true} }
+    fn default() -> Self { Self {style: Style::Block, production:false, coloring:Coloring::Lane, lane_colors:[[112,190,235],[173,151,232],[112,190,235],[231,151,167]], beat_colors:[[232,119,119],[117,167,235],[170,214,126],[228,199,111],[188,155,232]], key_labels:["D","F","J","K"].map(str::to_owned), speed: 550.0, xmod:false, x_multiplier:2.0, density: 8.0, width: DEFAULT_FIELD_WIDTH, opacity: 0.55, intensity: VISUAL_REFERENCE, reverse: false, animate: true, fps_limit: 0, vsync: true} }
 }
 
 fn fill(c: &mut Canvas<Window>, x:f32,y:f32,w:f32,h:f32,color:Color) -> Result<(),String> {
@@ -83,7 +83,11 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
     let palette=s.lane_colors.map(|[r,g,b]|Color::RGB(r,g,b));
     let beat_palette=s.beat_colors.map(|[r,g,b]|Color::RGB(r,g,b));
     let enhanced=feedback_active&&game.is_some_and(|(_,f)|f.mode.visual());
-    let intensity=s.intensity.clamp(0.0,1.0);
+    let intensity=visual_gain(s.intensity);
+    // Keep the original caps through the reference setting; allow extra
+    // headroom above it, while still respecting the 8-bit alpha limit.
+    let headroom=intensity.max(1.0);
+    let alpha=|value:f32,cap:f32| value.min(cap*headroom).clamp(0.0,255.0) as u8;
     // Input pulse is independent of the judgment result and visual intensity.
     let input_pulse=|lane:usize|if feedback_active{pulse(now,lanes.0[lane].last_press_ns.or_else(||game.and_then(|(_,f)|f.auto_press[lane])),95.0)}else{0.0};
     let sustain=|lane:usize|feedback_active&&game.is_some_and(|(g,_)|match g.active_kind(lane){Some(NoteKind::Hold)=>g.key_down(lane),Some(NoteKind::Roll)=>true,_=>false});
@@ -93,10 +97,10 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
         if feedback_active&&state.down {fill(c,x+1.0,top,lane_w-2.0,bottom-top,Color::RGBA(88,155,207,14))?;}
         if !enhanced||intensity==0.0{continue;}
         if sustain(lane){
-            let a=(36.0*intensity) as u8;
+            let a=(58.0*intensity) as u8;
             fill(c,x+2.0,top,2.0,bottom-top,Color::RGBA(136,218,222,a))?;
             fill(c,x+lane_w-4.0,top,2.0,bottom-top,Color::RGBA(136,218,222,a))?;
-            fill(c,cx-size*0.55,receptor-size*0.55,size*1.10,size*1.10,Color::RGBA(136,218,222,(24.0*intensity) as u8))?;
+            fill(c,cx-size*0.55,receptor-size*0.55,size*1.10,size*1.10,Color::RGBA(136,218,222,(40.0*intensity) as u8))?;
         }
         if let Some(b)=game.and_then(|(_,f)|f.bursts[lane]){
             let e=b.envelope(now)*b.weight*intensity;
@@ -104,20 +108,24 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
             let phase=b.phase(now);
             let (r,g,bl)=if b.mine{(246,93,86)}else if b.roll{(143,224,169)}else{(132,202,247)};
             // Low-alpha lane flash behind notes. Local afterglow is the same envelope.
-            fill(c,x+1.0,top,lane_w-2.0,bottom-top,Color::RGBA(r,g,bl,(e*32.0).min(44.0) as u8))?;
-            let radius=(size*(0.54+phase*0.17)).min(lane_w*0.47);
+            fill(c,x+1.0,top,lane_w-2.0,bottom-top,Color::RGBA(r,g,bl,alpha(e*38.0,48.0)))?;
+            let radius=(size*(0.57+phase*0.20)).min(lane_w*0.47);
             let yr=(receptor-radius).max(top);let yb=(receptor+radius).min(bottom);
-            fill(c,cx-radius,yr,radius*2.0,yb-yr,Color::RGBA(r,g,bl,(e*48.0).min(64.0) as u8))?;
-            outline(c,cx-radius,yr,radius*2.0,yb-yr,Color::RGBA(r,g,bl,(e*180.0).min(220.0) as u8))?;
+            fill(c,cx-radius,yr,radius*2.0,yb-yr,Color::RGBA(r,g,bl,alpha(e*84.0,108.0)))?;
+            outline(c,cx-radius,yr,radius*2.0,yb-yr,Color::RGBA(r,g,bl,alpha(e*220.0,255.0)))?;
+            // Compact bright core at the receptor, behind notes, rather than a stronger full-lane flash.
+            let core=(size*0.46).min(radius);
+            let core_top=(receptor-core*0.35).max(top);let core_bottom=(receptor+core*0.35).min(bottom);
+            fill(c,cx-core,core_top,core*2.0,core_bottom-core_top,Color::RGBA(r,g,bl,alpha(e*128.0,150.0)))?;
             // At most four particles per lane, emitted away from incoming notes.
             let away=if s.reverse{1.0}else{-1.0};
             for i in 0..4 {
                 let dx=if i%2==0{-1.0}else{1.0};
                 let xx=cx+dx*size*(0.23+phase*(0.16+(i/2) as f32*0.07));
                 let yy=receptor+away*size*(0.20+(i/2) as f32*0.20+phase*0.36);
-                let d=(size*0.055).clamp(1.0,4.0);
+                let d=(size*0.065).clamp(1.0,4.5);
                 if xx-d>=x&&xx+d<=x+lane_w&&yy-d>=top&&yy+d<=bottom{
-                    fill(c,xx-d*0.5,yy-d*0.5,d,d,Color::RGBA(r,g,bl,(e*210.0).min(240.0) as u8))?;
+                    fill(c,xx-d*0.5,yy-d*0.5,d,d,Color::RGBA(r,g,bl,alpha(e*210.0,240.0)))?;
                 }
             }
         }
@@ -204,7 +212,9 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
         let p=input_pulse(lane);
         let color=if feedback_active&&state.down||p>0.20 {Color::RGB(225,245,255)} else if enhanced&&intensity>0.0&&sustain(lane){Color::RGB(148,213,187)}else{Color::RGB(89,111,138)};
         // Immediate press/release pulse even on empty hits. No wait for chord detection.
-        shape(c,s.style,lane,x,receptor,size*(0.90+0.10*p),color)?;
+        let hit=if enhanced{game.and_then(|(_,f)|f.bursts[lane]).filter(|b|!b.mine).map_or(0.0,|b|b.envelope(now)*b.weight*intensity)}else{0.0};
+        let scale=if enhanced {0.90+0.10*p+0.10*hit.min(headroom)}else{0.90+0.10*p};
+        shape(c,s.style,lane,x,receptor,size*scale,color)?;
     }
     // Key legends are useful in the diagnostic lab, not during production play.
     if !s.production {

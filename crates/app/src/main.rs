@@ -170,7 +170,7 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
     settings.animate=!args.idle;
     let mut vsync_status=match set_vsync(g,settings.vsync) {Ok(())=>format!("requested {}: accepted",settings.vsync),Err(e)=>format!("request failed: {e}")};
     let renderer=g.painter.canvas.renderer_name.clone();
-    println!("Quatrill | P2-R04 | feedback={feedback_mode:?} | video={driver} renderer={renderer} | {vsync_status}");
+    println!("Quatrill | P2-R05 | feedback={feedback_mode:?} | video={driver} renderer={renderer} | {vsync_status}");
     let mut input=Input{library_session:entry.is_some(),production,keys:options.bindings()?,..Default::default()};
     let mut text_input_active=false;
     let mut metrics=Metrics::default();
@@ -387,6 +387,7 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
         metrics.write(&dir).map_err(|e|e.to_string())?;
         if let Some(j)=game.as_ref(){j.write(&dir)?;}
         std::fs::write(dir.join("environment.txt"),format!("video_driver={driver}\nrenderer={renderer}\nrequested_vsync={}\nvsync_status={vsync_status}\nfps_cap={}\nanimate={}\nwindow_session={}\n",settings.vsync,settings.fps_limit,settings.animate,std::env::var("XDG_SESSION_TYPE").unwrap_or_default())).map_err(|e|e.to_string())?;
+        std::fs::write(dir.join("feedback-settings.txt"),format!("mode={feedback_mode:?}\nrate={audio_rate}\nchart_index={}\noffset_ms={}\nautoplay={}\nvisual_intensity={}\nhit_volume={}\nhit_sound={:?}\nscroll_speed={}\nxmod={}\nx_multiplier={}\nfield_width={}\nreverse={}\nstyle={:?}\n",args.chart,args.offset_ms,args.autoplay,settings.intensity,hit_volume,options.hit_sound,settings.speed,settings.xmod,settings.x_multiplier,settings.width,settings.reverse,settings.style)).map_err(|e|e.to_string())?;
         println!("Capture: {} ({} frames, {} lane events)",dir.display(),metrics.captured.len(),metrics.input_events.len());
     }
     result.map(|_|(input.back,game.is_some()))

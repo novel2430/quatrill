@@ -4,7 +4,7 @@ use quatrill_content::LoadedChart;
 use quatrill_core::judgment::Judgment;
 use quatrill_media::{Audio, Command};
 use serde::{Deserialize, Serialize};
-use crate::{feedback::{Mode,Sound},game::Game, render::{Settings, Style}, ticks_ns};
+use crate::{feedback::{Mode,Sound,VISUAL_REFERENCE,visual_gain},game::Game, render::{Settings, Style}, ticks_ns};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all="snake_case")]
@@ -27,7 +27,7 @@ pub struct Options {
 impl Default for Options {
     fn default()->Self { Self { style:Style::Block, coloring:Coloring::Lane, hud:Hud::Standard,
         reverse:false, speed:550.0, xmod:false, x_multiplier:2.0, width:DEFAULT_FIELD_WIDTH, opacity:0.55,
-        visual_intensity:1.0,hit_sound:Sound::Percussive,hit_volume:1.0,dynamic_feedback:true,
+        visual_intensity:VISUAL_REFERENCE,hit_sound:Sound::Percussive,hit_volume:quatrill_media::DEFAULT_HIT_VOLUME,dynamic_feedback:true,
         keys:["D","F","J","K"].map(str::to_owned),
         lane_colors:[[112,190,235],[173,151,232],[112,190,235],[231,151,167]],
         beat_colors:[[232,119,119],[117,167,235],[170,214,126],[228,199,111],[188,155,232]],
@@ -179,7 +179,7 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,ms
     };
     let (name,color)=j.last.map(judgment_text).unwrap_or(("",fg));
     // Brightness-only pulse; keep galley dimensions and combo layout stable.
-    let glow=if j.feedback.mode.visual()&&transport==Transport::Running{quatrill_core::pulse(ticks_ns(),j.feedback.judgment_at,150.0)*o.visual_intensity*0.38}else{0.0};
+    let glow=if j.feedback.mode.visual()&&transport==Transport::Running{quatrill_core::pulse(ticks_ns(),j.feedback.judgment_at,160.0)*visual_gain(o.visual_intensity)*0.46}else{0.0};
     let brighten=|v:u8| (v as f32+(255.0-v as f32)*glow).round() as u8;
     let color=Color32::from_rgb(brighten(color.r()),brighten(color.g()),brighten(color.b()));
     let timing=j.last_offset.map(|offset|{
@@ -278,6 +278,6 @@ preview = true").unwrap();assert_eq!(p.gameplay,Options::default());}
             assert!(!saved.contains("click")&&!saved.contains("digital"));
         }
     }
-    #[test] fn feedback_settings_defaults_and_bounds(){let mut o=Options::default();assert_eq!(o.feedback_mode(),Mode::H3);assert_eq!(o.hit_sound,Sound::Percussive);assert_eq!(o.hit_volume,1.0);assert_eq!(o.visual_intensity,1.0);o.dynamic_feedback=false;assert_eq!(o.feedback_mode(),Mode::H2);o.hit_volume=5.0;o.visual_intensity=-1.0;o.normalize();assert_eq!(o.hit_volume,1.0);assert_eq!(o.visual_intensity,0.0);}
+    #[test] fn feedback_settings_defaults_and_bounds(){let mut o=Options::default();assert_eq!(o.feedback_mode(),Mode::H3);assert_eq!(o.hit_sound,Sound::Percussive);assert_eq!(o.hit_volume,0.65);assert_eq!(o.visual_intensity,0.65);o.dynamic_feedback=false;assert_eq!(o.feedback_mode(),Mode::H2);o.hit_volume=5.0;o.visual_intensity=-1.0;o.normalize();assert_eq!(o.hit_volume,1.0);assert_eq!(o.visual_intensity,0.0);}
     #[test] fn settings_roundtrip(){let o=Options::default();let s=toml::to_string(&o).unwrap();assert_eq!(toml::from_str::<Options>(&s).unwrap(),o);}
 }
