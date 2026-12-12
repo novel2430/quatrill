@@ -4,7 +4,7 @@ use quatrill_content::LoadedChart;
 use quatrill_core::judgment::Judgment;
 use quatrill_media::{Audio, Command};
 use serde::{Deserialize, Serialize};
-use crate::{game::Game, render::{Settings, Style}, ticks_ns};
+use crate::{feedback::{Mode,Sound},game::Game, render::{Settings, Style}, ticks_ns};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all="snake_case")]
@@ -21,11 +21,13 @@ pub struct Options {
     pub style: Style, pub coloring: Coloring, pub hud: Hud, pub reverse: bool,
     pub speed: f32, pub xmod: bool, pub x_multiplier: f32,
     pub width: f32, pub opacity: f32, pub keys: [String;4],
+    pub visual_intensity:f32, pub hit_sound:Sound, pub hit_volume:f32, pub dynamic_feedback:bool,
     pub lane_colors: [[u8;3];4], pub beat_colors: [[u8;3];5],
 }
 impl Default for Options {
     fn default()->Self { Self { style:Style::Block, coloring:Coloring::Lane, hud:Hud::Standard,
         reverse:false, speed:550.0, xmod:false, x_multiplier:2.0, width:DEFAULT_FIELD_WIDTH, opacity:0.55,
+        visual_intensity:1.0,hit_sound:Sound::Percussive,hit_volume:1.0,dynamic_feedback:true,
         keys:["D","F","J","K"].map(str::to_owned),
         lane_colors:[[112,190,235],[173,151,232],[112,190,235],[231,151,167]],
         beat_colors:[[232,119,119],[117,167,235],[170,214,126],[228,199,111],[188,155,232]],
@@ -39,6 +41,8 @@ impl Options {
         self.x_multiplier=bounded(self.x_multiplier,0.25,10.0,d.x_multiplier);
         self.width=bounded(self.width,0.25,0.55,d.width);
         self.opacity=bounded(self.opacity,0.0,1.0,d.opacity);
+        self.visual_intensity=bounded(self.visual_intensity,0.0,1.0,d.visual_intensity);
+        self.hit_volume=bounded(self.hit_volume,0.0,1.0,d.hit_volume);
         if self.bindings().is_err(){self.keys=d.keys;}
     }
     pub fn bindings(&self)->Result<[Scancode;4],String> {
@@ -52,7 +56,9 @@ impl Options {
         }
         Ok(result)
     }
+    pub fn feedback_mode(&self)->Mode{if self.dynamic_feedback{Mode::H3}else{Mode::H2}}
     pub fn apply(&self,s:&mut Settings){
+        s.intensity=self.visual_intensity;
         s.style=self.style;s.speed=self.speed;s.xmod=self.xmod;s.x_multiplier=self.x_multiplier;
         s.width=self.width;s.opacity=self.opacity;s.reverse=self.reverse;s.coloring=self.coloring;
         s.lane_colors=self.lane_colors;s.beat_colors=self.beat_colors;s.key_labels=self.keys.clone();
@@ -75,6 +81,11 @@ pub fn options_ui(ui:&mut egui::Ui,o:&mut Options,key_draft:&mut [String;4],noti
     ui.horizontal_wrapped(|ui|{for (i,k) in key_draft.iter_mut().enumerate(){ui.label(format!("{}",i+1));ui.add(egui::TextEdit::singleline(k).desired_width(85.0));}});
     ui.horizontal(|ui|{if ui.button("Apply keys").clicked(){let mut next=o.clone();next.keys=key_draft.clone();match next.bindings(){Ok(_)=>{o.keys=next.keys;*notice="Lane keys updated".into();},Err(e)=>*notice=e}}if ui.button("Reset gameplay defaults").clicked(){*o=Options::default();*key_draft=o.keys.clone();*notice="Gameplay defaults restored".into();}});
     ui.small("Esc, F1, F2 and F3 are reserved. Music rate and autoplay are selected before play.");
+    ui.separator();ui.label("Hit feedback");
+    ui.add(egui::Slider::new(&mut o.visual_intensity,0.0..=1.0).text("Visual intensity"));
+    ui.horizontal_wrapped(|ui|{ui.label("Hit sound");for (v,n) in [(Sound::Off,"Off"),(Sound::Percussive,"Percussive")]{ui.selectable_value(&mut o.hit_sound,v,n);}});
+    ui.add_enabled(o.hit_sound!=Sound::Off,egui::Slider::new(&mut o.hit_volume,0.0..=1.0).text("Hit sound volume"));
+    ui.checkbox(&mut o.dynamic_feedback,"Dynamic hit feedback (experimental)");
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -167,6 +178,10 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,ms
         p.layout_no_wrap(text,FontId::proportional(snap_pixel(size,scale).max(1.0/scale)),color)
     };
     let (name,color)=j.last.map(judgment_text).unwrap_or(("",fg));
+    // Brightness-only pulse; keep galley dimensions and combo layout stable.
+    let glow=if j.feedback.mode.visual()&&transport==Transport::Running{quatrill_core::pulse(ticks_ns(),j.feedback.judgment_at,150.0)*o.visual_intensity*0.38}else{0.0};
+    let brighten=|v:u8| (v as f32+(255.0-v as f32)*glow).round() as u8;
+    let color=Color32::from_rgb(brighten(color.r()),brighten(color.g()),brighten(color.b()));
     let timing=j.last_offset.map(|offset|{
         let direction=if offset<0{"Early"}else if offset>0{"Late"}else{"On time"};
         format!("{direction} {:+.1} ms",offset as f64/1000.0)
@@ -253,5 +268,16 @@ preview = true").unwrap();assert_eq!(p.gameplay,Options::default());}
         custom.normalize();
         assert_eq!(custom.width,0.31);
     }
+    #[test] fn legacy_sound_preferences(){
+        for name in ["click","digital","percussive","off"] {
+            let input=format!("hit_sound = \"{name}\"\nvisual_intensity = 0.42\nhit_volume = 0.25\ndynamic_feedback = false");
+            let o:Options=toml::from_str(&input).unwrap();
+            assert_eq!(o.hit_sound,if name=="off"{Sound::Off}else{Sound::Percussive});
+            assert_eq!(o.visual_intensity,0.42);assert_eq!(o.hit_volume,0.25);assert!(!o.dynamic_feedback);
+            let saved=toml::to_string(&o).unwrap();
+            assert!(!saved.contains("click")&&!saved.contains("digital"));
+        }
+    }
+    #[test] fn feedback_settings_defaults_and_bounds(){let mut o=Options::default();assert_eq!(o.feedback_mode(),Mode::H3);assert_eq!(o.hit_sound,Sound::Percussive);assert_eq!(o.hit_volume,1.0);assert_eq!(o.visual_intensity,1.0);o.dynamic_feedback=false;assert_eq!(o.feedback_mode(),Mode::H2);o.hit_volume=5.0;o.visual_intensity=-1.0;o.normalize();assert_eq!(o.hit_volume,1.0);assert_eq!(o.visual_intensity,0.0);}
     #[test] fn settings_roundtrip(){let o=Options::default();let s=toml::to_string(&o).unwrap();assert_eq!(toml::from_str::<Options>(&s).unwrap(),o);}
 }

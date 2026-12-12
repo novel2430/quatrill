@@ -4,6 +4,7 @@ mod game;
 mod scroll;
 mod ui;
 mod ui_canvas;
+mod feedback;
 
 use egui_sdl3::{egui, sdl3};
 use ui_canvas::EguiCanvas;
@@ -79,7 +80,7 @@ impl Input {
                     if !*repeat && self.lanes.press(lane,*timestamp) {
                         self.last_age_ms=received.checked_sub(*timestamp).map(|ns|ns as f64/1e6);
                         m.input(*timestamp,received,lane,true,capture);
-                        if let Some(a)=audio { if game.as_deref_mut().map(|j|j.input(a,*timestamp,lane,true)).unwrap_or(true) {a.send(Command::Hit {event_ns:*timestamp,lane});} }
+                        if let Some(a)=audio { if let Some(j)=game.as_deref_mut(){j.input(a,*timestamp,lane,true);}else{a.send(Command::Hit {event_ns:*timestamp,lane});} }
                     }
                     return; // DFJK never reaches egui in gameplay input mode.
                 }
@@ -88,7 +89,7 @@ impl Input {
                 if let Some(lane)=self.keys.iter().position(|v|v==k) {
                     if self.production&&!self.transport.accepts_input(){return;}
                     if game.as_deref().is_some_and(|j|j.autoplay()){return;}
-                    if self.lanes.0[lane].down { self.lanes.release(lane); m.input(*timestamp,received,lane,false,capture); if let (Some(a),Some(j))=(audio,game.as_deref_mut()){if j.input(a,*timestamp,lane,false){a.send(Command::Hit {event_ns:*timestamp,lane});}} }
+                    if self.lanes.0[lane].down { self.lanes.release(lane); m.input(*timestamp,received,lane,false,capture); if let (Some(a),Some(j))=(audio,game.as_deref_mut()){j.input(a,*timestamp,lane,false);} }
                     return;
                 }
             }
@@ -158,24 +159,31 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
     let production=loaded.is_some()&&!args.lab;
     let mut options=entry.map(|(_,o,_)|o.clone()).unwrap_or_default();
     if let Some(x)=args.xmod{options.xmod=true;options.x_multiplier=x;}
+    let feedback_mode=match std::env::var("QUATRILL_FEEDBACK_MODE"){
+        Ok(v)=>feedback::Mode::parse(&v).ok_or("QUATRILL_FEEDBACK_MODE must be H0, H1, H2 or H3")?,
+        Err(std::env::VarError::NotPresent)=>options.feedback_mode(),
+        Err(e)=>return Err(e.to_string()),
+    };
     options.apply(&mut settings);settings.production=production;
     if let Some(fps)=args.fps {settings.fps_limit=fps;}
     settings.vsync=!args.vsync_off;
     settings.animate=!args.idle;
     let mut vsync_status=match set_vsync(g,settings.vsync) {Ok(())=>format!("requested {}: accepted",settings.vsync),Err(e)=>format!("request failed: {e}")};
     let renderer=g.painter.canvas.renderer_name.clone();
-    println!("Quatrill | P2-R03 | video={driver} renderer={renderer} | {vsync_status}");
+    println!("Quatrill | P2-R04 | feedback={feedback_mode:?} | video={driver} renderer={renderer} | {vsync_status}");
     let mut input=Input{library_session:entry.is_some(),production,keys:options.bindings()?,..Default::default()};
     let mut text_input_active=false;
     let mut metrics=Metrics::default();
     let capture=args.capture.is_some();
-    let mut game=loaded.as_ref().map(|c|game::Game::new(&c.chart,args.rate.unwrap_or(1.0),args.autoplay,args.offset_ms));
+    let mut game=loaded.as_ref().map(|c|game::Game::new(&c.chart,args.rate.unwrap_or(1.0),args.autoplay,args.offset_ms,feedback_mode,options.hit_sound.enabled()));
     let mut audio = if args.audio {
         let source = match &args.music { Some(path) => Source::decode(path)?, None => Source::Metronome };
         if let Some(j)=game.as_mut(){if let Some(d)=source.duration(){j.end=j.end.max(d);}}
         let a = if let Some(j)=game.as_ref() {Audio::open_range(source,args.buffer,args.rate.unwrap_or(1.0),ticks_ns,args.capture.as_deref(),j.start,Some(j.end))?}
             else {Audio::open(source,args.buffer,args.rate.unwrap_or(1.0),ticks_ns,args.capture.as_deref())?};
         println!("Audio: {} | duration={:?}", a.description, a.duration);
+        let volume=if options.hit_sound.enabled()&&(loaded.is_none()||feedback_mode.audio()){options.hit_volume}else{0.0};
+        a.send(Command::HitVolume(volume));
         Some(a)
     } else { None };
     // Texture test: build once on exactly the same SDL renderer used by egui.
@@ -193,8 +201,7 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
     let mut audio_snapshot=Snapshot::default();
     let mut audio_rate=args.rate.unwrap_or(1.0);
     let mut music_volume=0.75_f32;
-    let mut hit_volume=0.35_f32;
-    let mut sound=1_usize;
+    let mut hit_volume=if options.hit_sound.enabled()&&(loaded.is_none()||feedback_mode.audio()){options.hit_volume}else{0.0};
     let mut playing=true;
     let started=Instant::now();
     let mut last_frame:Option<Instant>=None;
@@ -327,7 +334,7 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
                     if game.is_none(){if ui.add(egui::Slider::new(&mut audio_rate,0.5..=2.0).text("Music rate")).changed() { a.send(Command::Rate(audio_rate)); }}else{ui.label(format!("Rate: {:.2}x (fixed per attempt; --rate)",audio_rate));}
                     if ui.add(egui::Slider::new(&mut music_volume,0.0..=1.0).text("Music volume")).changed() {a.send(Command::MusicVolume(music_volume));}
                     if ui.add(egui::Slider::new(&mut hit_volume,0.0..=1.0).text("Hit volume")).changed() {a.send(Command::HitVolume(hit_volume));}
-                    ui.horizontal(|ui| {for (i,name) in ["Click","Percussive","Digital"].iter().enumerate() { if ui.selectable_value(&mut sound,i,*name).changed() {a.send(Command::Sound(i));} }});
+                    ui.label("Hit sound: Percussive");
                 });
             }
             if let Some(j)=game.as_ref(){
@@ -356,7 +363,7 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
         if old_vsync!=settings.vsync {vsync_status=match set_vsync(g,settings.vsync){Ok(())=>format!("requested {}: accepted",settings.vsync),Err(e)=>format!("request failed: {e}")};}
         // One clear, SDL game pass, SDL texture, egui pass, ONE present.
         g.clear([23,29,40,255]);
-        if let Err(e)=render::draw(&mut g.painter.canvas,&settings,&input.lanes,sim_seconds,ticks_ns(),loaded.as_ref().zip(scroll_index.as_ref()),audio_rate,game.as_ref().map(|j|(&j.engine,&j.hit_pulses))){result=Err(e);break;}
+        if let Err(e)=render::draw(&mut g.painter.canvas,&settings,&input.lanes,sim_seconds,ticks_ns(),loaded.as_ref().zip(scroll_index.as_ref()),audio_rate,game.as_ref().map(|j|(&j.engine,&j.feedback)),!production||input.transport.accepts_input()){result=Err(e);break;}
         if let Some(texture)=native_texture.as_ref() {if let Err(e)=g.painter.canvas.copy(texture,None::<FRect>,FRect::new(pw as f32-52.0,8.0,44.0,44.0)){result=Err(e.to_string());break;}}
         g.paint();
         let present_start=Instant::now();

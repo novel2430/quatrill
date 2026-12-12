@@ -189,7 +189,7 @@ B 方案不是功能残缺的 Demo，而是可以长期使用的完整单机游�
 | 编号 | 功能 | 说明 |
 | --- | --- | --- |
 | 06.13 | Hit Sound | 实际击中音符时播放低延迟音效。 |
-| 06.14 | Built-in Sounds | 初步提供 Click、Percussive、Digital 三种内建音效。 |
+| 06.14 | Built-in Sounds | 保留 Percussive 一种普通内建音效（R04 实机反馈后精简），地雷使用独立音效。 |
 | 06.16 | Hit Sound Volume | 独立于音乐的音效音量。 |
 | 06.17 | Audio Preloading | 音效预载入内存，不在击中时读取文件。 |
 | 06.18 | Mixing & Clipping Control | 控制多音效混音及峰值，避免爆音。 |
@@ -219,10 +219,10 @@ B 方案不是功能残缺的 Demo，而是可以长期使用的完整单机游�
 
 | 设置 | 取值 |
 | --- | --- |
-| Visual Intensity | 0–100%，控制附加视觉特效强度。 |
-| Hit Sound | Off / Click / Percussive / Digital。 |
-| Hit Sound Volume | 0–100%。 |
-| Dynamic Hit Feedback | On / Off。 |
+| Visual Intensity | 0–100%，控制附加视觉特效强度；默认 100%。 |
+| Hit Sound | Off / Percussive（默认 Percussive）。 |
+| Hit Sound Volume | 0–100%；默认 100%。 |
+| Dynamic Hit Feedback | On / Off；默认 On。 |
 
 不提供单独的粒子设置、完整特效预设系统或特效编辑器。动画曲线、粒子数量、回弹幅度及持续时间由开发者调校。
 
