@@ -6,11 +6,10 @@ use std::{collections::{BTreeMap,BTreeSet},path::{Path,PathBuf}};
 #[derive(Clone,Default,Serialize,Deserialize)]
 #[serde(default)]
 pub struct Preferences { pub theme:String,pub pack:String,pub root:Option<PathBuf>,pub scope:String,pub favorites:BTreeSet<String>,pub recent:Vec<String>,pub selected:Option<String>,pub preview:bool,
-    pub pack_panel_width:Option<f32>,pub detail_panel_width:Option<f32>, pub gameplay:super::gameplay::Options }
+    pub songs_dirs:Option<Vec<PathBuf>>,pub pack_panel_width:Option<f32>,pub detail_panel_width:Option<f32>, pub gameplay:super::gameplay::Options }
 impl Preferences {
     pub fn load(p:&Path)->Result<Self,String>{match std::fs::read_to_string(p){Ok(s)=>toml::from_str(&s).map_err(|e|e.to_string()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(Self{theme:"fog".into(),preview:true,..Default::default()}),Err(e)=>Err(e.to_string())}}
     pub fn save(&self,p:&Path)->Result<(),String>{std::fs::create_dir_all(p.parent().ok_or("invalid preferences path")?).map_err(|e|e.to_string())?;let tmp=p.with_extension("tmp");std::fs::write(&tmp,toml::to_string(self).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;std::fs::rename(tmp,p).map_err(|e|e.to_string())}
-    pub fn record(&mut self,id:&str){self.recent.retain(|s|s!=id);self.recent.insert(0,id.into());self.recent.truncate(100);}
 }
 /// Widths are egui logical points, including panel margins.
 /// Scale down minimums on narrow windows instead of starving the song list.
@@ -74,7 +73,6 @@ pub fn query(charts:&[ChartEntry],hay:&[String],f:&Filter,p:&Preferences)->Vec<S
     let recent=|r:&SongRow|r.charts.iter().filter_map(|i|p.recent.iter().position(|id|id==&charts[*i].chart_id)).min().unwrap_or(usize::MAX);
     rows.sort_by(|a,b|{let by=match f.sort{Sort::Relevance=>b.score.cmp(&a.score),Sort::Title=>std::cmp::Ordering::Equal,Sort::Msd=>msd(a.charts[0]).total_cmp(&msd(b.charts[0])),Sort::Recent=>recent(a).cmp(&recent(b))};by.then_with(||title(&charts[a.charts[0]]).to_lowercase().cmp(&title(&charts[b.charts[0]]).to_lowercase())).then_with(||a.key.cmp(&b.key))});rows
 }
-#[cfg(test)]mod tests{use super::*;#[test]fn history_unique_bounded(){let mut p=Preferences::default();for i in 0..110{p.record(&i.to_string());}p.record("105");assert_eq!(p.recent.len(),100);assert_eq!(p.recent[0],"105");assert_eq!(p.recent.iter().filter(|v|*v=="105").count(),1);}}
 
 #[cfg(test)]
 mod query_tests {
@@ -141,5 +139,15 @@ mod detail_tests {
                 assert!((cell*n as f32+8.0*(n-1) as f32-width).abs()<0.01);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod r07_preferences_tests {
+    use super::*;
+    #[test]fn songs_paths_roundtrip(){
+        let old:Preferences=toml::from_str("theme = 'fog'").unwrap();assert!(old.songs_dirs.is_none());
+        let mut p=old;p.songs_dirs=Some(vec![PathBuf::from("/tmp/Songs with spaces")]);
+        let restored:Preferences=toml::from_str(&toml::to_string(&p).unwrap()).unwrap();assert_eq!(restored.songs_dirs,p.songs_dirs);
     }
 }

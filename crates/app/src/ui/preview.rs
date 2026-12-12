@@ -218,6 +218,26 @@ pub fn show_artwork(ui:&mut egui::Ui,texture:&egui::TextureHandle){
         ui.add(egui::Image::new((texture.id(),size)));
     }
 }
+// One session-owned handle; reuse the selected preview when possible. If the
+// player launches before preview settles, decode only artwork in a worker.
+pub struct ResultArt {
+    pub texture:Option<egui::TextureHandle>,
+    job:Option<Receiver<Result<Option<ArtFrame>,String>>>,
+}
+impl ResultArt {
+    pub fn poll(&mut self,ctx:&egui::Context){
+        let Some(rx)=&self.job else{return;};
+        match rx.try_recv(){
+            Ok(result)=>{self.job=None;match result{
+                Ok(Some(ArtFrame::Fresh(_,art)))=>{self.texture=Some(ctx.load_texture("result-art",egui::ColorImage::from_rgba_unmultiplied(art.size,&art.rgba),egui::TextureOptions::LINEAR));},
+                Err(e)=>cache::debug(format!("Result artwork: {e}")),_=>{},
+            }},
+            Err(TryRecvError::Disconnected)=>self.job=None,
+            Err(TryRecvError::Empty)=>{},
+        }
+    }
+    pub fn loading(&self)->bool{self.job.is_some()}
+}
 pub struct Preview {
     desired:Option<Key>,settled:Option<Key>,generation:u64,changed:Instant,job:Option<Receiver<Decoded>>,
     audio:Option<Audio>,pub texture:Option<egui::TextureHandle>,pub status:String,pending_art:Option<ArtFrame>,
@@ -228,6 +248,15 @@ impl Preview {
     pub fn select(&mut self,c:Option<&ChartEntry>,enabled:bool){
         let key=c.filter(|c|c.root_available).map(|c|Key{music:c.music.clone(),art:ArtRequest{dir:c.simfile.parent().unwrap_or(Path::new(".")).to_path_buf(),banner:c.banner.clone(),background:c.background.clone()},start:c.preview_start.filter(|v|v.is_finite()).unwrap_or(0.0).max(0.0),length:c.preview_length.filter(|v|*v>0.0).unwrap_or(12.0).clamp(0.25,30.0),enabled});
         if self.desired!=key{self.generation=self.generation.wrapping_add(1);self.desired=key;self.settled=None;self.changed=Instant::now();self.audio=None;self.texture=None;self.pending_art=None;self.status=String::new();}
+    }
+    pub fn result_art(&self,c:&ChartEntry)->ResultArt{
+        let req=ArtRequest{dir:c.simfile.parent().unwrap_or(Path::new(".")).to_path_buf(),banner:c.banner.clone(),background:c.background.clone()};
+        if self.desired.as_ref().is_some_and(|k|k.art==req){
+            if let Some(texture)=&self.texture{return ResultArt{texture:Some(texture.clone()),job:None};}
+        }
+        let db=self.db_path.clone();let (tx,rx)=mpsc::channel();
+        let job=std::thread::Builder::new().name("quatrill-result-art".into()).spawn(move||{let _=tx.send(cached_artwork(&req,&db,&[]));}).ok().map(|_|rx);
+        ResultArt{texture:None,job}
     }
     pub fn active(&self)->bool{self.job.is_some()||self.audio.is_some()||self.desired!=self.settled}
     pub fn stop(&mut self){self.select(None,false);}

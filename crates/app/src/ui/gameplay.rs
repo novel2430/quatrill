@@ -25,6 +25,7 @@ pub struct Options {
     pub width: f32, pub opacity: f32, pub keys: [String;4],
     pub visual_intensity:f32, pub hit_sound:Sound, pub hit_volume:f32, pub dynamic_feedback:bool,
     pub background_brightness:f32, pub background_video:bool,
+    pub music_volume:f32,pub offset_ms:f64,pub vsync:bool,pub fps_limit:u32,
     pub lane_colors: [[u8;3];4], pub beat_colors: [[u8;3];5],
 }
 impl Default for Options {
@@ -32,6 +33,7 @@ impl Default for Options {
         reverse:false, speed:550.0, xmod:false, x_multiplier:2.0, width:DEFAULT_FIELD_WIDTH, opacity:DEFAULT_FIELD_OPACITY,
         visual_intensity:VISUAL_REFERENCE,hit_sound:Sound::Percussive,hit_volume:quatrill_media::DEFAULT_HIT_VOLUME,dynamic_feedback:true,
         background_brightness:DEFAULT_BACKGROUND_BRIGHTNESS,background_video:true,
+        music_volume:0.75,offset_ms:0.0,vsync:true,fps_limit:0,
         keys:["D","F","J","K"].map(str::to_owned),
         lane_colors:[[112,190,235],[173,151,232],[112,190,235],[231,151,167]],
         beat_colors:[[232,119,119],[117,167,235],[170,214,126],[228,199,111],[188,155,232]],
@@ -48,6 +50,9 @@ impl Options {
         self.visual_intensity=bounded(self.visual_intensity,0.0,1.0,d.visual_intensity);
         self.hit_volume=bounded(self.hit_volume,0.0,1.0,d.hit_volume);
         self.background_brightness=bounded(self.background_brightness,0.0,1.0,d.background_brightness);
+        self.music_volume=bounded(self.music_volume,0.0,1.0,d.music_volume);
+        self.offset_ms=if self.offset_ms.is_finite(){self.offset_ms.clamp(-500.0,500.0)}else{0.0};
+        self.fps_limit=self.fps_limit.min(1000);
         if self.bindings().is_err(){self.keys=d.keys;}
     }
     pub fn bindings(&self)->Result<[Scancode;4],String> {
@@ -95,6 +100,12 @@ pub fn options_ui(ui:&mut egui::Ui,o:&mut Options,key_draft:&mut [String;4],noti
     ui.add(egui::Slider::new(&mut o.background_brightness,0.0..=1.0).text("Background brightness"));
     ui.checkbox(&mut o.background_video,"Background video");
     ui.small("0 brightness disables background media. Video is always muted.");
+    ui.separator();ui.label("Audio / timing / display");
+    ui.add(egui::Slider::new(&mut o.music_volume,0.0..=1.0).text("Music volume"));
+    ui.add(egui::Slider::new(&mut o.offset_ms,-500.0..=500.0).step_by(1.0).text("Global offset (ms)"));
+    ui.small("Positive offset advances chart time relative to music; negative delays it. Real-time milliseconds at any rate.");
+    ui.checkbox(&mut o.vsync,"Gameplay VSync");
+    ui.add(egui::Slider::new(&mut o.fps_limit,0..=1000).text("Gameplay FPS cap (0 = unlimited)"));
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -220,13 +231,7 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,ms
     p.rect_filled(bar,0.0,Color32::from_rgb(60,72,86));
     let fill=Rect::from_min_size(bar.min,Vec2::new(bar.width()*progress(seconds,j.chart_seconds(0.0),j.chart_seconds(j.end)),3.0));p.rect_filled(fill,0.0,Color32::from_rgb(143,184,204));
     label(&p,Pos2::new(x,bottom-8.0),Align2::LEFT_BOTTOM,"F3 Pause · F2 Retry · Esc Exit",11.0,muted);
-    if j.complete&&!j.restart_pending {
-        egui::Window::new("Chart complete").id(egui::Id::new("r03-complete")).anchor(Align2::CENTER_CENTER,[0.0,0.0]).collapsible(false).resizable(false).show(ctx,|ui|{
-            ui.heading(format!("{} · {:.2}%",s.grade(),s.final_accuracy()));ui.label(format!("Max combo {} · {} / {} heads",s.max_combo,s.judged_heads,s.total_heads));
-            if j.autoplay(){ui.label("Autoplay — unranked");}ui.small("Full results arrive in R07.");
-            ui.horizontal(|ui|{actions.retry=ui.button("Retry (F2)").clicked();actions.exit=ui.button(if library{"Back to library"}else{"Quit"}).clicked();});
-        });
-    } else if transport!=Transport::Running {
+    if transport!=Transport::Running {
         let title=match transport{Transport::Pausing=>"Pausing…",Transport::Paused=>"Paused",Transport::Countdown{..}=>"Get ready",Transport::Resuming=>"Resuming…",Transport::Restarting{..}=>"Restarting…",_=>""};
         egui::Window::new(title).id(egui::Id::new("r03-pause")).anchor(Align2::CENTER_CENTER,[0.0,0.0]).collapsible(false).resizable(false).show(ctx,|ui|{
             if let Some(n)=transport.countdown(ticks_ns()){ui.heading(n.to_string());ui.label("Press F3 to cancel");}
@@ -304,4 +309,16 @@ preview = true").unwrap();assert_eq!(p.gameplay,Options::default());}
         assert!(!saved.background_video);
     }
     #[test] fn settings_roundtrip(){let o=Options::default();let s=toml::to_string(&o).unwrap();assert_eq!(toml::from_str::<Options>(&s).unwrap(),o);}
+}
+
+#[cfg(test)]
+mod r07_settings_tests {
+    use super::*;
+    #[test]fn r07_defaults_and_roundtrip(){
+        let old:Options=toml::from_str("width = 0.30\nopacity = 0.65").unwrap();
+        assert_eq!(old.music_volume,0.75);assert_eq!(old.offset_ms,0.0);assert!(old.vsync);assert_eq!(old.fps_limit,0);
+        let mut o=old;o.music_volume=0.4;o.offset_ms=-17.0;o.vsync=false;o.fps_limit=240;
+        assert_eq!(toml::from_str::<Options>(&toml::to_string(&o).unwrap()).unwrap(),o);
+        o.offset_ms=f64::NAN;o.music_volume=2.0;o.fps_limit=2000;o.normalize();assert_eq!(o.offset_ms,0.0);assert_eq!(o.music_volume,1.0);assert_eq!(o.fps_limit,1000);
+    }
 }

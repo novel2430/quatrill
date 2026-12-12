@@ -19,6 +19,24 @@ impl<'a> Game<'a> {
         Self{chart,rate,engine:Engine::new(chart,rate),epoch:None,auto:autoplay.then(||AutoPlayer::new(chart,rate)),offset_seconds,feedback:Feedback::new(mode),sound_enabled,feedback_cursor:0,roll_seen:[0;4],complete:false,last:None,last_offset:None,clock_rejected:0,start:(first-offset_seconds).min(0.0)-2.0*rate,end:(last-offset_seconds).max(0.0)+rate, restart_pending:false}
     }
     pub fn autoplay(&self)->bool {self.auto.is_some()}
+    pub fn attempt_epoch(&self)->Option<u64>{self.epoch}
+    /// Debug-only synthetic attempt. Use the real engine, but never permit saving.
+    /// A constant per-lane timing shift preserves each lane's original edge order.
+    pub fn preview_results(&mut self)->Result<(),String>{
+        let auto=self.auto.as_ref().ok_or("Results preview requires an unranked game")?;
+        let shifts=[-48_000.0,-12_000.0,8_000.0,30_000.0];
+        let mut edges=auto.edges().to_vec();
+        for edge in &mut edges{edge.source_us=edge.source_us.saturating_add((shifts[edge.lane]*self.rate).round() as i64);}
+        edges.sort_by_key(|e|(e.source_us,e.lane));
+        self.engine=Engine::new(self.chart,self.rate);
+        let last=edges.last().map(|e|e.source_us).unwrap_or(0);
+        for edge in edges{self.engine.input(edge);}
+        let end=us(self.end+self.offset_seconds).max(last.saturating_add(us(self.rate)));
+        self.engine.advance(end);
+        if !self.engine.finished(){return Err("Results preview did not settle".into());}
+        self.complete=true;
+        Ok(())
+    }
     pub fn chart_seconds(&self,s:f64)->f64 {s+self.offset_seconds}
     fn sync(&mut self,epoch:u64)->bool {
         if self.epoch.is_some_and(|e|epoch<e) {return false;}
@@ -112,6 +130,15 @@ mod tests {
         g.engine.advance(300_001);g.collect_feedback(4,true,|c|cmds.push(c));assert_eq!(cmds.len(),2);
         assert!(matches!(cmds[1],Command::FeedbackHit{mine:true,lane:1,..}));
         g.collect_feedback(5,true,|c|cmds.push(c));assert_eq!(cmds.len(),2);
+    }
+    #[test] fn preview_is_complete_unranked_and_has_varied_timing(){
+        let chart=CompiledChart::new((0..4).map(|lane|note(500_000,lane,NoteKind::Tap,None)).collect());
+        let mut g=Game::new(&chart,1.0,true,0.0,Mode::H0,false);
+        g.preview_results().unwrap();assert!(g.complete&&g.autoplay()&&g.engine.finished());
+        assert_eq!(g.engine.score.counts,[2,1,1,0,0,0]);
+        assert_eq!(g.engine.score.judged_heads,4);
+        let mut manual=Game::new(&chart,1.0,false,0.0,Mode::H0,false);
+        assert!(manual.preview_results().is_err());assert!(!manual.complete);
     }
     #[test] fn feedback_modes_mute_without_changing_judgment(){
         let chart=CompiledChart::new(vec![note(0,0,NoteKind::Tap,None)]);
