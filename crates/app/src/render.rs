@@ -1,7 +1,7 @@
 use egui_sdl3::sdl3::{pixels::Color, rect::Rect, render::{BlendMode, Canvas, FRect}, video::Window};
 use quatrill_content::LoadedChart;
 use crate::feedback::{Feedback,VISUAL_REFERENCE,visual_gain};
-use crate::{scroll::ScrollIndex,ui::gameplay::{Coloring,DEFAULT_FIELD_WIDTH,beat_color_index}};
+use crate::{scroll::ScrollIndex,ui::gameplay::{Coloring,DEFAULT_FIELD_WIDTH,DEFAULT_FIELD_OPACITY,beat_color_index}};
 use serde::{Deserialize,Serialize};
 use quatrill_core::{LaneState, note_y, pulse, chart::NoteKind, judgment::{Engine,State}};
 
@@ -29,7 +29,7 @@ pub struct Settings {
     pub vsync: bool,
 }
 impl Default for Settings {
-    fn default() -> Self { Self {style: Style::Block, production:false, coloring:Coloring::Lane, lane_colors:[[112,190,235],[173,151,232],[112,190,235],[231,151,167]], beat_colors:[[232,119,119],[117,167,235],[170,214,126],[228,199,111],[188,155,232]], key_labels:["D","F","J","K"].map(str::to_owned), speed: 550.0, xmod:false, x_multiplier:2.0, density: 8.0, width: DEFAULT_FIELD_WIDTH, opacity: 0.55, intensity: VISUAL_REFERENCE, reverse: false, animate: true, fps_limit: 0, vsync: true} }
+    fn default() -> Self { Self {style: Style::Block, production:false, coloring:Coloring::Lane, lane_colors:[[112,190,235],[173,151,232],[112,190,235],[231,151,167]], beat_colors:[[232,119,119],[117,167,235],[170,214,126],[228,199,111],[188,155,232]], key_labels:["D","F","J","K"].map(str::to_owned), speed: 550.0, xmod:false, x_multiplier:2.0, density: 8.0, width: DEFAULT_FIELD_WIDTH, opacity: DEFAULT_FIELD_OPACITY, intensity: VISUAL_REFERENCE, reverse: false, animate: true, fps_limit: 0, vsync: true} }
 }
 
 fn fill(c: &mut Canvas<Window>, x:f32,y:f32,w:f32,h:f32,color:Color) -> Result<(),String> {

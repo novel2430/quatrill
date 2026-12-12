@@ -5,6 +5,7 @@ mod scroll;
 mod ui;
 mod ui_canvas;
 mod feedback;
+mod background;
 
 use egui_sdl3::{egui, sdl3};
 use ui_canvas::EguiCanvas;
@@ -170,12 +171,19 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
     settings.animate=!args.idle;
     let mut vsync_status=match set_vsync(g,settings.vsync) {Ok(())=>format!("requested {}: accepted",settings.vsync),Err(e)=>format!("request failed: {e}")};
     let renderer=g.painter.canvas.renderer_name.clone();
-    println!("Quatrill | P2-R05 | feedback={feedback_mode:?} | video={driver} renderer={renderer} | {vsync_status}");
+    println!("Quatrill | P2-R06 | feedback={feedback_mode:?} | video={driver} renderer={renderer} | {vsync_status}");
     let mut input=Input{library_session:entry.is_some(),production,keys:options.bindings()?,..Default::default()};
     let mut text_input_active=false;
     let mut metrics=Metrics::default();
     let capture=args.capture.is_some();
     let mut game=loaded.as_ref().map(|c|game::Game::new(&c.chart,args.rate.unwrap_or(1.0),args.autoplay,args.offset_ms,feedback_mode,options.hit_sound.enabled()));
+    // Resolve the song-level background only when entering real gameplay. Start
+    // image decoding before audio initialization; neither decoder touches CPAL.
+    let mut background=if production {
+        let path=entry.map(|(c,_,_)|c.simfile.as_path()).or(args.simfile.as_deref());
+        let plan=if options.background_brightness>0.0 {path.and_then(|p|match Simfile::open(p).and_then(|s|s.background_plan()) {Ok(plan)=>Some(plan),Err(e)=>{eprintln!("Quatrill background: {e}");None}}).unwrap_or_default()}else{Default::default()};
+        Some(background::Background::new(plan,options.background_brightness,options.background_video))
+    }else{None};
     let mut audio = if args.audio {
         let source = match &args.music { Some(path) => Source::decode(path)?, None => Source::Metronome };
         if let Some(j)=game.as_mut(){if let Some(d)=source.duration(){j.end=j.end.max(d);}}
@@ -363,6 +371,11 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
         if old_vsync!=settings.vsync {vsync_status=match set_vsync(g,settings.vsync){Ok(())=>format!("requested {}: accepted",settings.vsync),Err(e)=>format!("request failed: {e}")};}
         // One clear, SDL game pass, SDL texture, egui pass, ONE present.
         g.clear([23,29,40,255]);
+        if let Some(bg)=background.as_mut(){
+            // Raw audio source time (not chart offset or wall time); epoch resets video on retry.
+            let clock=audio.as_ref().and_then(|a|a.song_at(ticks_ns()));
+            if let Err(e)=bg.draw(&mut g.painter.canvas,clock,pw,ph){eprintln!("Quatrill background disabled: {e}");background=None;}
+        }
         if let Err(e)=render::draw(&mut g.painter.canvas,&settings,&input.lanes,sim_seconds,ticks_ns(),loaded.as_ref().zip(scroll_index.as_ref()),audio_rate,game.as_ref().map(|j|(&j.engine,&j.feedback)),!production||input.transport.accepts_input()){result=Err(e);break;}
         if let Some(texture)=native_texture.as_ref() {if let Err(e)=g.painter.canvas.copy(texture,None::<FRect>,FRect::new(pw as f32-52.0,8.0,44.0,44.0)){result=Err(e.to_string());break;}}
         g.paint();
@@ -381,6 +394,10 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
     }
     // egui-sdl3 enables SDL unsafe_textures; explicitly destroy while renderer is alive.
     if let Some(texture)=native_texture{unsafe { texture.destroy(); }}
+    if let Some(bg)=background.take(){
+        if let Some(dir)=args.capture.as_ref(){std::fs::write(dir.join("background-summary.txt"),bg.report()).map_err(|e|e.to_string())?;}
+        drop(bg);
+    }
     drop(creator);
     if text_input_active { unsafe {sdl3::sys::keyboard::SDL_StopTextInput(g.painter.canvas.window().raw());} }
     if let Some(dir)=args.capture {

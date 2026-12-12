@@ -15,6 +15,8 @@ pub enum Hud { Standard, Minimal }
 
 /// Default fraction of the viewport occupied by the four-lane field.
 pub const DEFAULT_FIELD_WIDTH: f32 = 0.30;
+pub const DEFAULT_FIELD_OPACITY: f32 = 0.65;
+pub const DEFAULT_BACKGROUND_BRIGHTNESS: f32 = 0.20;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
@@ -22,12 +24,14 @@ pub struct Options {
     pub speed: f32, pub xmod: bool, pub x_multiplier: f32,
     pub width: f32, pub opacity: f32, pub keys: [String;4],
     pub visual_intensity:f32, pub hit_sound:Sound, pub hit_volume:f32, pub dynamic_feedback:bool,
+    pub background_brightness:f32, pub background_video:bool,
     pub lane_colors: [[u8;3];4], pub beat_colors: [[u8;3];5],
 }
 impl Default for Options {
     fn default()->Self { Self { style:Style::Block, coloring:Coloring::Lane, hud:Hud::Standard,
-        reverse:false, speed:550.0, xmod:false, x_multiplier:2.0, width:DEFAULT_FIELD_WIDTH, opacity:0.55,
+        reverse:false, speed:550.0, xmod:false, x_multiplier:2.0, width:DEFAULT_FIELD_WIDTH, opacity:DEFAULT_FIELD_OPACITY,
         visual_intensity:VISUAL_REFERENCE,hit_sound:Sound::Percussive,hit_volume:quatrill_media::DEFAULT_HIT_VOLUME,dynamic_feedback:true,
+        background_brightness:DEFAULT_BACKGROUND_BRIGHTNESS,background_video:true,
         keys:["D","F","J","K"].map(str::to_owned),
         lane_colors:[[112,190,235],[173,151,232],[112,190,235],[231,151,167]],
         beat_colors:[[232,119,119],[117,167,235],[170,214,126],[228,199,111],[188,155,232]],
@@ -43,6 +47,7 @@ impl Options {
         self.opacity=bounded(self.opacity,0.0,1.0,d.opacity);
         self.visual_intensity=bounded(self.visual_intensity,0.0,1.0,d.visual_intensity);
         self.hit_volume=bounded(self.hit_volume,0.0,1.0,d.hit_volume);
+        self.background_brightness=bounded(self.background_brightness,0.0,1.0,d.background_brightness);
         if self.bindings().is_err(){self.keys=d.keys;}
     }
     pub fn bindings(&self)->Result<[Scancode;4],String> {
@@ -86,6 +91,10 @@ pub fn options_ui(ui:&mut egui::Ui,o:&mut Options,key_draft:&mut [String;4],noti
     ui.horizontal_wrapped(|ui|{ui.label("Hit sound");for (v,n) in [(Sound::Off,"Off"),(Sound::Percussive,"Percussive")]{ui.selectable_value(&mut o.hit_sound,v,n);}});
     ui.add_enabled(o.hit_sound!=Sound::Off,egui::Slider::new(&mut o.hit_volume,0.0..=1.0).text("Hit sound volume"));
     ui.checkbox(&mut o.dynamic_feedback,"Dynamic hit feedback (experimental)");
+    ui.separator();ui.label("Background / Video");
+    ui.add(egui::Slider::new(&mut o.background_brightness,0.0..=1.0).text("Background brightness"));
+    ui.checkbox(&mut o.background_video,"Background video");
+    ui.small("0 brightness disables background media. Video is always muted.");
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -279,5 +288,20 @@ preview = true").unwrap();assert_eq!(p.gameplay,Options::default());}
         }
     }
     #[test] fn feedback_settings_defaults_and_bounds(){let mut o=Options::default();assert_eq!(o.feedback_mode(),Mode::H3);assert_eq!(o.hit_sound,Sound::Percussive);assert_eq!(o.hit_volume,0.65);assert_eq!(o.visual_intensity,0.65);o.dynamic_feedback=false;assert_eq!(o.feedback_mode(),Mode::H2);o.hit_volume=5.0;o.visual_intensity=-1.0;o.normalize();assert_eq!(o.hit_volume,1.0);assert_eq!(o.visual_intensity,0.0);}
+    #[test] fn multimedia_defaults_preserve_saved_values(){
+        let defaults=Options::default();
+        assert_eq!(defaults.opacity,0.65);
+        assert_eq!(defaults.background_brightness,0.20);
+        assert!(defaults.background_video);
+        assert_eq!(Settings::default().opacity,0.65);
+        let missing:Options=toml::from_str("").unwrap();
+        assert_eq!(missing.opacity,0.65);
+        assert_eq!(missing.background_brightness,0.20);
+        let mut saved:Options=toml::from_str("opacity = 0.55\nbackground_brightness = 0.35\nbackground_video = false").unwrap();
+        saved.normalize();
+        assert_eq!(saved.opacity,0.55);
+        assert_eq!(saved.background_brightness,0.35);
+        assert!(!saved.background_video);
+    }
     #[test] fn settings_roundtrip(){let o=Options::default();let s=toml::to_string(&o).unwrap();assert_eq!(toml::from_str::<Options>(&s).unwrap(),o);}
 }

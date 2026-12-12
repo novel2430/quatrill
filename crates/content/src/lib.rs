@@ -1,5 +1,6 @@
 //! Adapter from RSSP's parser/timing/event APIs to the game's native chart.
 pub mod difficulty;
+pub mod background;
 pub mod library;
 mod assets;
 use std::path::{Path, PathBuf};
