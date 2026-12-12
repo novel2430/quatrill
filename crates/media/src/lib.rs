@@ -1,7 +1,8 @@
 //! P1-R02: audio source, real-time mixer, timestamped CPAL output and clock mapping.
 mod source;
+pub mod video;
 mod mixer;
 mod output;
 pub use source::Source;
-pub use mixer::Command;
+pub use mixer::{Command, DEFAULT_HIT_VOLUME};
 pub use output::{Audio, Snapshot};

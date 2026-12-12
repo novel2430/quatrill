@@ -1,0 +1,3 @@
+# R05 Fix 01 — Feedback slider headroom
+
+Both sliders remain 0–1, with 0.65 as the new default and the previous R05 full-strength reference. Visual gain = slider / 0.65; hit bus gain = slider instead of slider × 0.65. Visual caps grow only above reference, with alpha limited to 255. Input-only response, animation durations, dynamic weights, music headroom, and the soft knee are unchanged. Saved settings are not overwritten: manually set both sliders to 0.65 to recover previous full strength. At 1.0 the raw gains are about 1.54× reference; clipping/saturation and the soft knee mean perceived changes are smaller. No changes to scoring or timing.

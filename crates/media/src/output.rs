@@ -202,7 +202,7 @@ fn build<T: cpal::SizedSample + 'static>(device: &cpal::Device, config: StreamCo
         // Bounded queue, preallocated voices; no disk I/O, logging, locks or allocation here.
         for _ in 0..256 {
             let Some(cmd) = shared.commands.pop() else { break; };
-            if let Command::Hit { event_ns, lane } = cmd {
+            if let Command::Hit { event_ns, lane } | Command::FeedbackHit {event_ns,lane,..} = cmd {
                 if shared.hits.push(Hit { event_ns,lane,callback_ns,playback_ns,observed_ns }).is_err() { shared.hit_drops.fetch_add(1,Ordering::Relaxed); }
             }
             mixer.command(cmd);

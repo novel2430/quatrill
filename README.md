@@ -4,7 +4,7 @@
 
 A lightweight, low-latency 4K rhythm game written in Rust, focused on precise timing, responsive hit feedback, and keyboard-first interaction. Linux first; reads Etterna-compatible SM/SSC charts.
 
-**Status:** Phase 1 Engine Prototype (v0.1.0 milestone); real gameplay, Wife3, MinaCalc v527, C/X scroll and unranked autoplay are implemented. The local 50-file regression run passed all seven checks. Full Etterna parity, long-run audio, formal UI and other release checks remain pending. Reference repositories are not build dependencies.
+**Status:** P2-R01 Pack Library implementation (local acceptance pending). Phase 1 Engine Prototype (v0.1.0 milestone); real gameplay, Wife3, MinaCalc v527, C/X scroll and unranked autoplay are implemented. The local 50-file regression run passed all seven checks. Full Etterna parity, long-run audio, formal UI and other release checks remain pending. Reference repositories are not build dependencies.
 
 Quick start (after setup):
 
@@ -13,7 +13,37 @@ cargo run --release -p quatrill-app -- --simfile /path/to/chart.sm --chart 0 --b
 ```
 
 Executable: `target/release/quatrill`. Headless diagnostic: `target/release/chartcheck`.
-Planned XDG paths: `~/.config/quatrill/`, `~/.local/share/quatrill/`, `~/.cache/quatrill/` (persistent settings and library not implemented yet).
+Planned XDG paths: `~/.config/quatrill/`, `~/.local/share/quatrill/`, `~/.cache/quatrill/` (library cache implemented; persistent settings pending).
+
+## P2-R01 — Local library (headless)
+
+This delivery adds rusqlite (bundled SQLite) and sha2. **The previous Cargo.lock is
+intentionally unchanged because the delivery environment has no Rust toolchain.**
+First resolve the new dependencies locally, then use `--locked` again:
+
+```bash
+cargo check -p quatrill-content --all-targets
+cargo test -p quatrill-content --locked
+cargo build --release -p quatrill-content --bin librarycheck --locked
+SONGS="$HOME/.local/share/etterna/Songs"
+target/release/librarycheck scan "$SONGS"
+target/release/librarycheck scan             # warm refresh, saved roots
+target/release/librarycheck list 1.0
+target/release/librarycheck errors
+```
+
+Use `librarycheck --db /tmp/quatrill-test/library.db scan "$SONGS"` for an isolated
+cache. Explicit roots replace the previous root set. Scan accepts multiple roots.
+The default cache is `$XDG_CACHE_HOME/quatrill/library.db` or
+`~/.cache/quatrill/library.db`. Source songs are never written by the scanner.
+
+```bash
+bash tools/phase2-r01-check.sh "$SONGS"
+```
+
+Results land in `benchmark-output/p2-r01/`. See `reports/P2/R01/report.md` for
+implementation decisions and acceptance limits. UI direction is recorded in
+`docs/UI_Design_v0.1.md`; the Phase 01 gameplay and CLI remain available.
 
 ## 1. Setup (Debian 13 / trixie)
 
@@ -134,3 +164,40 @@ the same judge rather than forcing a score. `--exit-on-complete` is useful with
 explicit requested buffer first, then larger standard sizes and backend default
 on stream creation/start failure; inspect the selected and actual size in logs.
 See `reports/P1/R06/report.md` for scope and outstanding validation.
+
+## P2-R02 — Library UI and QDS
+
+Default `quatrill` opens the Library. `--lab` opens the original synthetic renderer;
+existing `--simfile`/capture commands still run directly. Start with:
+
+```sh
+cargo run --release -p quatrill-app -- --songs "$HOME/Games/etterna/Songs"
+```
+
+The previous Library database is reused; `--songs` is repeatable and `--library-db`
+selects a different cache. Roots can also be configured in Settings. Use j/k to browse,
+h/l to switch chart, / to search, Enter to play, Esc to return from gameplay.
+Settings offers eight square-geometry QDS themes and user TOML themes, with live switching.
+Copy `assets/themes/example.toml` into `${XDG_CONFIG_HOME:-$HOME/.config}/quatrill/themes/`
+and reload themes. For Japanese/Chinese glyph fallback on Debian, optionally install
+`fonts-noto-cjk`. Preview and artwork use installed FFmpeg. Preferences are separate from
+original simfiles and the cache. See `reports/P2/R02/report.md` for limitations and acceptance.
+
+```sh
+bash tools/phase2-r02-check.sh "$HOME/Games/etterna/Songs"
+```
+
+## P2-R03 — Gameplay Presentation & Control
+
+Normal Library play and direct `--simfile` play now use a centered NoteField and
+Standard/Minimal HUD. Library Settings exposes note shape, lane/beat colors,
+width, opacity, reverse and four SDL scancode bindings. Settings persist in
+`library-ui.toml`; C-Mod/X-Mod, rate and autoplay are chosen before launching.
+F3 pauses/resumes with a three-second cancellable countdown; F2 retries, Esc
+exits. Focus loss pauses. Held keys are cleared on pause; re-grip after resume.
+No Fail remains the sole mode, and autoplay is unranked. The full results screen,
+background media and formal hit-feedback system are later rounds.
+
+Use `--lab` with `--simfile` to retain the previous diagnostic windows and F1
+input-mode switch. `--capture DIR` records timing/score logs in either mode.
+See `reports/P2/R03/report.md` for scope and the local acceptance checklist.

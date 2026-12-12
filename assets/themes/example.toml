@@ -1,0 +1,13 @@
+# Copy to ~/.config/quatrill/themes/my-theme.toml and select it in Settings.
+[meta]
+name = "Moss Paper"
+base = "matcha"
+author = "Quatrill"
+version = 1
+
+[colors]
+background = "#E7EBE0"
+surface = "#F2F4EE"
+accent = "#506A45"
+on_accent = "#FFFFFF"
+# Unspecified semantic colors inherit the base theme.

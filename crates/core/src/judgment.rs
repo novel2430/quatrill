@@ -64,6 +64,7 @@ pub struct Engine {
     notes: Vec<Note>, times: Vec<i64>, tails: Vec<Option<i64>>, states: Vec<State>,
     lanes: [Vec<usize>;4], active: [Option<usize>;4], down: [bool;4], gap: Vec<Option<i64>>,
     deadlines: BinaryHeap<Reverse<(i64,u8,usize)>>, rate:f64, now: i64,
+    pub roll_refreshes:[u64;4],
     pub score: Score, pub events: Vec<Judged>, pub edges: Vec<Edge>, pub clears:Vec<i64>, pub late_edges:u64,
 }
 impl Engine {
@@ -81,10 +82,11 @@ impl Engine {
             else {score.total_heads+=1; deadlines.push(Reverse((times[i]+WINDOWS_US[4]+1,MISS,i)));}
         }
         let len=notes.len();
-        Self{notes,times,tails,states,lanes,active:[None;4],down:[false;4],gap:vec![None;len],deadlines,rate,now:i64::MIN,score,events:Vec::new(),edges:Vec::new(),clears:Vec::new(),late_edges:0}
+        Self{notes,times,tails,states,lanes,active:[None;4],down:[false;4],gap:vec![None;len],deadlines,rate,now:i64::MIN,roll_refreshes:[0;4],score,events:Vec::new(),edges:Vec::new(),clears:Vec::new(),late_edges:0}
     }
     fn real(&self, source:i64)->i64 { (source as f64/self.rate).round() as i64 }
     pub fn state(&self,i:usize)->State { self.states[i] }
+    pub fn active_kind(&self,lane:usize)->Option<NoteKind>{self.active.get(lane).copied().flatten().map(|i|self.notes[i].kind)}
     pub fn key_down(&self,lane:usize)->bool {self.down.get(lane).copied().unwrap_or(false)}
     pub fn finished(&self)->bool {self.deadlines.is_empty() && self.active.iter().all(Option::is_none)}
     fn record(&mut self,i:usize,t:i64,j:Judgment,offset:Option<i64>) {
@@ -144,7 +146,7 @@ impl Engine {
         if self.down[lane]==edge.down {self.advance_real(t);return None;}
         self.edges.push(edge); self.down[lane]=edge.down;
         if let Some(i)=self.active[lane] {
-            if self.notes[i].kind==NoteKind::Roll {if edge.down {self.gap_at(i,t+ROLL_US+1);}}
+            if self.notes[i].kind==NoteKind::Roll {if edge.down {self.gap_at(i,t+ROLL_US+1);self.roll_refreshes[lane]=self.roll_refreshes[lane].saturating_add(1);}}
             else if edge.down {self.gap[i]=None;} else {self.gap_at(i,t+HOLD_US+1);}
         }
         let indices=&self.lanes[lane];
@@ -191,6 +193,13 @@ mod tests {
     #[test] fn wife3_reference_vectors(){for (offset,expected) in [(0,2.0),(5000,2.0),(22500,1.983794212),(45000,1.574473381),(65000,0.0),(90000,-1.195652127),(135000,-3.347826004),(180000,-5.5)] {assert!((wife3(offset)-expected).abs()<0.000002);}}
     #[test] fn rate_chord_miss_fake(){let c=CompiledChart::new(vec![n(1000000,0,NoteKind::Tap,None),n(1000000,1,NoteKind::Tap,None),n(2000000,2,NoteKind::Tap,None),n(2000000,3,NoteKind::Fake,None)]);let mut e=Engine::new(&c,2.0);assert_eq!(edge(&mut e,1045000,0,true),Some(Judgment::W1));assert_eq!(edge(&mut e,1045000,1,true),Some(Judgment::W1));e.advance(2400000);assert_eq!(e.score.counts,[2,0,0,0,0,1]);assert_eq!(e.score.total_heads,3);assert!(e.finished());}
     #[test] fn hold_roll_mine_lift(){let c=CompiledChart::new(vec![n(0,0,NoteKind::Hold,Some(1000000)),n(0,1,NoteKind::Roll,Some(1000000)),n(300000,2,NoteKind::Mine,None),n(900000,3,NoteKind::Lift,None)]);let mut e=Engine::new(&c,1.0);edge(&mut e,0,0,true);edge(&mut e,0,1,true);edge(&mut e,200000,2,true);edge(&mut e,300000,0,false);edge(&mut e,400000,0,true);edge(&mut e,400000,3,true);edge(&mut e,900000,3,false);e.advance(1500000);assert_eq!(e.score.held,1);assert_eq!(e.score.dropped,1);assert_eq!(e.score.mines_hit,1);assert_eq!(e.score.counts[0],3);assert_eq!(e.score.points,6.0-4.5-7.0);}
+    #[test] fn roll_feedback_observes_only_accepted_refreshes(){
+        let c=CompiledChart::new(vec![n(0,0,NoteKind::Roll,Some(1_000_000))]);let mut e=Engine::new(&c,1.0);
+        edge(&mut e,0,0,true);assert_eq!(e.active_kind(0),Some(NoteKind::Roll));assert_eq!(e.roll_refreshes[0],0);
+        edge(&mut e,100_000,0,true);assert_eq!(e.roll_refreshes[0],0);
+        edge(&mut e,150_000,0,false);edge(&mut e,200_000,0,true);assert_eq!(e.roll_refreshes[0],1);assert_eq!(e.score.judged_heads,1);
+        e.advance(800_000);assert_eq!(e.active_kind(0),None);edge(&mut e,810_000,0,false);edge(&mut e,820_000,0,true);assert_eq!(e.roll_refreshes[0],1);
+    }
     #[test] fn deterministic_frames(){let c=CompiledChart::new(vec![n(100000,0,NoteKind::Tap,None),n(400000,0,NoteKind::Tap,None)]);let mut a=Engine::new(&c,1.0);let mut b=Engine::new(&c,1.0);for (t,d) in [(100000,true),(150000,false),(410000,true)] {edge(&mut a,t,0,d);b.advance(t-1);edge(&mut b,t,0,d);}a.advance(1000000);b.advance(1000000);assert_eq!(a.events,b.events);assert_eq!(a.score.points,b.score.points);}
     #[test] fn mine_same_timestamp_chord(){let c=CompiledChart::new(vec![n(100000,0,NoteKind::Tap,None),n(100000,1,NoteKind::Mine,None)]);let mut e=Engine::new(&c,1.0);assert_eq!(edge(&mut e,100000,0,true),Some(Judgment::W1));assert_eq!(edge(&mut e,100000,1,true),Some(Judgment::MineHit));assert_eq!(e.score.mines_hit,1);}
     #[test] fn missed_hold_and_late_edge(){let c=CompiledChart::new(vec![n(0,0,NoteKind::Hold,Some(500000))]);let mut e=Engine::new(&c,1.0);e.advance(200000);assert_eq!(e.score.points,-10.0);assert_eq!(edge(&mut e,0,0,true),None);assert_eq!(e.late_edges,1);}

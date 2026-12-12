@@ -9,3 +9,7 @@ rssp-core = { path = "../../vendor/rssp-core" }
 # Match Etterna's v527 algorithm. Pin the native binding too so it cannot drift.
 minacalc-rs = "=527.1.0"
 minacalc-sys = "=527.1.0"
+
+# R01: system SQLite is not required (bundled native SQLite).
+rusqlite = { version = "0.37", features = ["bundled"] }
+sha2 = "0.10"

@@ -1,5 +1,8 @@
 //! Adapter from RSSP's parser/timing/event APIs to the game's native chart.
 pub mod difficulty;
+pub mod background;
+pub mod library;
+mod assets;
 use std::path::{Path, PathBuf};
 use quatrill_core::chart::{CompiledChart, Note, NoteKind};
 use rssp_core::{parse::{self, ParsedSimfileData, ParsedChartEntry}, stats::{self, ChartNoteType}, timing::{self, TimingData}};
@@ -13,6 +16,7 @@ pub struct LoadedChart {
 }
 impl LoadedChart {
     pub fn beat_at(&self, seconds:f64)->f64 {timing::get_beat_for_time(&self.timing,seconds)}
+    pub fn bpm_at(&self,seconds:f64)->f64 {timing::get_bpm_for_beat(&self.timing,self.beat_at(seconds))}
     pub fn displayed_beat(&self,beat:f64)->f64 {timing::get_displayed_beat(&self.timing,beat)}
     pub fn scroll_speed(&self,beat:f64,seconds:f64)->f64 {timing::get_speed_multiplier(&self.timing,beat,seconds)}
 }
@@ -37,6 +41,9 @@ impl Simfile {
     }
     pub fn compile(&self, index:usize) -> Result<LoadedChart,String> {
         let p=self.parsed()?;
+        self.compile_parsed(&p,index)
+    }
+    fn compile_parsed(&self, p:&ParsedSimfileData<'_>, index:usize) -> Result<LoadedChart,String> {
         let e=p.notes_list.iter().filter(|e|is_4k(e)).nth(index).ok_or_else(||format!("no dance-single chart at index {index}"))?;
         let fmt=timing::timing_format_from_ext(&self.ext);
         let allow=timing::steps_timing_allowed(parse::parse_version(p.version,fmt),fmt);
@@ -64,6 +71,7 @@ impl Simfile {
         if notes.is_empty() {return Err("chart contains no supported notes".into());}
         let music=tag(e.chart_music.as_deref().filter(|v|!v.trim_ascii().is_empty()).or(p.music));
         let music=if music.is_empty(){None}else{Some(self.path.parent().unwrap_or(Path::new(".")).join(music.replace('\\',"/")))};
+        let music=assets::resolve_music(&self.path,music);
         Ok(LoadedChart {title:tag(p.title),artist:tag(p.artist),info:info(index,e),music,chart:CompiledChart::new(notes),timing:td})
     }
 }
