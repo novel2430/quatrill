@@ -1,9 +1,10 @@
 //! P3-R02 history browser. Only summaries are cached, with virtualized rows.
 use crate::scores::{HistoryRecord,HistorySnapshot,Store};
 use super::theme::Theme;
+use super::{history_nav as hn,navigation::{controller::*,menu as nm}};
 use std::collections::HashSet;
-#[derive(Debug)]
-pub enum Action { Chart(String,f64), Details(i64), Replay(i64,String,f64), Play(String,f64), GoToSong(String,f64) }
+#[derive(Clone,Debug)]
+pub enum Action { Back, Settings, Dismiss, Reload, Tab(bool), Search, Clear, Rate(Option<i64>), Chart(String,f64), Details(i64), Replay(i64,String,f64), Play(String,f64), GoToSong(String,f64) }
 pub fn playable(r:&HistoryRecord,available:&HashSet<String>)->bool{
     available.contains(&r.chart_id) && r.engine_version==crate::scores::ENGINE_VERSION && (0.5..=2.0).contains(&r.rate)
 }
@@ -29,6 +30,7 @@ struct View {
     visible:Vec<usize>,
     selected:Option<i64>,
     reset_scroll:bool,
+    scroll:f32,viewport:usize,active:Option<NavId>,
 }
 #[derive(Default)]
 pub struct Screen {
@@ -39,6 +41,7 @@ pub struct Screen {
     loaded:bool,
     error:Option<String>,
     pub search_focus:bool,
+    pub search_request:bool,pub search_finish:Option<bool>,
 }
 
 fn matches(r:&HistoryRecord,pattern:&Pattern,matcher:&mut Matcher,scratch:&mut Vec<char>)->bool {
@@ -144,7 +147,7 @@ impl Screen {
         self.records.visible=filter(&self.snapshot,Tab::Records,&self.records.query);
         self.songs.visible=filter(&self.snapshot,Tab::Songs,&self.songs.query);
     }
-    pub fn draw(&mut self,root:&mut egui::Ui,t:&Theme,db:Option<&Store>,available:&HashSet<String>)->Option<Action>{
+    pub fn draw(&mut self,root:&mut egui::Ui,t:&Theme,db:Option<&Store>,available:&HashSet<String>,nav:&mut hn::HistoryMenu,frame:&mut NavFrame)->Option<Action>{
         let mut action=None;
         if !self.loaded{self.reload(db);}
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.background).inner_margin(egui::Margin::same(20))).show_inside(root,|ui|{
@@ -153,14 +156,14 @@ impl Screen {
                 theme_metric(ui,t,"TOTAL RECORDS",self.snapshot.records.len());
                 theme_metric(ui,t,"CHARTS PLAYED",self.snapshot.songs.len());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
-                    if ui.button("Reload scores").clicked(){self.reload(db);}
+                    let response=ui.button("Reload scores");nav.row(nm::TOOLBAR);nav.track(frame,ui,t,nm::TOOLBAR,NavId::fixed("scores.reload"),TargetKind::Button,Action::Reload,&response,false);
                 });
             });
             if let Some(e)=&self.error{ui.label(RichText::new(e).color(t.warning));}
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui|{
-                ui.selectable_value(&mut self.tab,Tab::Records,"Records");
-                ui.selectable_value(&mut self.tab,Tab::Songs,"Songs");
+                nav.row(nm::FILTERS);
+                for (tab,label,id) in [(Tab::Records,"Records","scores.records"),(Tab::Songs,"Songs","scores.songs")]{let response=ui.selectable_label(self.tab==tab,label);nav.track(frame,ui,t,nm::FILTERS,NavId::fixed(id),TargetKind::Button,Action::Tab(tab==Tab::Songs),&response,false);}
                 ui.label(RichText::new(if self.tab==Tab::Records{"Newest first"}else{"Last played"}).color(t.muted).size(12.0));
             });
             let tab=self.tab;
@@ -169,16 +172,20 @@ impl Screen {
                 let hint=if tab==Tab::Records{"Search records..."}else{"Search songs..."};
                 let edit=ui.add_sized([ui.available_width().mul_add(0.65,0.0).max(1.0),32.0],egui::TextEdit::singleline(&mut view.query).id(egui::Id::new(("scores-search",tab==Tab::Songs))).hint_text(hint));
                 let changed=edit.changed();
-                if (edit.has_focus()||edit.lost_focus())&&ui.input(|i|i.key_pressed(egui::Key::Escape)||i.key_pressed(egui::Key::Enter)){edit.surrender_focus();}
-                self.search_focus=edit.has_focus();
-                let clear=ui.button("Clear").clicked();if clear{view.query.clear();edit.surrender_focus();self.search_focus=false;}
-                if changed||clear{view.visible=filter(&self.snapshot,tab,&view.query);view.reset_scroll=true;}
+                nav.row(nm::FILTERS);nav.track(frame,ui,t,nm::FILTERS,NavId::fixed("scores.search"),TargetKind::Search,Action::Search,&edit,false);
+                if self.search_finish.is_some(){edit.surrender_focus();self.search_focus=false;self.search_request=false;}
+                else if self.search_request{edit.request_focus();self.search_request=false;self.search_focus=true;}
+                else{self.search_focus=edit.has_focus();}
+                let clear=ui.button("Clear");nav.track(frame,ui,t,nm::FILTERS,NavId::fixed("scores.clear"),TargetKind::Button,Action::Clear,&clear,false);
+                if changed{view.visible=filter(&self.snapshot,tab,&view.query);view.reset_scroll=true;}
                 ui.label(RichText::new(format!("{} shown",view.visible.len())).color(t.muted).size(12.0));
             });
             let (header_rect,_)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(1.0),26.0),egui::Sense::hover());
             if view.visible.is_empty(){header(ui,t,header_rect,columns(body_rect(header_rect,tab),tab),tab);ui.add_space(18.0);ui.label(if self.error.is_some(){"Unable to load scores."}else if view.query.trim().is_empty(){"No saved scores yet."}else{"No matching scores."});return;}
             let mut area=egui::ScrollArea::vertical().id_salt(("scores-rows",tab==Tab::Songs)).auto_shrink([false,false]).content_margin(egui::Margin::ZERO);
+            let viewport=ui.available_height().max(1.0);view.viewport=(viewport/58.0).floor().max(1.0) as usize;
             if view.reset_scroll{area=area.vertical_scroll_offset(0.0);view.reset_scroll=false;}
+            if nav.reveal{if let Some(f)=frame.active().filter(|f|f.group==nm::LIST){area=area.vertical_scroll_offset(nm::reveal_offset(view.scroll,f.slot.row,view.visible.len(),58.0,viewport));}}
             let mut anchors=None;
             // Contiguous rows share one internal divider; leave global QDS spacing alone.
             let old_spacing_y=ui.spacing().item_spacing.y;
@@ -188,13 +195,42 @@ impl Screen {
                     let i=view.visible[pos];
                     let (r,best,count)=match tab{Tab::Records=>(&self.snapshot.records[i],None,None),Tab::Songs=>{let s=&self.snapshot.songs[i];(&self.snapshot.records[s.latest],Some(&self.snapshot.records[s.best]),Some(s.attempts))}};
                     let (response,c,replay)=row(ui,t,r,best,count,tab,view.selected==Some(r.id),pos>0,playable(r,available));anchors.get_or_insert(c);
-                    if replay {view.selected=Some(r.id);action=Some(Action::Replay(r.id,r.chart_id.clone(),r.rate));}
-                    else if response.clicked(){view.selected=Some(r.id);self.search_focus=false;action=Some(match tab{Tab::Records=>Action::Details(r.id),Tab::Songs=>Action::Chart(r.chart_id.clone(),r.rate)});}
+                    let replay_rect=(tab==Tab::Records).then(||egui::Rect::from_min_size(egui::pos2(response.rect.right()+2.0,response.rect.center().y-17.0),Vec2::new(34.0,34.0)));
+                    hn::paint_row(ui,t,frame,r,tab==Tab::Songs,response.rect,replay_rect);
+                    if replay{view.selected=Some(r.id);nav.click(hn::replay_id(r),Action::Replay(r.id,r.chart_id.clone(),r.rate));}
+                    else if response.clicked(){view.selected=Some(r.id);self.search_focus=false;nav.click(hn::body_id(r,tab==Tab::Songs),match tab{Tab::Records=>Action::Details(r.id),Tab::Songs=>Action::Chart(r.chart_id.clone(),r.rate)});}
                 }
             });
-            ui.spacing_mut().item_spacing.y=old_spacing_y;
+            view.scroll=output.state.offset.y;ui.spacing_mut().item_spacing.y=old_spacing_y;
             header(ui,t,header_rect,anchors.unwrap_or_else(||columns(body_rect(output.inner_rect,tab),tab)),tab);
         });
+        let tab=self.tab;
+        let view=if tab==Tab::Records{&mut self.records}else{&mut self.songs};
+        let records:Vec<_>=view.visible.iter().map(|&i|match tab{Tab::Records=>&self.snapshot.records[i],Tab::Songs=>&self.snapshot.records[self.snapshot.songs[i].latest]}).collect();
+        let rows=hn::Rows{records:&records,songs:tab==Tab::Songs,available,viewport:view.viewport};
+        if self.search_focus&&frame.mode()==InputMode::Normal{frame.begin_edit(EditKind::Search);nav.transition=Some(FocusTransition::Item(NavId::fixed("scores.search")));}
+        if let Some(commit)=self.search_finish.take(){
+            frame.show();nav.end_edit=Some(if commit{records.first().map(|r|FocusTransition::Item(hn::body_id(r,tab==Tab::Songs))).unwrap_or(FocusTransition::Item(NavId::fixed("scores.search")))}else{FocusTransition::Restore});
+        }else if !self.search_focus&&matches!(frame.mode(),InputMode::Edit(EditKind::Search))&&!self.search_request{nav.end_edit=Some(FocusTransition::Stay);}
+        let intent=nav.finish(frame,nm::LIST,view.active.clone(),Some(&rows));
+        if let Some(f)=frame.active().filter(|f|f.group==nm::LIST){view.active=Some(f.item.clone());}
+        let selected=hn::action(intent);drop(records);
+        let changed=selected.is_some();
+        match selected{
+            Some(Action::Reload)=>self.reload(db),
+            Some(Action::Tab(songs))=>{
+                self.tab=if songs{Tab::Songs}else{Tab::Records};
+                let v=if songs{&self.songs}else{&self.records};
+                let fallback=v.visible.first().map(|&i|if songs{hn::body_id(&self.snapshot.records[self.snapshot.songs[i].latest],true)}else{hn::body_id(&self.snapshot.records[i],false)});
+                let target=v.active.clone().filter(|id|v.visible.iter().any(|&i|{let r=if songs{&self.snapshot.records[self.snapshot.songs[i].latest]}else{&self.snapshot.records[i]};hn::body_id(r,songs)==*id||(!songs&&playable(r,available)&&hn::replay_id(r)==*id)})).or(fallback);
+                nav.outcome(ActionOutcome{page:(),focus:target.map(FocusTransition::Item).unwrap_or(FocusTransition::Item(NavId::fixed(if songs{"scores.songs"}else{"scores.records"})))});
+                self.search_focus=false;
+            },
+            Some(Action::Search)=>{frame.begin_edit(EditKind::Search);nav.outcome(ActionOutcome{page:(),focus:FocusTransition::Item(NavId::fixed("scores.search"))});self.search_request=true;self.search_focus=true;root.ctx().memory_mut(|m|m.request_focus(egui::Id::new(("scores-search",tab==Tab::Songs))));},
+            Some(Action::Clear)=>{root.ctx().memory_mut(|m|m.surrender_focus(egui::Id::new(("scores-search",tab==Tab::Songs))));view.query.clear();view.visible=filter(&self.snapshot,tab,&view.query);view.reset_scroll=true;self.search_focus=false;},
+            other=>action=other,
+        }
+        if changed||nav.reveal||nav.transition.is_some()||self.search_request{root.ctx().request_repaint();}
         action
     }
 }

@@ -139,8 +139,9 @@ fn song(ui:&mut egui::Ui,t:&Theme,title:&str,artist:&str,difficulty:&str,rate:f6
         None=>{ui.label(RichText::new("Local scores unavailable for this session.").color(t.muted));},
     }
 }
-pub fn draw(ctx:&egui::Context,t:&Theme,c:&LoadedChart,j:&Game<'_>,rate:f64,msd:Option<f32>,status:&SaveStatus,bins:&[usize;19],library:bool,entry:Option<&ChartEntry>,art:Option<&ResultArt>,history:Option<&Result<Vec<Ranked>,String>>,replay_error:Option<&str>)->Actions{
-    let mut actions=Actions::default();
+pub fn draw(ctx:&egui::Context,t:&Theme,c:&LoadedChart,j:&Game<'_>,rate:f64,msd:Option<f32>,status:&SaveStatus,bins:&[usize;19],library:bool,entry:Option<&ChartEntry>,art:Option<&ResultArt>,history:Option<&Result<Vec<Ranked>,String>>,replay_error:Option<&str>,nav:&mut super::session_nav::SessionNav)->Actions{
+    use super::{session_nav::Action as SA,navigation::controller::TargetKind};
+    let mut actions=Actions::default();nav.begin();
     let mut root=egui::Ui::new(ctx.clone(),egui::Id::new("quatrill-results-root"),egui::UiBuilder::new().layer_id(egui::LayerId::background()).max_rect(ctx.content_rect()));
     // Child panels inherit this local style. Keep footer buttons at the
     // original QDS size; explicit RichText/painter sizes scale separately.
@@ -155,23 +156,27 @@ pub fn draw(ctx:&egui::Context,t:&Theme,c:&LoadedChart,j:&Game<'_>,rate:f64,msd:
         // and make these secondary actions visually quieter than body text.
         const FOOTER_FONT_SIZE:f32=13.0;
         ui.horizontal_wrapped(|ui|{
-            actions.exit=ui.button(RichText::new(if library{"Back (Esc)"}else{"Quit (Esc)"}).size(FOOTER_FONT_SIZE)).clicked();
-            if !matches!(status,SaveStatus::Preview){actions.retry=ui.button(RichText::new(if matches!(status,SaveStatus::Replay{..}){"Replay again (F2)"}else{"Retry (F2)"}).size(FOOTER_FONT_SIZE)).clicked();}
-            if matches!(status,SaveStatus::Saved{..}){actions.watch_replay=ui.button(RichText::new("Watch replay").size(FOOTER_FONT_SIZE)).clicked();}
-            if library&&matches!(status,SaveStatus::Saved{..}){actions.view_history=ui.button(RichText::new("View full history").size(FOOTER_FONT_SIZE)).clicked();}
+            nav.row();
+            for (show,label,action) in [(true,if library{"Back (Esc)"}else{"Quit (Esc)"},SA::Exit),(!matches!(status,SaveStatus::Preview),if matches!(status,SaveStatus::Replay{..}){"Replay again (F2)"}else{"Retry (F2)"},SA::Retry),(matches!(status,SaveStatus::Saved{..}),"Watch replay",SA::Watch),(library&&matches!(status,SaveStatus::Saved{..}),"View full history",SA::History)]{
+                if show{let response=ui.button(RichText::new(label).size(FOOTER_FONT_SIZE));nav.track(ui,t,action,TargetKind::Button,&response);}
+            }
         });
+        ui.horizontal_wrapped(|ui|nav.indicator(ui));
         if let Some(e)=replay_error{ui.colored_label(t.danger,e);}
     });
     let score=&j.engine.score;
     let current=match status{SaveStatus::Saved{id,..}|SaveStatus::Replay{id,..}=>Some(*id),_=>None};
     let highlight=if matches!(status,SaveStatus::Replay{..}){"Highlighted: replay source"}else{"Highlighted: this run"};
-    body(&mut root,t,"live-results",|ui|player(ui,t,PlayerStats{grade:score.grade(),accuracy:score.final_accuracy(),combo:score.max_combo,mean_offset:score.mean_offset_ms(),heads:score.judged_heads,total:score.total_heads,counts:score.counts},Some(status),None,Some(bins)),|ui|song(ui,t,entry.map(super::model::title).unwrap_or(&c.title),&c.artist,&c.info.difficulty,rate,msd.map(f64::from),entry,art,history,current,highlight));
+    body(&mut root,t,"live-results",nav.result_scroll(),|ui|player(ui,t,PlayerStats{grade:score.grade(),accuracy:score.final_accuracy(),combo:score.max_combo,mean_offset:score.mean_offset_ms(),heads:score.judged_heads,total:score.total_heads,counts:score.counts},Some(status),None,Some(bins)),|ui|song(ui,t,entry.map(super::model::title).unwrap_or(&c.title),&c.artist,&c.info.difficulty,rate,msd.map(f64::from),entry,art,history,current,highlight));
+    nav.finish(ctx,&mut actions,0.0,0.0,0.0,rate,1.0,false);
     actions
 }
 // Both historical and live results share the exact same player/song columns.
-fn body(root:&mut egui::Ui,t:&Theme,scroll_id:impl std::hash::Hash,mut left:impl FnMut(&mut egui::Ui),mut right:impl FnMut(&mut egui::Ui)){
+fn body(root:&mut egui::Ui,t:&Theme,scroll_id:impl std::hash::Hash,scroll:&mut super::navigation::menu::ScrollState,mut left:impl FnMut(&mut egui::Ui),mut right:impl FnMut(&mut egui::Ui)){
     egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.background).inner_margin(egui::Margin::same(24))).show_inside(root,|ui|{
-        egui::ScrollArea::vertical().id_salt(scroll_id).auto_shrink([false,false]).show(ui,|ui|{
+        let mut area=egui::ScrollArea::vertical().id_salt(scroll_id).auto_shrink([false,false]);
+        if let Some(offset)=scroll.requested(ui.available_height().max(1.0)){area=area.vertical_scroll_offset(offset);}
+        let output=area.show(ui,|ui|{
             let available=ui.available_width().max(1.0);let (width,gap,two)=columns(available);
             ui.add_space(20.0);
             if two{
@@ -184,27 +189,30 @@ fn body(root:&mut egui::Ui,t:&Theme,scroll_id:impl std::hash::Hash,mut left:impl
                 ui.add_space(44.0);
                 ui.horizontal_top(|ui|{ui.spacing_mut().item_spacing.x=0.0;ui.add_space(((available-width)*0.5).max(0.0));column(ui,width,&mut right);});
             }
-        });
+        });scroll.offset=output.state.offset.y;
     });
 }
-pub fn draw_recorded(root:&mut egui::Ui,t:&Theme,s:&RecordedScore,entry:Option<&ChartEntry>,art:Option<&ResultArt>,history:&Result<Vec<Ranked>,String>,can_play:bool,can_replay:bool)->Option<super::scores::Action>{
-    use super::scores::Action;
-    let r=&s.record;let mut action=None;
+pub fn draw_recorded(root:&mut egui::Ui,t:&Theme,s:&RecordedScore,entry:Option<&ChartEntry>,art:Option<&ResultArt>,history:&Result<Vec<Ranked>,String>,can_play:bool,can_replay:bool,nav:&mut super::history_nav::HistoryMenu,frame:&mut super::navigation::controller::NavFrame)->Option<super::scores::Action>{
+    use super::{scores::Action,history_nav as hn,navigation::{controller::*,menu as nm}};
+    let r=&s.record;
     egui::Panel::bottom("recorded-footer").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(16))).show_inside(root,|ui|{
         ui.horizontal_wrapped(|ui|{
-            if ui.add_enabled(can_replay,egui::Button::new("Watch replay")).clicked(){action=Some(Action::Replay(r.id,r.chart_id.clone(),r.rate));}
-            if ui.add_enabled(can_play,egui::Button::new("Play again")).clicked(){action=Some(Action::Play(r.chart_id.clone(),r.rate));}
-            if ui.add_enabled(entry.is_some(),egui::Button::new("Go to song")).clicked(){action=Some(Action::GoToSong(r.chart_id.clone(),r.rate));}
+            nav.row(nm::ACTIONS);
+            for (enabled,label,id,action) in [(can_replay,"Watch replay","recorded.replay",Action::Replay(r.id,r.chart_id.clone(),r.rate)),(can_play,"Play again","recorded.play",Action::Play(r.chart_id.clone(),r.rate)),(entry.is_some(),"Go to song","recorded.song",Action::GoToSong(r.chart_id.clone(),r.rate))]{
+                let response=ui.add_enabled(enabled,egui::Button::new(label));nav.track(frame,ui,t,nm::ACTIONS,NavId::fixed(id),TargetKind::Button,action,&response,false);
+            }
             if !can_replay{ui.small("Replay unavailable (chart/audio or scoring version)");}
         });
     });
     for (style,font) in root.style_mut().text_styles.iter_mut(){if *style!=egui::TextStyle::Button{font.size*=FONT_SCALE;}}
-    body(root,t,("recorded-results",r.id),|ui|{
+    body(root,t,("recorded-results",r.id),nav.result_scroll(),|ui|{
         player(ui,t,PlayerStats{grade:&r.grade,accuracy:r.accuracy,combo:r.combo.max(0) as u64,mean_offset:s.mean_offset,heads:s.heads,total:s.total,counts:s.counts},None,Some(&r.date),s.bins.as_ref());
         ui.small(format!("Held {} · Dropped {} · Mines hit {} · Avoided {}",s.held,s.dropped,s.mines_hit,s.mines_avoided));
     },|ui|{
         song(ui,t,&r.title,&r.artist,&r.difficulty,r.rate,r.msd,entry,art,Some(history),Some(r.id),"Highlighted: recorded attempt");
-    });action
+    });
+    let action=hn::action(nav.finish(frame,nm::ACTIONS,None,None));
+    if nav.reveal{root.ctx().request_repaint();}action
 }
 
 #[cfg(test)]mod tests{

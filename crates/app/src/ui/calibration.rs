@@ -1,6 +1,6 @@
 //! P3-R03-R3: a single page owns its transient audio session. It has no score
 //! store, chart, replay, or library writes; only explicit Apply updates prefs.
-use super::{gameplay::Options, theme::Theme};
+use super::{gameplay::Options, theme::Theme,navigation::{controller::*,menu::{self as nm,Menu}}};
 use crate::calibration::{self as protocol, Mode, Report, Sampler};
 use egui_sdl3::{egui::{self, RichText}, sdl3::{event::{Event, WindowEvent}, keyboard::Scancode}};
 use quatrill_media::{Audio, Command, Source, Snapshot};
@@ -85,13 +85,26 @@ impl Run {
 }
 
 enum State { Ready, Running(Run), Results(Report) }
-pub struct Screen { state: State, notice: String, mode: Mode }
+pub struct Screen { state: State, notice: String, mode: Mode, menu:Menu<Action>, stage:u8 }
 impl Default for Screen {
-    fn default() -> Self { Self { state: State::Ready, notice: String::new(), mode: Mode::Audio } }
+    fn default() -> Self { Self { state: State::Ready, notice: String::new(), mode: Mode::Audio,menu:Menu::default(),stage:0 } }
 }
 #[derive(Clone, Copy)]
-enum Action { Start, Cancel, Retry, Discard, Apply(f64), Select(Mode) }
+enum Action { Start, Cancel, Retry, Discard, Apply(f64), Select(Mode), Back, Dismiss }
+impl Action{fn id(self)->NavId{NavId::fixed(match self{Self::Start=>"cal.start",Self::Cancel=>"cal.cancel",Self::Retry=>"cal.retry",Self::Discard=>"cal.discard",Self::Apply(_)=>"cal.apply",Self::Select(Mode::Audio)=>"cal.audio",Self::Select(Mode::Visual)=>"cal.visual",Self::Back=>"cal.back",Self::Dismiss=>"cal.dismiss"})}}
+pub enum Outcome{None,Apply(Mode,f64),Back,Dismiss}
+const MODE_GROUP:GroupId=GroupId("calibration.mode_selection");
+
 impl Screen {
+    pub fn command(&mut self,c:NavCommand){self.menu.commands.push_back(c);}
+    pub fn cancel_navigation_input(&mut self){self.menu.commands.clear();}
+    pub fn begin_nav(&mut self,frame:&mut NavFrame){
+        let stage=match &self.state{State::Ready=>0,State::Running(_)=>1,State::Results(_)=>2};
+        if stage!=self.stage{self.stage=stage;self.menu.reset();if stage==1{frame.enter_exclusive(ExclusiveKind::Calibration);}else{frame.leave_exclusive();self.menu.transition=Some(FocusTransition::PageDefault);frame.show();}}
+        self.menu.begin();
+    }
+    pub fn toolbar(&mut self,frame:&NavFrame,ui:&egui::Ui,t:&Theme,r:&egui::Response)->bool{if self.running(){return r.clicked();}self.menu.track(frame,ui,t,nm::TOOLBAR,Action::Back.id(),TargetKind::Button,Action::Back,r,false);false}
+    pub fn notice(&mut self,frame:&NavFrame,ui:&egui::Ui,t:&Theme,r:&egui::Response)->bool{if self.running(){return r.clicked();}self.menu.track(frame,ui,t,nm::NOTICE,Action::Dismiss.id(),TargetKind::Button,Action::Dismiss,r,false);false}
     pub fn running(&self) -> bool { matches!(self.state, State::Running(_)) }
     pub fn reset(&mut self) { *self = Self::default(); } // drops stream synchronously
     fn ready(&mut self) { self.state = State::Ready; self.notice.clear(); }
@@ -152,7 +165,7 @@ impl Screen {
     }
     /// Returns an offset only after an explicit Apply. All other transitions
     /// are purely local and can be dropped without touching persisted settings.
-    pub fn draw(&mut self, root: &mut egui::Ui, t: &Theme, options: &Options) -> Option<(Mode, f64)> {
+    pub fn draw(&mut self, root: &mut egui::Ui, t: &Theme, options: &Options, frame:&mut NavFrame) -> Outcome {
         // Native NoteField paints behind this transparent overlay; the normal
         // library toolbar remains above it. Keep controls out of the note path.
         if self.visual_running() {
@@ -164,7 +177,7 @@ impl Screen {
                 });
             });
             if cancel { self.ready(); }
-            return None;
+            return Outcome::None;
         }
         let mut action = None;
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.background).inner_margin(egui::Margin::same(28))).show_inside(root, |ui| {
@@ -197,9 +210,7 @@ impl Screen {
                                 let mode_width = 2.0 * tab_width + GAP;
                                 centered_row(ui, mode_width, |ui| {
                                     for mode in [Mode::Audio, Mode::Visual] {
-                                        if ui.add_sized([tab_width, 30.0], egui::Button::new(mode.name()).selected(self.mode == mode)).clicked() {
-                                            action = Some(Action::Select(mode));
-                                        }
+                                        let r=ui.add_sized([tab_width, 30.0], egui::Button::new(mode.name()).selected(self.mode == mode));let a=Action::Select(mode);if self.menu.reveal&&frame.is_active(&a.id()){r.scroll_to_me(None);}self.menu.track(frame,ui,t,MODE_GROUP,a.id(),TargetKind::Button,a,&r,false);
                                     }
                                 });
                                 ui.add_space(18.0);
@@ -222,7 +233,7 @@ impl Screen {
                                 ui.label(RichText::new(format!("Current {name} Offset: {}", signed_ms(value))).size(23.0));
                                 ui.label(RichText::new(format!("{} BPM · {} test beats · about {:.0} seconds", protocol::BPM, protocol::SAMPLES, self.mode.duration())).size(18.0).color(t.muted));
                                 ui.add_space(22.0);
-                                if primary(ui, t, "Start", true) { action = Some(Action::Start); }
+                                let r=primary(ui,t,"Start",true);if self.menu.reveal&&frame.is_active(&Action::Start.id()){r.scroll_to_me(None);}self.menu.track(frame,ui,t,nm::ACTIONS,Action::Start.id(),TargetKind::Button,Action::Start,&r,false);
                             }
                             State::Running(run) => {
                                 ui.label(RichText::new("Listen to the beat.").size(30.0).strong());
@@ -291,11 +302,8 @@ impl Screen {
                                 ui.add_space(18.0);
                                 let width = 144.0 + button_width(ui, t, "Retry") + button_width(ui, t, "Discard") + 2.0 * GAP;
                                 let mut buttons = |ui: &mut egui::Ui| {
-                                    if primary(ui, t, "Apply offset", report.suggestion_ms.is_some()) {
-                                        if let Some(v) = report.suggestion_ms { action = Some(Action::Apply(v)); }
-                                    }
-                                    if ui.button("Retry").clicked() { action = Some(Action::Retry); }
-                                    if ui.button("Discard").clicked() { action = Some(Action::Discard); }
+                                    let r=primary(ui,t,"Apply offset",report.suggestion_ms.is_some());let a=Action::Apply(report.suggestion_ms.unwrap_or(0.));if self.menu.reveal&&frame.is_active(&a.id()){r.scroll_to_me(None);}self.menu.track(frame,ui,t,nm::ACTIONS,a.id(),TargetKind::Button,a,&r,false);
+                                    for (label,a) in [("Retry",Action::Retry),("Discard",Action::Discard)]{let r=ui.button(label);if self.menu.reveal&&frame.is_active(&a.id()){r.scroll_to_me(None);}self.menu.track(frame,ui,t,nm::ACTIONS,a.id(),TargetKind::Button,a,&r,false);}
                                 };
                                 if width <= ui.available_width() { centered_row(ui, width, &mut buttons); }
                                 else { buttons(ui); }
@@ -309,20 +317,25 @@ impl Screen {
                 }
             });
         });
+        if !self.running(){let default=match &self.state{State::Results(r) if r.suggestion_ms.is_some()=>Action::Apply(0.),State::Results(_)=>Action::Retry,_=>Action::Start};
+            let intent=self.menu.finish_ordered(frame,nm::ACTIONS,Some(default.id()),None,&[nm::TOOLBAR,MODE_GROUP,nm::ACTIONS,nm::NOTICE]);
+            action=match intent{Intent::Activate(a)=>Some(a),Intent::Back=>Some(Action::Back),_=>action};if self.menu.reveal{root.ctx().request_repaint();}
+        }
         match action {
             Some(Action::Start | Action::Retry) => self.start(options),
             Some(Action::Cancel | Action::Discard) => self.ready(),
-            Some(Action::Select(mode)) => { self.ready(); self.mode = mode; },
-            Some(Action::Apply(value)) => { let mode = self.mode; self.ready(); return Some((mode, value)); }
+            Some(Action::Select(mode)) => { self.ready(); self.mode = mode;self.menu.transition=Some(FocusTransition::Item(Action::Start.id())); },
+            Some(Action::Apply(value)) => { let mode = self.mode; self.ready(); return Outcome::Apply(mode,value); }
+            Some(Action::Back)=>return Outcome::Back,Some(Action::Dismiss)=>return Outcome::Dismiss,
             None => {},
         }
-        None
+        Outcome::None
     }
 }
 fn signed_ms(v: f64) -> String { format!("{:+.1} ms", if v.abs() < 0.05 { 0.0 } else { v }) }
-fn primary(ui: &mut egui::Ui, t: &Theme, label: &str, enabled: bool) -> bool {
+fn primary(ui: &mut egui::Ui, t: &Theme, label: &str, enabled: bool) -> egui::Response {
     ui.add_enabled(enabled, egui::Button::new(RichText::new(label).strong().color(t.on_accent))
-        .fill(t.accent).corner_radius(0).min_size(egui::vec2(144.0, 36.0))).clicked()
+        .fill(t.accent).corner_radius(0).min_size(egui::vec2(144.0, 36.0)))
 }
 const GAP: f32 = 8.0;
 /// Center a compact row as a group rather than stretching it across the page.
@@ -395,6 +408,14 @@ fn histogram(ui: &mut egui::Ui, t: &Theme, report: &Report) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn results_leave_exclusive_and_request_default_focus(){
+        let mut screen=Screen::default();let mut frame=NavFrame::default();
+        frame.enter_exclusive(ExclusiveKind::Calibration);screen.stage=1;
+        screen.state=State::Results(Sampler::new(0.).result());screen.begin_nav(&mut frame);
+        assert_eq!(frame.mode(),InputMode::Normal);assert!(frame.visible());assert_eq!(screen.menu.transition,Some(FocusTransition::PageDefault));
+        assert!(matches!(&screen.state,State::Results(report) if report.suggestion_ms.is_none()));
+    }
     #[test]
     fn metric_rows_fit() {
         for available in [1.0, 160.0, 240.0, 328.0, 480.0, 663.0, 664.0, 760.0, 900.0, 1600.0] {

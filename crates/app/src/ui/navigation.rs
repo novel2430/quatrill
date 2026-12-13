@@ -1,4 +1,15 @@
 //! Navigation only: page models live in Screen, sessions own their resources.
+// R1 introduces the reusable API before R2-R4 register production targets.
+#[allow(dead_code)]
+pub mod controller;
+#[allow(dead_code)]
+pub mod keymap;
+pub mod sdl;
+pub mod menu;
+pub mod preferences;
+#[allow(dead_code)]
+pub mod widgets;
+use controller::NavFrame;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Page {
     Library,
@@ -10,22 +21,25 @@ pub enum Page {
 }
 
 pub struct PageStack {
-    pages: Vec<Page>,
+    pages: Vec<(Page, NavFrame)>,
 }
 
 impl Default for PageStack {
-    fn default() -> Self { Self { pages: vec![Page::Library] } }
+    fn default() -> Self { Self { pages: vec![(Page::Library,NavFrame::default())] } }
 }
 
 impl PageStack {
-    pub fn current(&self) -> Page { *self.pages.last().expect("root page") }
+    pub fn current(&self) -> Page { self.pages.last().expect("root page").0 }
     pub fn push(&mut self, page: Page) {
-        if self.current() != page { self.pages.push(page); }
+        if self.current() != page { self.nav().reset_input();self.pages.push((page,NavFrame::default())); }
     }
-    pub fn reset(&mut self) {self.pages.truncate(1);}
+    #[allow(dead_code)] // consumed by the R2 page adapter
+    pub fn nav(&mut self)->&mut NavFrame{&mut self.pages.last_mut().expect("root page").1}
+    pub fn reset(&mut self) {self.pages.truncate(1);self.nav().reset_input();}
     pub fn pop(&mut self) -> bool {
         if self.pages.len() == 1 { return false; }
         self.pages.pop();
+        self.nav().reset_input();
         true
     }
 }
@@ -33,6 +47,15 @@ impl PageStack {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn parent_nav_frame_is_preserved(){
+        use controller::*;
+        let mut stack=PageStack::default();let mut r=Registry::new(Some(GroupId("songs")));
+        r.register(Group{id:GroupId("songs"),default:None,items:GroupItems::Rows(NavRows{rows:vec![NavRow{items:vec![NavTarget{id:NavId::fixed("song"),enabled:true,rect:None,kind:TargetKind::RowBody,action:()}]}],vertical:VerticalPolicy::FirstEnabled})});
+        stack.nav().command(&r,NavCommand::First);stack.nav().begin_edit(EditKind::Search);
+        stack.push(Page::Scores);assert!(stack.nav().active().is_none());assert_eq!(stack.nav().mode(),InputMode::Normal);
+        stack.pop();assert_eq!(stack.nav().active().unwrap().item,NavId::fixed("song"));assert_eq!(stack.nav().mode(),InputMode::Normal);assert!(stack.nav().visible());
+    }
     #[test]
     fn history_path_is_restored(){
         let mut stack=PageStack::default();

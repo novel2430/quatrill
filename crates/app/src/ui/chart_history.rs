@@ -2,7 +2,7 @@
 use egui_sdl3::egui::{self,RichText,Vec2};
 use std::collections::{BTreeSet,HashSet};
 use crate::scores::{HistoryRecord,Store,rate_key};
-use super::{scores::{Action,playable,replay_button,theme_metric},theme::Theme,preview::ResultArt};
+use super::{scores::{Action,playable,replay_button,theme_metric},theme::Theme,preview::ResultArt,history_nav as hn,navigation::{controller::*,menu as nm}};
 
 // Match the history header to actual virtualized row geometry (including scrollbar).
 #[derive(Clone,Copy)]
@@ -38,18 +38,19 @@ fn history_header(ui:&egui::Ui,t:&Theme,rect:egui::Rect,c:Columns){
 pub struct Screen {
     id:String, rows:Vec<HistoryRecord>, rate:Option<i64>,
     rates:Vec<i64>, error:Option<String>, art:Option<ResultArt>,
+    scroll:f32,viewport:usize,
 }
 impl Screen {
     pub fn new(id:String,rate:f64,db:Option<&Store>,art:Option<ResultArt>)->Self{
         let result=db.ok_or_else(||"Score database unavailable".to_string()).and_then(|db|db.chart_history(&id));
         let (rows,error)=match result{Ok(r)=>(r,None),Err(e)=>(vec![],Some(e))};
         let rates=rows.iter().map(|r|r.rate_key).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>();
-        Self{id,rows,rate:Some(rate_key(rate)),rates,error,art}
+        Self{id,rows,rate:Some(rate_key(rate)),rates,error,art,scroll:0.0,viewport:1}
     }
     pub fn reload(&mut self,db:Option<&Store>){
-        let rate=self.rate;let art=self.art.take();let mut fresh=Self::new(self.id.clone(),1.0,db,art);fresh.rate=rate;*self=fresh;
+        let rate=self.rate;let art=self.art.take();let mut fresh=Self::new(self.id.clone(),1.0,db,art);fresh.rate=rate;fresh.scroll=self.scroll;fresh.viewport=self.viewport;*self=fresh;
     }
-    pub fn draw(&mut self,root:&mut egui::Ui,t:&Theme,available:&HashSet<String>)->Option<Action>{
+    pub fn draw(&mut self,root:&mut egui::Ui,t:&Theme,available:&HashSet<String>,nav:&mut hn::HistoryMenu,frame:&mut NavFrame)->Option<Action>{
         let mut action=None;
         if let Some(art)=self.art.as_mut(){
             art.poll(root.ctx());
@@ -106,17 +107,20 @@ impl Screen {
             if let Some(e)=&self.error{ui.colored_label(t.danger,e);}
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui|{
-                ui.selectable_value(&mut self.rate,None,"All rates");
-                for &key in &self.rates{ui.selectable_value(&mut self.rate,Some(key),format!("{:.2}x",key as f64/1000.0));}
+                nav.row(nm::FILTERS);
+                let response=ui.selectable_label(self.rate.is_none(),"All rates");nav.track(frame,ui,t,nm::FILTERS,hn::rate_id(None),TargetKind::Button,Action::Rate(None),&response,false);
+                for &key in &self.rates{let response=ui.selectable_label(self.rate==Some(key),format!("{:.2}x",key as f64/1000.0));nav.track(frame,ui,t,nm::FILTERS,hn::rate_id(Some(key)),TargetKind::Button,Action::Rate(Some(key)),&response,false);}
                 if let Some(key)=self.rate.filter(|key|!self.rates.contains(key)){ui.label(format!("{:.2}x (no records)",key as f64/1000.0));}
             });
-            if self.rate!=rate{ui.ctx().request_repaint();}
             if visible.is_empty(){ui.label("No records for this rate.");return;}
             ui.add_space(8.0);
             let (header_rect,_)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(1.0),26.0),egui::Sense::hover());
             let mut anchors=None;
             let old=ui.spacing().item_spacing.y;ui.spacing_mut().item_spacing.y=0.0;
-            let output=egui::ScrollArea::vertical().id_salt(("chart-history",&self.id,rate)).auto_shrink([false,false]).content_margin(egui::Margin::ZERO).show_rows(ui,54.0,visible.len(),|ui,range|{
+            let viewport=ui.available_height().max(1.0);self.viewport=(viewport/54.0).floor().max(1.0) as usize;
+            let mut area=egui::ScrollArea::vertical().id_salt(("chart-history",&self.id,rate)).auto_shrink([false,false]).content_margin(egui::Margin::ZERO);
+            if nav.reveal{if let Some(f)=frame.active().filter(|f|f.group==nm::LIST){area=area.vertical_scroll_offset(nm::reveal_offset(self.scroll,f.slot.row,visible.len(),54.0,viewport));}}
+            let output=area.show_rows(ui,54.0,visible.len(),|ui,range|{
                 for pos in range{
                     let r=visible[pos];let (rect,alloc)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(1.0),54.0),egui::Sense::hover());
                     let right=(rect.right()-38.0).max(rect.left()+1.0);
@@ -133,12 +137,22 @@ impl Screen {
                     p.with_clip_rect(metric_clip(rect,c,c.wife3)).text(egui::pos2(c.wife3,y),egui::Align2::CENTER_CENTER,format!("{:.2}%",r.accuracy),egui::FontId::proportional(14.0),if best.is_some_and(|b|b.id==r.id){t.accent}else{t.text});
                     p.with_clip_rect(metric_clip(rect,c,c.combo)).text(egui::pos2(c.combo,y),egui::Align2::CENTER_CENTER,r.combo.to_string(),egui::FontId::proportional(14.0),t.text);
                     if pos>0{let y=rect.top()+0.5;p.line_segment([egui::pos2(rect.left(),y),egui::pos2(rect.right(),y)],egui::Stroke::new(1.0_f32,t.border));}
-                    if replay_button(ui,t,egui::Rect::from_min_size(egui::pos2(right+2.0,y-17.0),Vec2::new(34.0,34.0)),alloc.id.with("replay"),playable(r,available)){action=Some(Action::Replay(r.id,r.chart_id.clone(),r.rate));}
-                    else if resp.clicked(){action=Some(Action::Details(r.id));}
+                    let replay_rect=egui::Rect::from_min_size(egui::pos2(right+2.0,y-17.0),Vec2::new(34.0,34.0));
+                    if replay_button(ui,t,replay_rect,alloc.id.with("replay"),playable(r,available)){nav.click(hn::replay_id(r),Action::Replay(r.id,r.chart_id.clone(),r.rate));}
+                    else if resp.clicked(){nav.click(hn::body_id(r,false),Action::Details(r.id));}
+                    hn::paint_row(ui,t,frame,r,false,body,Some(replay_rect));
                 }
-            });ui.spacing_mut().item_spacing.y=old;
+            });self.scroll=output.state.offset.y;ui.spacing_mut().item_spacing.y=old;
             history_header(ui,t,header_rect,anchors.unwrap_or_else(||columns(output.inner_rect)));
-        });action
+        });
+        let visible:Vec<_>=self.rows.iter().filter(|r|self.rate.is_none_or(|k|r.rate_key==k)).collect();
+        let rows=hn::Rows{records:&visible,songs:false,available,viewport:self.viewport};
+        match hn::action(nav.finish(frame,nm::LIST,None,Some(&rows))){
+            Some(Action::Rate(rate))=>{self.rate=rate;self.scroll=0.0;root.ctx().request_repaint();if let Some(r)=self.rows.iter().find(|r|rate.is_none_or(|k|r.rate_key==k)){nav.outcome(ActionOutcome{page:(),focus:FocusTransition::Item(hn::body_id(r,false))});}},
+            other=>action=other,
+        }
+        if nav.reveal||nav.transition.is_some(){root.ctx().request_repaint();}
+        action
     }
 }
 

@@ -4,6 +4,7 @@ use quatrill_content::LoadedChart;
 use quatrill_core::judgment::Judgment;
 use quatrill_media::{Audio, Command};
 use serde::{Deserialize, Serialize};
+use super::{session_nav::{SessionNav,Action as SA},navigation::controller::TargetKind};
 use crate::{feedback::{Mode,Sound,VISUAL_REFERENCE,visual_gain},game::Game, render::{Settings, Style}, ticks_ns};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,6 +90,7 @@ impl Options {
 pub fn beat_color_index(row:i32)->usize {let r=row.rem_euclid(48);if r==0{0}else if r%24==0{1}else if r%16==0{2}else if r%12==0{3}else{4}}
 
 /// Consistent editable value and Reset; narrow panels wrap the label first.
+#[allow(dead_code)]
 pub fn offset_control(ui:&mut egui::Ui,label:&str,value:&mut f64,help:&str)->bool{
     let mut focused=false;
     let wide=ui.available_width()>=300.0;
@@ -106,50 +108,54 @@ pub fn offset_control(ui:&mut egui::Ui,label:&str,value:&mut f64,help:&str)->boo
 }
 
 /// Settings owns the Calibrate navigation action; timing controls share a row geometry.
-pub fn timing_ui(ui:&mut egui::Ui,o:&mut Options)->bool{
-    let _=ui.push_id("global-offset",|ui|offset_control(ui,"Global Offset",&mut o.offset_ms,"Real-time ms; positive advances judgment and notes relative to audio."));
-    let _=ui.push_id("visual-offset",|ui|offset_control(ui,"Visual Offset",&mut o.visual_offset_ms,"Real-time ms; positive advances only note rendering."));
-    ui.add_space(6.0);
-    ui.horizontal_wrapped(|ui|{let start=ui.button("Calibrate").clicked();ui.small("Calibrate audio and visual timing.");start}).inner
+pub fn timing_ui(ui:&mut egui::Ui,o:&mut Options,nav:&mut super::settings_nav::SettingsNav,frame:&super::navigation::controller::NavFrame,t:&super::theme::Theme)->bool{
+    use super::settings_nav as n;
+    nav.row(n::TIMING);ui.push_id("global-offset",|ui|nav.offset(frame,ui,t,n::id("global-offset"),"Global Offset",&mut o.offset_ms,n::id("global-reset")));
+    nav.row(n::TIMING);ui.push_id("visual-offset",|ui|nav.offset(frame,ui,t,n::id("visual-offset"),"Visual Offset",&mut o.visual_offset_ms,n::id("visual-reset")));
+    ui.add_space(6.0);nav.row(n::TIMING);
+    ui.horizontal_wrapped(|ui|{let r=ui.button("Calibrate");let start=nav.button(frame,ui,t,n::TIMING,n::id("calibrate"),r);ui.small("Calibrate audio and visual timing.");start}).inner
 }
 
-pub fn options_ui(ui:&mut egui::Ui,o:&mut Options,key_draft:&mut [String;4],notice:&mut String){
-    ui.horizontal_wrapped(|ui|{ui.label("Notes");for (v,n) in [(Style::Arrow,"Arrow"),(Style::Circle,"Circle"),(Style::Block,"Block")]{ui.selectable_value(&mut o.style,v,n);}});
-    ui.horizontal_wrapped(|ui|{ui.label("Coloring");ui.selectable_value(&mut o.coloring,Coloring::Lane,"Lane");ui.selectable_value(&mut o.coloring,Coloring::Beat,"Beat");});
-    ui.horizontal_wrapped(|ui|{match o.coloring{Coloring::Lane=>{for (i,c) in o.lane_colors.iter_mut().enumerate(){ui.label(format!("{}",i+1));ui.color_edit_button_srgb(c);}},Coloring::Beat=>{for (n,c) in ["4th","8th","12th","16th","Other"].iter().zip(&mut o.beat_colors){ui.label(*n);ui.color_edit_button_srgb(c);}}}});
-    ui.horizontal(|ui|{ui.label("HUD");ui.selectable_value(&mut o.hud,Hud::Standard,"Standard");ui.selectable_value(&mut o.hud,Hud::Minimal,"Minimal");});
-    ui.add(egui::Slider::new(&mut o.width,0.25..=0.55).text("NoteField width"));
-    ui.add(egui::Slider::new(&mut o.opacity,0.0..=1.0).text("NoteField opacity"));
-    ui.checkbox(&mut o.reverse,"Reverse (downscroll)");
-    ui.horizontal(|ui|{ui.selectable_value(&mut o.xmod,false,"C-Mod");ui.selectable_value(&mut o.xmod,true,"X-Mod");});
-    if o.xmod{ui.add(egui::Slider::new(&mut o.x_multiplier,0.25..=10.0).text("X multiplier"));}else{ui.add(egui::Slider::new(&mut o.speed,150.0..=1200.0).text("C-Mod"));}
+pub fn options_ui(ui:&mut egui::Ui,o:&mut Options,key_draft:&mut [String;4],notice:&mut String,nav:&mut super::settings_nav::SettingsNav,frame:&super::navigation::controller::NavFrame,t:&super::theme::Theme){
+    use super::settings_nav as n;
+    macro_rules! select{($ui:expr,$g:expr,$id:expr,$selected:expr,$label:expr)=>{{let r=$ui.selectable_label($selected,$label);nav.button(frame,$ui,t,$g,$id,r)}};}
+    macro_rules! button{($ui:expr,$g:expr,$id:expr,$label:expr)=>{{let r=$ui.button($label);nav.button(frame,$ui,t,$g,n::id($id),r)}};}
+    macro_rules! toggle{($g:expr,$id:expr,$v:expr,$label:expr)=>{{nav.row($g);let mut v=$v;let r=ui.checkbox(&mut v,$label);if nav.button(frame,ui,t,$g,n::id($id),r){$v=!$v;}}};}
+    macro_rules! slider{($g:expr,$id:expr,$label:expr,$v:expr,$lo:expr,$hi:expr,$step:expr,$enabled:expr)=>{{nav.row($g);nav.slider(frame,ui,t,$g,n::id($id),$label,&mut $v,$lo,$hi,$step,$enabled);}};}
+    nav.row(n::FIELD);ui.horizontal_wrapped(|ui|{ui.label("Notes");for (i,(v,label)) in [(Style::Arrow,"Arrow"),(Style::Circle,"Circle"),(Style::Block,"Block")].into_iter().enumerate(){if select!(ui,n::FIELD,n::indexed("style",i),o.style==v,label){o.style=v;}}});
+    nav.row(n::FIELD);ui.horizontal_wrapped(|ui|{ui.label("Coloring");for (i,(v,label)) in [(Coloring::Lane,"Lane"),(Coloring::Beat,"Beat")].into_iter().enumerate(){if select!(ui,n::FIELD,n::indexed("coloring",i),o.coloring==v,label){o.coloring=v;}}});
+    nav.row(n::FIELD);ui.horizontal_wrapped(|ui|{match o.coloring{Coloring::Lane=>{for (i,c) in o.lane_colors.iter_mut().enumerate(){ui.label(format!("{}",i+1));nav.color(frame,ui,t,n::indexed("lane-color",i),&format!("Lane {} color",i+1),c);}},Coloring::Beat=>{for (i,(label,c)) in ["4th","8th","12th","16th","Other"].iter().zip(&mut o.beat_colors).enumerate(){ui.label(*label);nav.color(frame,ui,t,n::indexed("beat-color",i),&format!("{label} color"),c);}}}});
+    nav.row(n::FIELD);ui.horizontal(|ui|{ui.label("HUD");for (i,(v,label)) in [(Hud::Standard,"Standard"),(Hud::Minimal,"Minimal")].into_iter().enumerate(){if select!(ui,n::FIELD,n::indexed("hud",i),o.hud==v,label){o.hud=v;}}});
+    slider!(n::FIELD,"width","NoteField width",o.width,0.25,0.55,0.01,true);
+    slider!(n::FIELD,"opacity","NoteField opacity",o.opacity,0.0,1.0,0.01,true);
+    toggle!(n::FIELD,"reverse",o.reverse,"Reverse (downscroll)");
+    nav.row(n::FIELD);ui.horizontal(|ui|{if select!(ui,n::FIELD,n::id("cmod"),!o.xmod,"C-Mod"){o.xmod=false;}if select!(ui,n::FIELD,n::id("xmod"),o.xmod,"X-Mod"){o.xmod=true;}});
+    if o.xmod{slider!(n::FIELD,"x-speed","X multiplier",o.x_multiplier,0.25,10.0,0.05,true);}else{slider!(n::FIELD,"c-speed","C-Mod",o.speed,150.0,1200.0,10.0,true);}
     ui.label("Lane keys (SDL physical key names; e.g. D, F, J, K, Left, Space)");
-    ui.horizontal_wrapped(|ui|{for (i,k) in key_draft.iter_mut().enumerate(){ui.label(format!("{}",i+1));ui.add(egui::TextEdit::singleline(k).desired_width(85.0));}});
-    ui.horizontal(|ui|{if ui.button("Apply keys").clicked(){let mut next=o.clone();next.keys=key_draft.clone();match next.bindings(){Ok(_)=>{o.keys=next.keys;*notice="Lane keys updated".into();},Err(e)=>*notice=e}}if ui.button("Reset gameplay defaults").clicked(){o.reset_gameplay();*key_draft=o.keys.clone();*notice="Gameplay defaults restored (timing preserved)".into();}});
+    nav.row(n::KEYS);ui.horizontal_wrapped(|ui|{for (i,k) in key_draft.iter_mut().enumerate(){ui.label(format!("{}",i+1));nav.text(frame,ui,t,n::KEYS,n::indexed("lane-key",i),&format!("Lane {} key",i+1),k,85.0);}});
+    nav.row(n::KEYS);ui.horizontal(|ui|{if button!(ui,n::KEYS,"apply-keys","Apply keys"){let mut next=o.clone();next.keys=key_draft.clone();match next.bindings(){Ok(_)=>{o.keys=next.keys;*notice="Lane keys updated".into();},Err(e)=>*notice=e}}if button!(ui,n::KEYS,"reset-gameplay","Reset gameplay defaults"){o.reset_gameplay();*key_draft=o.keys.clone();*notice="Gameplay defaults restored (timing preserved)".into();}});
     ui.small("Esc, F1, F2 and F3 are reserved. Music rate and autoplay are selected before play.");
     ui.separator();ui.label("Hit feedback");
-    ui.add(egui::Slider::new(&mut o.visual_intensity,0.0..=1.0).text("Visual intensity"));
-    ui.horizontal_wrapped(|ui|{ui.label("Hit sound");for (v,n) in [(Sound::Off,"Off"),(Sound::Percussive,"Percussive")]{ui.selectable_value(&mut o.hit_sound,v,n);}});
-    ui.add_enabled(o.hit_sound!=Sound::Off,egui::Slider::new(&mut o.hit_volume,0.0..=1.0).text("Hit sound volume"));
-    ui.checkbox(&mut o.dynamic_feedback,"Dynamic hit feedback (experimental)");
+    slider!(n::FEEDBACK,"visual-intensity","Visual intensity",o.visual_intensity,0.0,1.0,0.01,true);
+    nav.row(n::FEEDBACK);ui.horizontal_wrapped(|ui|{ui.label("Hit sound");for (i,(v,label)) in [(Sound::Off,"Off"),(Sound::Percussive,"Percussive")].into_iter().enumerate(){if select!(ui,n::FEEDBACK,n::indexed("hit-sound",i),o.hit_sound==v,label){o.hit_sound=v;}}});
+    let sound_enabled=o.hit_sound!=Sound::Off;slider!(n::FEEDBACK,"hit-volume","Hit sound volume",o.hit_volume,0.0,1.0,0.01,sound_enabled);
+    toggle!(n::FEEDBACK,"dynamic-feedback",o.dynamic_feedback,"Dynamic hit feedback (experimental)");
     ui.separator();ui.label("Background / Video");
-    ui.add(egui::Slider::new(&mut o.background_brightness,0.0..=1.0).text("Background brightness"));
-    ui.checkbox(&mut o.background_video,"Background video");
+    slider!(n::BACKGROUND,"brightness","Background brightness",o.background_brightness,0.0,1.0,0.01,true);
+    toggle!(n::BACKGROUND,"background-video",o.background_video,"Background video");
     ui.small("0 brightness disables background media. Video is always muted.");
     ui.separator();ui.label("Audio / display");
-    ui.add(egui::Slider::new(&mut o.music_volume,0.0..=1.0).text("Music volume"));
-    ui.horizontal_wrapped(|ui| {
+    slider!(n::AUDIO,"music-volume","Music volume",o.music_volume,0.0,1.0,0.01,true);
+    nav.row(n::AUDIO);ui.horizontal_wrapped(|ui|{
         ui.label("Present mode");
-        if ui.selectable_label(o.vsync&&o.fps_limit==0,"VSync").clicked(){o.vsync=true;o.fps_limit=0;}
-        if ui.selectable_label(!o.vsync&&o.fps_limit>0,"Fixed FPS").clicked(){o.vsync=false;if o.fps_limit==0{o.fps_limit=120;}}
-        if ui.selectable_label(!o.vsync&&o.fps_limit==0,"Unlimited").clicked(){o.vsync=false;o.fps_limit=0;}
+        if select!(ui,n::AUDIO,n::id("vsync"),o.vsync&&o.fps_limit==0,"VSync"){o.vsync=true;o.fps_limit=0;}
+        if select!(ui,n::AUDIO,n::id("fixed-fps"),!o.vsync&&o.fps_limit>0,"Fixed FPS"){o.vsync=false;if o.fps_limit==0{o.fps_limit=120;}}
+        if select!(ui,n::AUDIO,n::id("unlimited"),!o.vsync&&o.fps_limit==0,"Unlimited"){o.vsync=false;o.fps_limit=0;}
     });
-    if !o.vsync&&o.fps_limit>0 {
-        ui.add(egui::Slider::new(&mut o.fps_limit,1..=1000).text("Gameplay FPS cap"));
-        ui.horizontal_wrapped(|ui|{for fps in [60,120,144,240]{if ui.button(fps.to_string()).clicked(){o.fps_limit=fps;}}});
-    }else if o.vsync&&o.fps_limit>0 {
-        ui.small(format!("Legacy combined mode: VSync + {} FPS cap. Select a mode above to change it.",o.fps_limit));
-    }
+    if !o.vsync&&o.fps_limit>0{
+        nav.row(n::AUDIO);nav.fps(frame,ui,t,n::id("fps-cap"),&mut o.fps_limit);
+        nav.row(n::AUDIO);ui.horizontal_wrapped(|ui|{for fps in [60,120,144,240]{let r=ui.button(fps.to_string());if nav.button(frame,ui,t,n::AUDIO,n::indexed("fps-preset",fps as usize),r){o.fps_limit=fps;}}});
+    }else if o.vsync&&o.fps_limit>0{ui.small(format!("Legacy combined mode: VSync + {} FPS cap. Select a mode above to change it.",o.fps_limit));}
     let key=crate::performance::shortcut(&o.bindings().unwrap_or([Scancode::D,Scancode::F,Scancode::J,Scancode::K]));
     ui.small(format!("{key:?}: toggle performance overlay during play (off by default)."));
 }
@@ -236,7 +242,7 @@ pub fn viewing_rate(recorded:f64,speed:f64)->Option<f64>{
     let rate=recorded*speed;
     (speed.is_finite()&&speed>0.0&&(0.5..=2.0).contains(&rate)).then_some(rate)
 }
-fn replay_dock(ctx:&egui::Context,j:&Game<'_>,rate:f64,seconds:f64,transport:Transport,t:&super::theme::Theme,controls:&mut ReplayControls,actions:&mut Actions,library:bool)->f32{
+fn replay_dock(ctx:&egui::Context,j:&Game<'_>,rate:f64,seconds:f64,transport:Transport,t:&super::theme::Theme,controls:&mut ReplayControls,actions:&mut Actions,library:bool,nav:&mut SessionNav)->f32{
     let source=(seconds-j.chart_seconds(0.0)).clamp(j.start,j.end);
     let enabled=transport.can_seek()&&!j.restart_pending;
     let mut root=egui::Ui::new(ctx.clone(),egui::Id::new("replay-dock-root"),egui::UiBuilder::new().layer_id(egui::LayerId::background()).max_rect(ctx.content_rect()));
@@ -249,7 +255,7 @@ fn replay_dock(ctx:&egui::Context,j:&Game<'_>,rate:f64,seconds:f64,transport:Tra
             if let Some(font)=ui.style_mut().text_styles.get_mut(&style){font.size=12.0;}
         }
         if !enabled{controls.clear_draft();}
-        let mut target=controls.draft.unwrap_or(source);
+        let mut target=nav.timeline().or(controls.draft).unwrap_or(source);
         let width=ui.available_width().max(1.0);
         let response=ui.scope(|ui|{
             ui.spacing_mut().slider_width=width;
@@ -266,33 +272,36 @@ fn replay_dock(ctx:&egui::Context,j:&Game<'_>,rate:f64,seconds:f64,transport:Tra
             }
             ui.add_enabled(enabled,egui::Slider::new(&mut target,j.start..=j.end).show_value(false))
         }).inner;
+        nav.row();nav.track(ui,t,SA::Timeline,TargetKind::Slider,&response);
         // Preview while dragging; commit only once on release (or a keyboard edit).
-        if enabled {
+        if enabled&&nav.timeline().is_none() {
             if response.is_pointer_button_down_on(){controls.draft=Some(target);}
             else if controls.draft.take().is_some()||response.changed(){actions.seek=Some(target);}
         }
         ui.horizontal_wrapped(|ui|{
-            actions.toggle=ui.add_enabled(enabled,egui::Button::new(if transport==Transport::Paused{"Play (F3)"}else{"Pause (F3)"})).on_hover_text("Space / F3 · Play or pause").clicked();
-            if ui.add_enabled(enabled,egui::Button::new("-5s")).on_hover_text("Left · Seek backward").clicked(){actions.seek=Some(source-5.0);}
-            if ui.add_enabled(enabled,egui::Button::new("+5s")).on_hover_text("Right · Seek forward").clicked(){actions.seek=Some(source+5.0);}
-            actions.retry=ui.add_enabled(!matches!(transport,Transport::Seeking{..}|Transport::Restarting{..}),egui::Button::new("Restart (F2)")).clicked();
-            ui.add_enabled_ui(enabled,|ui|{
-                egui::ComboBox::from_id_salt("replay-speed").width(82.0).selected_text(format!("View {:.2}x",controls.speed)).show_ui(ui,|ui|{
+            nav.row();
+            for (legal,label,action) in [(enabled,if transport==Transport::Paused{"Play (F3)"}else{"Pause (F3)"},SA::Toggle),(enabled,"-5s",SA::Back5),(enabled,"+5s",SA::Forward5),(!matches!(transport,Transport::Seeking{..}|Transport::Restarting{..}),"Restart (F2)",SA::Retry)]{
+                let response=ui.add_enabled(legal,egui::Button::new(label));nav.track(ui,t,action,TargetKind::Button,&response);
+            }
+            let speed_response=ui.add_enabled_ui(enabled,|ui|{
+                egui::ComboBox::from_id_salt("replay-speed").width(82.0).selected_text(format!("View {:.2}x",nav.speed().unwrap_or(controls.speed))).show_ui(ui,|ui|{
                     for speed in [0.5,0.75,1.0,1.25,1.5,2.0]{
                         if ui.add_enabled(viewing_rate(rate,speed).is_some(),egui::Button::new(format!("{speed:.2}x")).selected(controls.speed==speed)).clicked(){actions.replay_speed=Some(speed);ui.close();}
                     }
-                });
-            });
-            actions.exit=ui.button(if library{"Back (Esc)"}else{"Quit (Esc)"}).clicked();
+                })
+            }).inner;
+            nav.set_native_popup(speed_response.inner.is_some());
+            nav.track(ui,t,SA::Speed,TargetKind::Slider,&speed_response.response);
+            let response=ui.button(if library{"Back (Esc)"}else{"Quit (Esc)"});nav.track(ui,t,SA::Exit,TargetKind::Button,&response);
             let state=match transport{Transport::Running=>"Playing",Transport::Paused=>"Paused",Transport::Seeking{..}=>"Seeking…",Transport::Restarting{..}=>"Restarting…",Transport::Pausing=>"Pausing…",_=>"Resuming…"};
             ui.label(egui::RichText::new(format!("{} / {}",clock_text(target),clock_text(j.end))).strong());
             ui.label(egui::RichText::new("REPLAY · UNRANKED").strong().color(t.accent));
-            ui.small(format!("{state} · Recorded {rate:.2}x"));
+            ui.small(format!("{state} · Recorded {rate:.2}x"));nav.indicator(ui);
         });
     }).response.rect.top()
 }
-pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,msd:Option<f32>,seconds:f64,transport:Transport,library:bool,overlay_key:Scancode,t:&super::theme::Theme,replay_controls:&mut ReplayControls)->Actions {
-    let mut actions=Actions::default();let r=ctx.content_rect();
+pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,msd:Option<f32>,seconds:f64,transport:Transport,library:bool,overlay_key:Scancode,t:&super::theme::Theme,replay_controls:&mut ReplayControls,nav:&mut SessionNav)->Actions {
+    let mut actions=Actions::default();nav.begin();let r=ctx.content_rect();
     let p=ctx.layer_painter(egui::LayerId::new(egui::Order::Background,egui::Id::new("gameplay-hud")));
     let fg=Color32::from_rgb(225,232,239);let muted=Color32::from_rgb(163,179,194);
     let margin=(r.width()*0.025).clamp(8.0,24.0);let x=r.left()+margin;let right=r.right()-margin;
@@ -342,7 +351,7 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,ms
     let count=if o.hud==Hud::Standard{4}else{3};
     let stack_height=offsets[count-1]+heights[count-1];
     let top_limit=y+if o.hud==Hud::Standard {52.0}else{12.0};
-    let dock_top=if j.replaying(){Some(replay_dock(ctx,j,rate,seconds,transport,t,replay_controls,&mut actions,library))}else{None};
+    let dock_top=if j.replaying(){Some(replay_dock(ctx,j,rate,seconds,transport,t,replay_controls,&mut actions,library,nav))}else{None};
     let bottom_limit=dock_top.map_or(bottom-36.0,|top|top-8.0);
     let top_y=feedback_stack_top(receptor_y,receptor_gap,stack_height,o.reverse,top_limit,bottom_limit);
     for (i,(galley,color,visible)) in rows.into_iter().take(count).enumerate(){
@@ -351,7 +360,7 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,ms
             p.galley(Pos2::new(snap_pixel(origin.x,scale),snap_pixel(origin.y,scale)),galley,color);
         }
     }
-    if j.replaying(){return actions;}
+    if j.replaying(){nav.finish(ctx,&mut actions,(seconds-j.chart_seconds(0.0)).clamp(j.start,j.end),j.start,j.end,rate,replay_controls.speed,transport.can_seek()&&!j.restart_pending);return actions;}
     let bar=Rect::from_min_size(Pos2::new(x,bottom-4.0),Vec2::new((right-x).max(0.0),3.0));
     p.rect_filled(bar,0.0,Color32::from_rgb(60,72,86));
     let fill=Rect::from_min_size(bar.min,Vec2::new(bar.width()*progress(seconds,j.chart_seconds(0.0),j.chart_seconds(j.end)),3.0));p.rect_filled(fill,0.0,Color32::from_rgb(143,184,204));
@@ -360,9 +369,11 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,ms
         let title=match transport{Transport::Pausing=>"Pausing…",Transport::Paused=>"Paused",Transport::Countdown{..}=>"Get ready",Transport::Resuming=>"Resuming…",Transport::Restarting{..}=>"Restarting…",_=>""};
         egui::Window::new(title).id(egui::Id::new("r03-pause")).anchor(Align2::CENTER_CENTER,[0.0,0.0]).collapsible(false).resizable(false).show(ctx,|ui|{
             if let Some(n)=transport.countdown(ticks_ns()){ui.heading(n.to_string());ui.label("Press F3 to cancel");}
-            ui.horizontal(|ui|{if transport==Transport::Paused{actions.toggle=ui.button("Resume (F3)").clicked();}else if matches!(transport,Transport::Countdown{..}){actions.toggle=ui.button("Cancel").clicked();}actions.retry=ui.button("Retry (F2)").clicked();actions.exit=ui.button(if library{"Back"}else{"Quit"}).clicked();});
+            ui.horizontal(|ui|{nav.row();if transport==Transport::Paused||matches!(transport,Transport::Countdown{..}){let response=ui.button(if transport==Transport::Paused{"Resume (F3)"}else{"Cancel"});nav.track(ui,t,SA::Toggle,TargetKind::Button,&response);}let response=ui.button("Retry (F2)");nav.track(ui,t,SA::Retry,TargetKind::Button,&response);let response=ui.button(if library{"Back"}else{"Quit"});nav.track(ui,t,SA::Exit,TargetKind::Button,&response);});
+            ui.horizontal_wrapped(|ui|nav.indicator(ui));
         });
     }
+    nav.finish(ctx,&mut actions,0.0,0.0,0.0,rate,1.0,false);
     actions
 }
 

@@ -4,7 +4,7 @@
 
 A lightweight, low-latency 4K rhythm game written in Rust, focused on precise timing, responsive hit feedback, and keyboard-first interaction. Linux first; reads Etterna-compatible SM/SSC charts.
 
-**Status:** P2-R01 Pack Library implementation (local acceptance pending). Phase 1 Engine Prototype (v0.1.0 milestone); real gameplay, Wife3, MinaCalc v527, C/X scroll and unranked autoplay are implemented. The local 50-file regression run passed all seven checks. Full Etterna parity, long-run audio, formal UI and other release checks remain pending. Reference repositories are not build dependencies.
+**Status:** Phase 3 R04 navigation integration (final local regression pending). Library, gameplay, score history, Replay, calibration and structured keyboard navigation are implemented. Release/performance validation and full Etterna parity remain pending. Reference repositories are not build dependencies.
 
 Quick start (after setup):
 
@@ -13,7 +13,7 @@ cargo run --release -p quatrill-app -- --simfile /path/to/chart.sm --chart 0 --b
 ```
 
 Executable: `target/release/quatrill`. Headless diagnostic: `target/release/chartcheck`.
-Planned XDG paths: `~/.config/quatrill/`, `~/.local/share/quatrill/`, `~/.cache/quatrill/` (library cache implemented; persistent settings pending).
+Default XDG paths: `~/.config/quatrill/`, `~/.local/share/quatrill/`, `~/.cache/quatrill/` (preferences, scores and library cache).
 
 ## P2-R01 — Local library (headless)
 
@@ -175,8 +175,8 @@ cargo run --release -p quatrill-app -- --songs "$HOME/Games/etterna/Songs"
 ```
 
 The previous Library database is reused; `--songs` is repeatable and `--library-db`
-selects a different cache. Roots can also be configured in Settings. Use j/k to browse,
-h/l to switch chart, / to search, Enter to play, Esc to return from gameplay.
+selects a different cache. Roots can also be configured in Settings. Current keyboard
+navigation is documented in the P3-R04 section below.
 Settings offers eight square-geometry QDS themes and user TOML themes, with live switching.
 Copy `assets/themes/example.toml` into `${XDG_CONFIG_HOME:-$HOME/.config}/quatrill/themes/`
 and reload themes. For Japanese/Chinese glyph fallback on Debian, optionally install
@@ -214,3 +214,43 @@ Settings → Audio / timing / display offers VSync, Fixed FPS and Unlimited. For
 60 Hz display, try Fixed 120 FPS and compare with VSync; the original VSync default
 is unchanged until local acceptance. Explicit FPS caps now use absolute-deadline
 pacing. See `reports/P2/R09/report.md` and `tools/phase2-r09-check.sh`.
+
+
+## P3-R04 — Navigation and Vim keymap
+
+The mouse remains supported. Keyboard navigation uses a single logical cursor within
+an explicitly declared group; the Standard and optional Vim keymaps share that cursor.
+Use Settings → Keyboard Navigation to enable/disable Vim and the mode indicator.
+
+| Action | Standard | Vim |
+| --- | --- | --- |
+| Move in current group | Arrows | h/j/k/l |
+| Cycle groups | Tab / Shift+Tab | same |
+| First / last target | Home / End | gg / G |
+| Half page (lists / Results body) | PageUp / PageDown | Ctrl+u / Ctrl+d |
+| Activate / confirm | Enter | same |
+| Cancel edit / back | Escape | same |
+| Search (Library / Scores) | Ctrl+f | / |
+| Help | F1 | ? |
+
+Left/right stay in the current declared row; up/down go to the first enabled
+item in the adjacent nonempty row. Score tables preserve the action column.
+Lists are virtualized and reveal the selected row. Group and page focus are
+remembered. Library Songs preserves left/right difficulty switching.
+Confirm a pack to enter Songs; confirm a song to focus Play; confirm Play to start.
+Search updates live, and Enter focuses the first result (or stays at Search if
+empty). Escape leaves the search text intact. Vim f/r toggle favorite / choose a
+random song; +/− adjust music rate. Keyboard editing suppresses normal navigation.
+
+In active gameplay and running calibration, lane input is exclusive. F2/F3 retain
+retry/pause/resume in the gameplay session, except when a Replay editor or modal
+owns input. Replay arrows navigate the dock; select the −5s/+5s buttons to seek,
+or edit the timeline with Enter, left/right and Enter/Escape to commit/cancel.
+Space toggles replay playback in Normal. F1/? help is a menu function, not a
+new gameplay shortcut.
+
+```sh
+bash tools/phase3-r04-check.sh /tmp/quatrill-r04-check
+```
+
+See [R04 specification](reports/P3/R04/spec.md) and [final regression checklist](reports/P3/R04/round5.md).

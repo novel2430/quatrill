@@ -67,30 +67,38 @@ fn set_vsync(g:&mut EguiCanvas,on:bool) -> Result<(),String> {
     if ok { Ok(()) } else { Err(sdl3::get_error().to_string()) }
 }
 
-struct Input { performance:bool, lanes: LaneState, ui_mode: bool, last_age_ms: Option<f64>, quit: bool, back:bool, library_session:bool, restarted:bool, toggle_pause:bool, production:bool, focused:bool, keys:[Scancode;4], transport:Transport }
-impl Default for Input {fn default()->Self{Self{performance:false,lanes:LaneState::default(),ui_mode:false,last_age_ms:None,quit:false,back:false,library_session:false,restarted:false,toggle_pause:false,production:false,focused:true,keys:[Scancode::D,Scancode::F,Scancode::J,Scancode::K],transport:Transport::Running}}}
+struct Input { performance:bool, lanes: LaneState, ui_mode: bool, last_age_ms: Option<f64>, quit: bool, back:bool, library_session:bool, restarted:bool, toggle_pause:bool, production:bool, focused:bool, keys:[Scancode;4], transport:Transport, nav:ui::session_nav::SessionNav }
+impl Default for Input {fn default()->Self{Self{performance:false,lanes:LaneState::default(),ui_mode:false,last_age_ms:None,quit:false,back:false,library_session:false,restarted:false,toggle_pause:false,production:false,focused:true,keys:[Scancode::D,Scancode::F,Scancode::J,Scancode::K],transport:Transport::Running,nav:Default::default()}}}
 impl Input {
     fn event(&mut self, e: Event, g:&mut EguiCanvas, m:&mut Metrics, capture:bool, audio: Option<&Audio>, mut game:Option<&mut game::Game<'_>>) {
         let received=ticks_ns();
+        self.nav.sync(self.production,game.as_deref(),self.transport);
         match &e {
             Event::Quit{..} | Event::Window{win_event:WindowEvent::CloseRequested,..} => {self.quit=true; return;}
-            Event::Window{win_event:WindowEvent::FocusLost,timestamp,..} => {self.focused=false;self.lanes.clear();if let (Some(a),Some(j))=(audio,game.as_deref_mut()){if self.production{self.transport.pause(a,j,received);}else{j.clear(a,*timestamp);}}},
+            Event::Window{win_event:WindowEvent::FocusLost|WindowEvent::Minimized,timestamp,..} => {self.nav.cancel_input();self.focused=false;self.lanes.clear();if let (Some(a),Some(j))=(audio,game.as_deref_mut()){if self.production{self.transport.pause(a,j,received);}else{j.clear(a,*timestamp);}}},
             Event::Window{win_event:WindowEvent::FocusGained,..}=>{self.focused=true;},
-            Event::KeyDown{scancode:Some(Scancode::F1),repeat:false,..} => {if self.production{return;}self.ui_mode=!self.ui_mode; self.lanes.clear(); if let (Some(a),Some(j))=(audio,game.as_deref_mut()){j.clear(a,received);} return;}
-            Event::KeyDown{scancode:Some(Scancode::F2),repeat:false,..} if game.is_some() => {if let (Some(a),Some(j))=(audio,game.as_deref_mut()){self.lanes.clear();if self.production{self.transport.retry(a,j,received);}else{j.restart();self.restarted=true;a.send(Command::Restart);}} return;}
-            Event::KeyDown{scancode:Some(Scancode::F3),repeat:false,..} if audio.is_some() => {if self.production{if let (Some(a),Some(j))=(audio,game.as_deref_mut()){self.transport.toggle(a,j,received);self.lanes.clear();}}else{self.toggle_pause=true;}return;}
+            Event::KeyDown{..} if self.production&&!self.focused=>return,
+            Event::KeyDown{scancode:Some(Scancode::F2|Scancode::F3),..} if self.production&&self.nav.blocks_transport_shortcuts()=>return,
+            Event::KeyDown{scancode:Some(k),keymod,repeat,..} if self.production&&self.nav.help_open()=>{self.nav.route(ui::navigation::sdl::stroke(*k,*keymod,*repeat));return;}
+            Event::KeyDown{scancode:Some(Scancode::F1),repeat:false,keymod,..} => {if self.production{if self.nav.menu_active()&&!self.nav.native_popup(){self.nav.route(ui::navigation::sdl::stroke(Scancode::F1,*keymod,false));}return;}self.ui_mode=!self.ui_mode; self.lanes.clear(); if let (Some(a),Some(j))=(audio,game.as_deref_mut()){j.clear(a,received);} return;}
+            Event::KeyDown{scancode:Some(Scancode::F2),repeat:false,..} if game.is_some() => {if let (Some(a),Some(j))=(audio,game.as_deref_mut()){self.lanes.clear();if self.production{self.nav.cancel_input();self.transport.retry(a,j,received);}else{j.restart();self.restarted=true;a.send(Command::Restart);}} return;}
+            Event::KeyDown{scancode:Some(Scancode::F3),repeat:false,..} if audio.is_some() => {if self.production{if let (Some(a),Some(j))=(audio,game.as_deref_mut()){self.nav.cancel_input();self.transport.toggle(a,j,received);self.lanes.clear();}}else{self.toggle_pause=true;}return;}
             Event::KeyDown{scancode:Some(k),repeat,..} if *k==performance::shortcut(&self.keys) => {
                 if !*repeat {self.performance=!self.performance;m.clear_recent();}
                 return;
             }
+            Event::KeyDown{..} if self.production&&self.nav.native_popup()=>{let _=g.on_event(&e);return;}
+            Event::KeyDown{scancode:Some(k),keymod,repeat,..} if self.production&&self.focused&&self.nav.route(ui::navigation::sdl::stroke(*k,*keymod,*repeat))=>return,
             Event::KeyDown{scancode:Some(Scancode::Escape),repeat:false,..} if self.library_session || !self.ui_mode => { self.back=self.library_session; self.quit=true; return; }
-            Event::KeyDown{scancode:Some(k),repeat,..} if self.production&&game.as_deref().is_some_and(|j|j.replaying()&&!j.complete)&&matches!(*k,Scancode::Left|Scancode::Right|Scancode::Space)=>{
+            Event::KeyDown{scancode:Some(Scancode::Space),..} if self.production&&self.nav.menu_active()&&self.nav.editing()=>return,
+            Event::KeyDown{scancode:Some(k),repeat,..} if self.production&&game.as_deref().is_some_and(|j|j.replaying()&&!j.complete)&&*k==Scancode::Space=>{
                 if *repeat||!self.focused{return;}
                 if let (Some(a),Some(j))=(audio,game.as_deref_mut()){
-                    if *k==Scancode::Space{self.transport.toggle(a,j,received);}else if let Some((s,_,_))=a.position_at(received){self.transport.seek(a,j,received,s+if *k==Scancode::Left{-5.0}else{5.0});}
+                    self.nav.cancel_input();self.transport.toggle(a,j,received);
                     self.lanes.clear();
                 }return;
             }
+            Event::KeyDown{scancode:Some(Scancode::Space),..} if self.production&&self.nav.menu_active()=>return,
             Event::KeyDown{scancode:Some(k),timestamp,repeat,..} if !self.ui_mode => {
                 if let Some(lane)=self.keys.iter().position(|v|v==k) {
                     if self.production&&(!self.focused||!self.transport.accepts_input()||game.as_deref().is_some_and(|j|j.complete)||audio.is_some_and(|a|!a.position_at(*timestamp).is_some_and(|(_,_,p)|p))){return;}
@@ -144,7 +152,7 @@ fn run(args: Args) -> Result<(),String> {
                 let replay=if let Some(id)=launch.replay_id{match screen.scores.as_ref().ok_or("Score database unavailable".to_string()).and_then(|db|db.replay(id,&chart.chart_id)){Ok(record)=>Some(record),Err(e)=>{screen.error(e);screen.resume();continue;}}}else{None};
                 let session=Args{offset_ms:replay.as_ref().map_or(launch.options.offset_ms,|r|r.offset_ms),song_offset_ms:launch.song_offset_ms,rate:Some(replay.as_ref().map_or(launch.rate,|r|r.rate)),music:chart.music.clone(),simfile:Some(chart.simfile.clone()),chart:chart.chart_index,autoplay:launch.autoplay&&replay.is_none(),fps:args.fps,vsync_off:args.vsync_off,..Args::default()};
                 let theme=screen.theme().clone();
-                match run_session(session,&mut g,&mut events,&driver,Some((&chart,&launch.options,&theme)),screen.scores.as_mut(),Some(launch.artwork),replay) {
+                match run_session(session,&mut g,&mut events,&driver,Some((&chart,&launch.options,&theme)),screen.scores.as_mut(),Some(launch.artwork),replay,launch.navigation) {
                     Ok((back,_,history))=>{if !back{break;}if let Some(id)=history{screen.completed_history(id);}},
                     Err(e)=>screen.error(format!("Cannot play: {e}")),
                 }
@@ -152,12 +160,12 @@ fn run(args: Args) -> Result<(),String> {
                 screen.resume();
             }
             Ok(())
-        } else {run_session(args,&mut g,&mut events,&driver,None,None,None,None).map(|_|())}
+        } else {run_session(args,&mut g,&mut events,&driver,None,None,None,None,Default::default()).map(|_|())}
     })();
     g.destroy();result
 }
 
-fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driver:&str,entry:Option<(&quatrill_content::library::ChartEntry,&Options,&ui::theme::Theme)>,mut score_store:Option<&mut scores::Store>,mut result_art:Option<ui::preview::ResultArt>,replay_record:Option<replay::Record>) -> Result<(bool,bool,Option<i64>),String> {
+fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driver:&str,entry:Option<(&quatrill_content::library::ChartEntry,&Options,&ui::theme::Theme)>,mut score_store:Option<&mut scores::Store>,mut result_art:Option<ui::preview::ResultArt>,replay_record:Option<replay::Record>,navigation:ui::navigation::preferences::Preferences) -> Result<(bool,bool,Option<i64>),String> {
     let loaded=if let Some((c,_,_))=entry{Some(c.load()?)}else{args.simfile.as_deref().map(Simfile::open).transpose()?.as_ref().map(|f|f.compile(args.chart)).transpose()?};
     if loaded.is_none() && (args.autoplay || args.offset_ms!=0.0 || args.xmod.is_some() || args.exit_on_complete) {return Err("--autoplay, --offset-ms, --xmod and --exit-on-complete require --simfile".into());}
     let scroll_index=loaded.as_ref().map(scroll::ScrollIndex::new);
@@ -198,7 +206,7 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
     let mut vsync_status=match set_vsync(g,settings.vsync) {Ok(())=>format!("requested {}: accepted",settings.vsync),Err(e)=>format!("request failed: {e}")};
     let renderer=g.painter.canvas.renderer_name.clone();
     println!("Quatrill | P3-R01 | feedback={feedback_mode:?} | video={driver} renderer={renderer} | {vsync_status}");
-    let mut input=Input{library_session:entry.is_some(),production,keys:options.bindings()?,..Default::default()};
+    let mut input=Input{library_session:entry.is_some(),production,keys:options.bindings()?,..Default::default()};input.nav.configure(navigation);
     let overlay_key=performance::shortcut(&input.keys);
     println!("Performance overlay: {overlay_key:?} (off by default)");
     let mut display=performance::DisplayInfo::query(g);
@@ -359,10 +367,11 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
                 if let (Some(c),Some(j))=(loaded.as_ref(),game.as_ref()) {
                     let rating=msd.as_ref().and_then(|v|v.as_ref().ok()).map(|v|v[0]);
                     if !input.focused{replay_controls.clear_draft();}
+                    input.nav.sync(true,Some(j),input.transport);
                     let actions=if j.complete&&!j.restart_pending {
                         if let Some(art)=result_art.as_mut(){art.poll(ctx);}
-                        ui::results::draw(ctx,entry.map(|(_,_,t)|t).unwrap_or(&fallback_theme),c,j,audio_rate,rating,saved_result.as_ref().unwrap_or(&scores::SaveStatus::Unranked),&result_bins,input.library_session,entry.map(|(c,_,_)|c),result_art.as_ref(),result_history.as_ref(),replay_error.as_deref())
-                    }else{ui::gameplay::draw(ctx,c,j,&options,audio_rate,rating,sim_seconds,input.transport,input.library_session,overlay_key,entry.map(|(_,_,t)|t).unwrap_or(&fallback_theme),&mut replay_controls)};
+                        ui::results::draw(ctx,entry.map(|(_,_,t)|t).unwrap_or(&fallback_theme),c,j,audio_rate,rating,saved_result.as_ref().unwrap_or(&scores::SaveStatus::Unranked),&result_bins,input.library_session,entry.map(|(c,_,_)|c),result_art.as_ref(),result_history.as_ref(),replay_error.as_deref(),&mut input.nav)
+                    }else{ui::gameplay::draw(ctx,c,j,&options,audio_rate,rating,sim_seconds,input.transport,input.library_session,overlay_key,entry.map(|(_,_,t)|t).unwrap_or(&fallback_theme),&mut replay_controls,&mut input.nav)};
                     if actions.exit{input.back=input.library_session;input.quit=true;}
                     if actions.view_history{if let Some(scores::SaveStatus::Saved{id,..})=saved_result.as_ref(){open_history=Some(*id);input.back=true;input.quit=true;}}
                     if let (Some(a),Some(j))=(audio.as_ref(),game.as_mut()){

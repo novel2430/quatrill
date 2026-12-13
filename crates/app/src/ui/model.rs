@@ -6,7 +6,7 @@ use std::{collections::{BTreeMap,BTreeSet},path::{Path,PathBuf}};
 #[derive(Clone,Default,Serialize,Deserialize)]
 #[serde(default)]
 pub struct Preferences { pub theme:String,pub pack:String,pub root:Option<PathBuf>,pub scope:String,pub favorites:BTreeSet<String>,pub recent:Vec<String>,pub selected:Option<String>,pub preview:bool,
-    pub songs_dirs:Option<Vec<PathBuf>>,pub pack_panel_width:Option<f32>,pub detail_panel_width:Option<f32>, pub gameplay:super::gameplay::Options, pub song_offsets:BTreeMap<String,f64> }
+    pub songs_dirs:Option<Vec<PathBuf>>,pub pack_panel_width:Option<f32>,pub detail_panel_width:Option<f32>, pub gameplay:super::gameplay::Options, pub song_offsets:BTreeMap<String,f64>, pub navigation:super::navigation::preferences::Preferences }
 impl Preferences {
     pub fn song_correction(&self,key:&str)->f64{crate::timing::normalize_ms(self.song_offsets.get(key).copied().unwrap_or(0.0))}
     pub fn set_song_correction(&mut self,key:String,value:f64){
