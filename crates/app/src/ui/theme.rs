@@ -182,11 +182,6 @@ pub fn difficulty_tile(ui:&mut Ui,t:&Theme,width:f32,selected:bool,label:&str,ra
     response.on_hover_text(format!("{label}\nMSD {rating}\n{help}"))
 }
 
-pub fn primary(ui:&mut Ui,t:&Theme,label:&str,enabled:bool)->egui::Response{
-    // Equal flexible atoms on both sides center the label within the full-width
-    // native button, preserving focus, accessibility and disabled interaction.
-    ui.add_enabled(enabled,egui::Button::new((egui::Atom::grow(),RichText::new(label).color(t.on_accent).strong(),egui::Atom::grow())).gap(0.0).fill(t.accent).corner_radius(0).min_size(Vec2::new(ui.available_width().max(1.0),42.0)))
-}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,4 +1,7 @@
 pub mod theme;
+pub mod icons;
+pub mod widgets;
+pub mod header;
 pub mod model;
 pub mod library;
 mod library_nav;

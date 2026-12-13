@@ -1,5 +1,6 @@
 //! Structured settings bridge. Native mouse controls remain usable; keyboard
 //! edits use an explicit draft, committed only by Apply/Enter.
+use super::{icons::Icon, widgets as qw};
 use super::{navigation::{controller::*,keymap::{Keymap,InputRouter,Route,Stroke,Key},menu::{Menu,TOOLBAR,NOTICE}},theme::Theme};
 use egui_sdl3::egui;
 use std::time::Instant;
@@ -115,7 +116,7 @@ impl SettingsNav{
             let original=*value;let r=ui.add_sized([100.,ui.spacing().interact_size.y],egui::DragValue::new(value).range(-500.0..=500.0).speed(0.1).fixed_decimals(1).suffix(" ms"));
             if r.has_focus()&&!self.native_finish&&self.draft.is_none(){self.native=Some(r.id);if self.native_origin.as_ref().is_none_or(|(id,_)|id!=&key){self.native_origin=Some((key.clone(),Value::Number(original)));}}
             let r=r.on_hover_text(if label=="Global Offset"{"Real-time ms; positive advances judgment and notes relative to audio."}else{"Real-time ms; positive advances only note rendering."});self.track(frame,ui,t,TIMING,key.clone(),TargetKind::Number,&r);
-            let r=ui.button("Reset");if self.button(frame,ui,t,TIMING,reset,r){*value=0.;}
+            let r=qw::action_button(ui,t,Icon::Retry,"Reset",true);if self.button(frame,ui,t,TIMING,reset,r){*value=0.;}
         });
         *value=crate::timing::normalize_ms(*value);
         self.specs.push((key,Spec{label:label.into(),editor:Editor::Number{min:-500.,max:500.},value:Value::Number(*value)}));

@@ -239,7 +239,11 @@ Lists are virtualized and reveal the selected row. Group and page focus are
 remembered. Library Songs preserves left/right difficulty switching.
 Confirm a pack to enter Songs; confirm a song to focus Play; confirm Play to start.
 Search updates live, and Enter focuses the first result (or stays at Search if
-empty). Escape leaves the search text intact. Vim f/r toggle favorite / choose a
+empty). Escape leaves the search text intact. In Library, a nonblank search
+matches all packs and Songs roots without changing the browsing selection;
+Favorites and Recently played search only their own charts. Search rows show
+pack names (hover for the root path). Clear the query to resume the selected
+pack or collection. MSD/rate and sort still apply. Vim f/r toggle favorite / choose a
 random song; +/− adjust music rate. Keyboard editing suppresses normal navigation.
 
 In active gameplay and running calibration, lane input is exclusive. F2/F3 retain

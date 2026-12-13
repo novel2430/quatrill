@@ -98,8 +98,10 @@ fn history_record(r:&rusqlite::Row<'_>)->rusqlite::Result<HistoryRecord>{
     Ok(HistoryRecord{id:r.get(0)?,chart_id:r.get(1)?,rate_key:r.get(2)?,rate:r.get(3)?,played_at:r.get(4)?,date:r.get(5)?,engine_version:r.get(6)?,title:r.get(7)?,artist:r.get(8)?,difficulty:r.get(9)?,accuracy:r.get(10)?,grade:r.get(11)?,combo:r.get(12)?,msd:r.get(13)?})
 }
 const HISTORY_SQL:&str="SELECT id,chart_id,rate_key,rate,played_at,COALESCE(strftime('%Y-%m-%d %H:%M:%S',played_at,'unixepoch','localtime'),CAST(played_at AS TEXT)),engine_version,title,artist,difficulty,accuracy,grade,max_combo,msd FROM scores";
+// Keep the previous-best snapshot available to future consumers even though
+// R05-R3 no longer displays it in Results.
 #[derive(Clone,Debug)]
-pub enum SaveStatus {Replay{ id:i64, legacy:bool, verified:bool },Autoplay,Preview,Unranked,Saved{id:i64,new_best:bool,previous:Option<Best>},Failed(String)}
+pub enum SaveStatus {Replay{ id:i64, legacy:bool, verified:bool },Autoplay,Preview,Unranked,Saved{id:i64,new_best:bool,#[allow(dead_code)] previous:Option<Best>},Failed(String)}
 pub struct Store{conn:Connection}
 impl Store {
     pub fn open(path:&Path)->Result<Self,String>{

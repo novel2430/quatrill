@@ -1,5 +1,6 @@
 //! P3-R03-R3: a single page owns its transient audio session. It has no score
 //! store, chart, replay, or library writes; only explicit Apply updates prefs.
+use super::{icons::Icon, widgets as qw};
 use super::{gameplay::Options, theme::Theme,navigation::{controller::*,menu::{self as nm,Menu}}};
 use crate::calibration::{self as protocol, Mode, Report, Sampler};
 use egui_sdl3::{egui::{self, RichText}, sdl3::{event::{Event, WindowEvent}, keyboard::Scancode}};
@@ -173,7 +174,7 @@ impl Screen {
             egui::Panel::bottom("visual-calibration-controls").frame(egui::Frame::NONE.fill(t.background).inner_margin(egui::Margin::same(8))).show_inside(root, |ui| {
                 ui.vertical_centered(|ui| {
                     ui.label(RichText::new("Tap the matching lane key as each note reaches the receptor.").size(18.0));
-                    cancel = ui.button("Cancel").clicked();
+                    cancel = qw::action_button(ui,t,Icon::Close,"Cancel",true).clicked();
                 });
             });
             if cancel { self.ready(); }
@@ -233,7 +234,7 @@ impl Screen {
                                 ui.label(RichText::new(format!("Current {name} Offset: {}", signed_ms(value))).size(23.0));
                                 ui.label(RichText::new(format!("{} BPM · {} test beats · about {:.0} seconds", protocol::BPM, protocol::SAMPLES, self.mode.duration())).size(18.0).color(t.muted));
                                 ui.add_space(22.0);
-                                let r=primary(ui,t,"Start",true);if self.menu.reveal&&frame.is_active(&Action::Start.id()){r.scroll_to_me(None);}self.menu.track(frame,ui,t,nm::ACTIONS,Action::Start.id(),TargetKind::Button,Action::Start,&r,false);
+                                let r=qw::primary_button(ui,t,Icon::Play,"Start",true,egui::vec2(144.0,36.0));if self.menu.reveal&&frame.is_active(&Action::Start.id()){r.scroll_to_me(None);}self.menu.track(frame,ui,t,nm::ACTIONS,Action::Start.id(),TargetKind::Button,Action::Start,&r,false);
                             }
                             State::Running(run) => {
                                 ui.label(RichText::new("Listen to the beat.").size(30.0).strong());
@@ -249,7 +250,7 @@ impl Screen {
                                 ui.add_space(10.0);
                                 ui.label(RichText::new("The test ends automatically.").size(18.0).color(t.muted));
                                 ui.add_space(28.0);
-                                if ui.button("Cancel").clicked() { action = Some(Action::Cancel); }
+                                if qw::action_button(ui,t,Icon::Close,"Cancel",true).clicked() { action = Some(Action::Cancel); }
                             }
                             State::Results(report) => {
                                 ui.label(RichText::new(match report.mode { Mode::Audio => "Calibration results", Mode::Visual => "Visual calibration results" }).size(30.0).strong());
@@ -300,10 +301,10 @@ impl Screen {
                                     Mode::Visual => "Uses your current Global Offset as the reference. Only note rendering will change.",
                                 }).size(18.0).color(t.muted));
                                 ui.add_space(18.0);
-                                let width = 144.0 + button_width(ui, t, "Retry") + button_width(ui, t, "Discard") + 2.0 * GAP;
+                                let width = 144.0_f32.max(qw::action_width(ui,t,"Apply offset")) + qw::action_width(ui,t,"Retry") + qw::action_width(ui,t,"Discard") + 2.0 * GAP;
                                 let mut buttons = |ui: &mut egui::Ui| {
-                                    let r=primary(ui,t,"Apply offset",report.suggestion_ms.is_some());let a=Action::Apply(report.suggestion_ms.unwrap_or(0.));if self.menu.reveal&&frame.is_active(&a.id()){r.scroll_to_me(None);}self.menu.track(frame,ui,t,nm::ACTIONS,a.id(),TargetKind::Button,a,&r,false);
-                                    for (label,a) in [("Retry",Action::Retry),("Discard",Action::Discard)]{let r=ui.button(label);if self.menu.reveal&&frame.is_active(&a.id()){r.scroll_to_me(None);}self.menu.track(frame,ui,t,nm::ACTIONS,a.id(),TargetKind::Button,a,&r,false);}
+                                    let r=qw::primary_button(ui,t,Icon::Check,"Apply offset",report.suggestion_ms.is_some(),egui::vec2(144.0,36.0));let a=Action::Apply(report.suggestion_ms.unwrap_or(0.));if self.menu.reveal&&frame.is_active(&a.id()){r.scroll_to_me(None);}self.menu.track(frame,ui,t,nm::ACTIONS,a.id(),TargetKind::Button,a,&r,false);
+                                    for (icon,label,a) in [(Icon::Retry,"Retry",Action::Retry),(Icon::Close,"Discard",Action::Discard)]{let r=qw::action_button(ui,t,icon,label,true);if self.menu.reveal&&frame.is_active(&a.id()){r.scroll_to_me(None);}self.menu.track(frame,ui,t,nm::ACTIONS,a.id(),TargetKind::Button,a,&r,false);}
                                 };
                                 if width <= ui.available_width() { centered_row(ui, width, &mut buttons); }
                                 else { buttons(ui); }
@@ -333,10 +334,6 @@ impl Screen {
     }
 }
 fn signed_ms(v: f64) -> String { format!("{:+.1} ms", if v.abs() < 0.05 { 0.0 } else { v }) }
-fn primary(ui: &mut egui::Ui, t: &Theme, label: &str, enabled: bool) -> egui::Response {
-    ui.add_enabled(enabled, egui::Button::new(RichText::new(label).strong().color(t.on_accent))
-        .fill(t.accent).corner_radius(0).min_size(egui::vec2(144.0, 36.0)))
-}
 const GAP: f32 = 8.0;
 /// Center a compact row as a group rather than stretching it across the page.
 fn centered_row(ui: &mut egui::Ui, width: f32, draw: impl FnOnce(&mut egui::Ui)) {
@@ -361,11 +358,6 @@ fn metric(ui: &mut egui::Ui, t: &Theme, width: f32, label: &str, value: &str, he
     p.text(egui::pos2(r.center().x, r.top()+4.0), egui::Align2::CENTER_TOP, label, egui::FontId::proportional(14.0), t.muted);
     p.text(egui::pos2(r.center().x, r.top()+25.0), egui::Align2::CENTER_TOP, value, egui::FontId::proportional(27.0), color);
     response.on_hover_text(format!("{label}: {value}\n{help}"));
-}
-fn button_width(ui: &egui::Ui, t: &Theme, label: &str) -> f32 {
-    let font = egui::TextStyle::Button.resolve(ui.style());
-    let text = ui.painter().layout_no_wrap(label.to_owned(), font, t.text).size().x;
-    (text + 2.0 * ui.spacing().button_padding.x).max(ui.spacing().interact_size.x).ceil()
 }
 fn histogram(ui: &mut egui::Ui, t: &Theme, report: &Report) {
     let (bins, step) = report.histogram();

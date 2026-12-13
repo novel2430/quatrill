@@ -1,4 +1,5 @@
 //! R07: QDS results page, with centred player/song columns.
+use super::{icons::Icon, widgets as qw};
 use egui_sdl3::egui::{self,RichText,Vec2};
 use quatrill_content::{LoadedChart,library::ChartEntry};
 use crate::{game::Game,scores::{Ranked,SaveStatus,RecordedScore}};
@@ -39,9 +40,8 @@ fn player(ui:&mut egui::Ui,t:&Theme,s:PlayerStats<'_>,status:Option<&SaveStatus>
         SaveStatus::Autoplay=>{ui.label(RichText::new("AUTOPLAY · UNRANKED").color(t.warning));},
         SaveStatus::Unranked=>{ui.label(RichText::new("Unranked · not saved").color(t.muted));},
         SaveStatus::Failed(e)=>{ui.label(RichText::new(format!("Score not saved: {e}")).color(t.danger));},
-        SaveStatus::Saved{new_best,previous,..}=>{
+        SaveStatus::Saved{new_best,..}=>{
             ui.label(RichText::new(if *new_best{"NEW PERSONAL BEST"}else{"Score saved"}).color(if *new_best{t.success}else{t.muted}));
-            if let Some(pb)=previous{ui.small(format!("Previous best: {} · {:.2}% · {:+.2} pp",pb.grade,pb.accuracy,s.accuracy-pb.accuracy));}
         },
     }}
     let offset=s.mean_offset.map(|v|format!("{v:+.2} ms")).unwrap_or_else(||"—".into());
@@ -123,7 +123,6 @@ fn song(ui:&mut egui::Ui,t:&Theme,title:&str,artist:&str,difficulty:&str,rate:f6
     ui.label(RichText::new(title).size(26.0*FONT_SCALE).color(t.text));
     if let Some(e)=entry{if !e.subtitle.is_empty(){ui.label(&e.subtitle);}}
     ui.label(RichText::new(artist).color(t.muted));
-    if let Some(e)=entry{ui.small(&e.pack);let charter=if e.credit.is_empty(){&e.description}else{&e.credit};if !charter.is_empty(){ui.small(format!("Charter: {charter}"));}}
     ui.add_space(6.0);
     ui.label(format!("{} · {:.2}x · MSD {}",difficulty,rate,msd.map(|v|format!("{v:.2}")).unwrap_or_else(||"—".into())));
     ui.add_space(28.0);section(ui,t,"TOP 5 LOCAL SCORES");
@@ -148,8 +147,10 @@ pub fn draw(ctx:&egui::Context,t:&Theme,c:&LoadedChart,j:&Game<'_>,rate:f64,msd:
     for (style,font) in root.style_mut().text_styles.iter_mut(){
         if *style!=egui::TextStyle::Button{font.size*=FONT_SCALE;}
     }
-    egui::Panel::top("results-top").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(20))).show_inside(&mut root,|ui|{
-        ui.horizontal_wrapped(|ui|{ui.label(RichText::new("quatrill.").size(30.0*FONT_SCALE));ui.label(RichText::new("RESULTS").color(t.muted));});
+    super::header::bar(&mut root,t,"results-top",|ui|{
+        let response=super::header::back(ui,t,library,false);
+        nav.track_toolbar(ui,t,SA::Exit,&response);
+        super::header::title(ui,t,"Results");
     });
     egui::Panel::bottom("results-footer").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(16))).show_inside(&mut root,|ui|{
         // Explicit sizes keep footer labels independent of Results scaling
@@ -157,8 +158,8 @@ pub fn draw(ctx:&egui::Context,t:&Theme,c:&LoadedChart,j:&Game<'_>,rate:f64,msd:
         const FOOTER_FONT_SIZE:f32=13.0;
         ui.horizontal_wrapped(|ui|{
             nav.row();
-            for (show,label,action) in [(true,if library{"Back (Esc)"}else{"Quit (Esc)"},SA::Exit),(!matches!(status,SaveStatus::Preview),if matches!(status,SaveStatus::Replay{..}){"Replay again (F2)"}else{"Retry (F2)"},SA::Retry),(matches!(status,SaveStatus::Saved{..}),"Watch replay",SA::Watch),(library&&matches!(status,SaveStatus::Saved{..}),"View full history",SA::History)]{
-                if show{let response=ui.button(RichText::new(label).size(FOOTER_FONT_SIZE));nav.track(ui,t,action,TargetKind::Button,&response);}
+            for (show,label,action) in [(!matches!(status,SaveStatus::Preview),if matches!(status,SaveStatus::Replay{..}){"Replay again (F2)"}else{"Retry (F2)"},SA::Retry),(matches!(status,SaveStatus::Saved{..}),"Watch replay",SA::Watch),(library&&matches!(status,SaveStatus::Saved{..}),"View full history",SA::History)]{
+                if show{let icon=match action{SA::Retry=>Icon::Retry,SA::Watch=>Icon::Play,SA::History=>Icon::History,_=>unreachable!()};let response=qw::action_sized(ui,t,icon,label,true,FOOTER_FONT_SIZE);nav.track(ui,t,action,TargetKind::Button,&response);}
             }
         });
         ui.horizontal_wrapped(|ui|nav.indicator(ui));
@@ -198,8 +199,8 @@ pub fn draw_recorded(root:&mut egui::Ui,t:&Theme,s:&RecordedScore,entry:Option<&
     egui::Panel::bottom("recorded-footer").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(16))).show_inside(root,|ui|{
         ui.horizontal_wrapped(|ui|{
             nav.row(nm::ACTIONS);
-            for (enabled,label,id,action) in [(can_replay,"Watch replay","recorded.replay",Action::Replay(r.id,r.chart_id.clone(),r.rate)),(can_play,"Play again","recorded.play",Action::Play(r.chart_id.clone(),r.rate)),(entry.is_some(),"Go to song","recorded.song",Action::GoToSong(r.chart_id.clone(),r.rate))]{
-                let response=ui.add_enabled(enabled,egui::Button::new(label));nav.track(frame,ui,t,nm::ACTIONS,NavId::fixed(id),TargetKind::Button,action,&response,false);
+            for (enabled,icon,label,id,action) in [(can_replay,Icon::Play,"Watch replay","recorded.replay",Action::Replay(r.id,r.chart_id.clone(),r.rate)),(can_play,Icon::Retry,"Play again","recorded.play",Action::Play(r.chart_id.clone(),r.rate)),(entry.is_some(),Icon::Target,"Go to song","recorded.song",Action::GoToSong(r.chart_id.clone(),r.rate))]{
+                let response=qw::action_button(ui,t,icon,label,enabled);nav.track(frame,ui,t,nm::ACTIONS,NavId::fixed(id),TargetKind::Button,action,&response,false);
             }
             if !can_replay{ui.small("Replay unavailable (chart/audio or scoring version)");}
         });

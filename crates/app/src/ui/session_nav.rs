@@ -1,5 +1,5 @@
 //! Session menus share the controller without involving the gameplay event journal.
-use super::{gameplay::{Actions,Transport,viewing_rate},navigation::{controller::*,keymap::{InputRouter,Route,Stroke,Key},preferences::{self,Preferences},menu::{Menu,ACTIONS}},theme::Theme};
+use super::{gameplay::{Actions,Transport,viewing_rate},navigation::{controller::*,keymap::{InputRouter,Route,Stroke,Key},preferences::{self,Preferences},menu::{Menu,ACTIONS,TOOLBAR}},theme::Theme};
 use crate::game::Game;
 use egui_sdl3::egui;
 use std::time::Instant;
@@ -52,6 +52,7 @@ impl SessionNav{
     pub fn result_scroll(&mut self)->&mut super::navigation::menu::ScrollState{self.menu.result_scroll()}
     pub fn row(&mut self){self.menu.row(ACTIONS);}
     pub fn track(&mut self,ui:&egui::Ui,t:&Theme,a:Action,kind:TargetKind,response:&egui::Response){self.menu.track(&self.frame,ui,t,ACTIONS,a.id(),kind,a,response,false);}
+    pub fn track_toolbar(&mut self,ui:&egui::Ui,t:&Theme,a:Action,response:&egui::Response){self.menu.track(&self.frame,ui,t,TOOLBAR,a.id(),TargetKind::Button,a,response,false);}
     pub fn timeline(&self)->Option<f64>{match self.draft{Some(Draft::Timeline(v))=>Some(v),_=>None}}
     pub fn speed(&self)->Option<f64>{match self.draft{Some(Draft::Speed(v))=>Some(v),_=>None}}
     pub fn finish(&mut self,ctx:&egui::Context,actions:&mut Actions,source:f64,start:f64,end:f64,rate:f64,speed:f64,enabled:bool){
@@ -91,6 +92,31 @@ impl SessionNav{
     #[test]fn game_keys_never_route_to_menu(){let mut n=SessionNav::default();for k in [Key::Char('j'),Key::Char('k'),Key::Tab,Key::Enter,Key::Escape,Key::Left]{assert!(!n.route(press(k)));}assert!(n.menu.commands.is_empty());}
     #[test]fn disabled_vim_keeps_standard_and_help(){let mut n=SessionNav{surface:Surface::Replay,..Default::default()};n.configure(Preferences{vim:false,indicator:false});assert!(!n.route(press(Key::Char('j'))));assert!(n.route(press(Key::Down)));assert_eq!(n.menu.commands.pop_front(),Some(NavCommand::Move(Direction::Down)));assert!(n.route(press(Key::F1)));assert!(n.help_open());assert!(n.route(press(Key::Escape)));assert!(!n.help_open());}
     #[test]fn replay_routes_arrows_and_esc_cancels_draft(){let mut n=SessionNav{surface:Surface::Replay,..Default::default()};assert!(n.route(press(Key::Left)));assert_eq!(n.menu.commands.pop_front(),Some(NavCommand::Move(Direction::Left)));n.draft=Some(Draft::Timeline(2.0));assert!(n.route(press(Key::Escape)));assert!(matches!(n.edit_commands.as_slice(),[EditCommand::Cancel]));assert!(n.menu.commands.is_empty());}
+    #[test]fn session_header_is_separate_and_actions_keep_default(){
+        use super::super::{header,icons::Icon,widgets};
+        let t=super::super::theme::builtins().remove(0);
+        for (surface,default) in [(Surface::Replay,Action::Toggle),(Surface::Results,Action::Retry)]{
+            egui::__run_test_ui(|ui|{
+                let mut n=SessionNav{surface,..Default::default()};let mut actions=Actions::default();
+                n.begin();let back=header::back(ui,&t,true,false);n.track_toolbar(ui,&t,Action::Exit,&back);
+                n.row();let button=widgets::icon_button(ui,&t,Icon::Play,"Action",true);n.track(ui,&t,default,TargetKind::Button,&button);
+                n.finish(ui.ctx(),&mut actions,0.0,0.0,10.0,1.0,1.0,true);
+                assert_eq!(n.frame.active().unwrap().group,ACTIONS);assert_eq!(n.frame.active().unwrap().item,default.id());
+                n.menu.commands.push_back(NavCommand::CycleGroup(1));n.finish(ui.ctx(),&mut actions,0.0,0.0,10.0,1.0,1.0,true);
+                assert_eq!(n.frame.active().unwrap().group,TOOLBAR);assert_eq!(n.frame.active().unwrap().item,Action::Exit.id());
+                n.menu.commands.push_back(NavCommand::Activate);n.finish(ui.ctx(),&mut actions,0.0,0.0,10.0,1.0,1.0,true);assert!(actions.exit);
+            });
+        }
+    }
+    #[test]fn preview_results_falls_back_to_header(){
+        let t=super::super::theme::builtins().remove(0);
+        egui::__run_test_ui(|ui|{
+            let mut n=SessionNav{surface:Surface::Results,..Default::default()};let mut actions=Actions::default();
+            n.begin();let back=super::super::header::back(ui,&t,true,false);n.track_toolbar(ui,&t,Action::Exit,&back);n.row();
+            n.finish(ui.ctx(),&mut actions,0.0,0.0,0.0,1.0,1.0,false);
+            assert_eq!(n.frame.active().unwrap().group,TOOLBAR);assert_eq!(n.frame.active().unwrap().item,Action::Exit.id());
+        });
+    }
     #[test]fn modal_and_native_popup_own_input_until_closed(){
         let mut n=SessionNav{surface:Surface::Replay,..Default::default()};
         assert!(!n.blocks_transport_shortcuts());

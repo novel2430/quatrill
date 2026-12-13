@@ -63,7 +63,6 @@ impl Screen {
             // PB only within one rate AND scoring version. Mixed groups have no single PB.
             let comparable=rate.is_some()&&visible.first().is_some_and(|first|visible.iter().all(|r|r.engine_version==first.engine_version));
             let best=if comparable{visible.iter().copied().max_by(|a,b|a.accuracy.total_cmp(&b.accuracy).then(a.combo.cmp(&b.combo)).then(b.id.cmp(&a.id)))}else{None};
-            ui.label(RichText::new("CHART HISTORY").size(12.0).color(t.muted));
             // Keep the same compact metric components as Scores, but give
             // each metric more breathing room and reserve a right-aligned art slot.
             let header=|ui:&mut egui::Ui|{
@@ -71,7 +70,7 @@ impl Screen {
                 ui.vertical(|ui|{
                     ui.set_max_width(title_width);
                     if let Some(r)=self.rows.first(){ui.heading(&r.title);ui.label(RichText::new(format!("{} · {}",r.artist,r.difficulty)).color(t.muted));}
-                    else{ui.heading("Chart history");}
+                    else{ui.heading("No recorded attempts");}
                 });
                 ui.add_space(20.0);
                 theme_metric(ui,t,"ATTEMPTS",visible.len());

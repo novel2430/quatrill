@@ -43,6 +43,23 @@ pub enum Sort { Relevance, Title, Msd, Recent }
 #[derive(Clone,PartialEq)]
 pub struct Filter { pub text:String,pub min:f32,pub max:f32,pub limit:bool,pub rate:f32,pub sort:Sort }
 impl Default for Filter {fn default()->Self{Self{text:String::new(),min:0.0,max:40.0,limit:false,rate:1.0,sort:Sort::Relevance}}}
+impl Filter {
+    pub fn searching(&self)->bool{!self.text.trim().is_empty()}
+}
+/// Search is a temporary view, independent of the persisted Pack/root selection.
+/// Collections remain restricted to their chart membership even during search.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]
+pub enum SearchScope { AllPacks, Favorites, Recent }
+impl SearchScope {
+    pub fn of(f:&Filter,p:&Preferences)->Option<Self>{
+        f.searching().then(||match p.scope.as_str(){"favorites"=>Self::Favorites,"recent"=>Self::Recent,_=>Self::AllPacks})
+    }
+    pub fn label(self)->&'static str{match self{Self::AllPacks=>"All packs",Self::Favorites=>"Favorites",Self::Recent=>"Recently played"}}
+}
+pub fn browse_label(p:&Preferences)->&str{
+    match p.scope.as_str(){"favorites"=>"Favorites","recent"=>"Recently played",_ if !p.pack.is_empty()=>&p.pack,_=>"Your music"}
+}
+
 pub fn rating(c:&ChartEntry,rate:f32)->Option<f32>{c.msd.as_ref()?.at_rate(rate).ok().map(|v|v[0])}
 pub fn title(c:&ChartEntry)->&str{if c.title.is_empty(){&c.song}else{&c.title}}
 /// Display chart extent at the selected playback rate, rounded to whole seconds.
@@ -62,14 +79,15 @@ pub fn stat_columns(width:f32,gap:f32)->usize {
 
 pub fn haystacks(charts:&[ChartEntry])->Vec<String>{charts.iter().map(|c|format!("{} {} {} {} {} {} {} {}",c.title,c.subtitle,c.artist,c.pack,c.song,c.credit,c.description,c.difficulty)).collect()}
 pub fn query(charts:&[ChartEntry],hay:&[String],f:&Filter,p:&Preferences)->Vec<SongRow>{
+    let search=SearchScope::of(f,p);
     let mut matcher=Matcher::new(Config::DEFAULT);let pattern=Pattern::parse(&f.text,CaseMatching::Ignore,Normalization::Smart);let mut scratch=vec![];
     let mut groups=BTreeMap::<SongKey,SongRow>::new();
     for (i,c) in charts.iter().enumerate(){
-        if !p.pack.is_empty() && (c.pack!=p.pack || p.root.as_ref().is_some_and(|r|r!=&c.root)){continue;}
+        if search.is_none() && !p.pack.is_empty() && (c.pack!=p.pack || p.root.as_ref().is_some_and(|r|r!=&c.root)){continue;}
         if p.scope=="favorites" && !p.favorites.contains(&c.chart_id){continue;}
         if p.scope=="recent" && !p.recent.contains(&c.chart_id){continue;}
         if f.limit && !rating(c,f.rate).is_some_and(|n|n>=f.min&&n<=f.max){continue;}
-        let score=if f.text.trim().is_empty(){0}else{let Some(s)=pattern.score(Utf32Str::new(&hay[i],&mut scratch),&mut matcher)else{continue;};s};
+        let score=if search.is_none(){0}else{let Some(s)=pattern.score(Utf32Str::new(&hay[i],&mut scratch),&mut matcher)else{continue;};s};
         let key=SongKey::of(c);let row=groups.entry(key.clone()).or_insert(SongRow{key,charts:vec![],score:0});row.charts.push(i);row.score=row.score.max(score);
     }
     let msd=|i:usize|rating(&charts[i],f.rate).unwrap_or(f32::INFINITY);
@@ -85,7 +103,42 @@ mod query_tests {
     fn chart(root:&str,pack:&str,song:&str,id:&str,msd:f32)->ChartEntry{
         ChartEntry{root:root.into(),pack:pack.into(),song:song.into(),simfile:PathBuf::from(root).join(pack).join(song).join("test.sm"),chart_index:0,chart_id:id.into(),title:song.into(),subtitle:String::new(),artist:"Example Artist".into(),description:String::new(),credit:"Charter".into(),difficulty:"Hard".into(),meter:"8".into(),music:None,banner:None,background:None,preview_start:None,preview_length:None,bpm_min:Some(120.0),bpm_max:Some(120.0),note_count:100,duration_us:60_000_000,msd:Some(quatrill_content::difficulty::MsdTable{rates:[[msd;8];14]}),root_available:true}
     }
-    #[test]fn group_filter_and_scope(){let c=vec![chart("/a","Pack","Morning Light","a",8.0),chart("/a","Pack","Morning Light","b",12.0),chart("/b","Pack","Morning Light","c",9.0),chart("/a","Other","Night","d",7.0)];let h=haystacks(&c);let mut f=Filter::default();let mut p=Preferences::default();assert_eq!(query(&c,&h,&f,&p).len(),3);f.text="mrng charter".into();f.limit=true;f.min=7.5;f.max=10.0;let r=query(&c,&h,&f,&p);assert_eq!(r.len(),2);assert_eq!(r.iter().map(|r|r.charts.len()).sum::<usize>(),2);p.root=Some("/a".into());p.pack="Pack".into();assert_eq!(query(&c,&h,&f,&p)[0].charts,vec![0]);p.scope="favorites".into();assert!(query(&c,&h,&f,&p).is_empty());p.favorites.insert("a".into());assert_eq!(query(&c,&h,&f,&p).len(),1);}
+    #[test]fn group_filter_and_scope(){let c=vec![chart("/a","Pack","Morning Light","a",8.0),chart("/a","Pack","Morning Light","b",12.0),chart("/b","Pack","Morning Light","c",9.0),chart("/a","Other","Night","d",7.0)];let h=haystacks(&c);let mut f=Filter::default();let mut p=Preferences::default();assert_eq!(query(&c,&h,&f,&p).len(),3);f.text="mrng charter".into();f.limit=true;f.min=7.5;f.max=10.0;let r=query(&c,&h,&f,&p);assert_eq!(r.len(),2);assert_eq!(r.iter().map(|r|r.charts.len()).sum::<usize>(),2);p.root=Some("/a".into());p.pack="Pack".into();assert_eq!(query(&c,&h,&f,&p).len(),2);p.scope="favorites".into();assert!(query(&c,&h,&f,&p).is_empty());p.favorites.insert("a".into());assert_eq!(query(&c,&h,&f,&p).len(),1);}
+    #[test]fn cross_pack_search_preserves_browse_scope_and_song_identity(){
+        let c=vec![chart("/a","Pack A","Morning Light","a",8.0),chart("/a","Pack B","Morning Light","b",9.0),chart("/b","Pack A","Morning Light","c",10.0),chart("/a","Pack A","Night","d",6.0)];
+        let h=haystacks(&c);let mut f=Filter::default();let p=Preferences{pack:"Pack A".into(),root:Some("/a".into()),..Default::default()};
+        let original=query(&c,&h,&f,&p).into_iter().map(|r|r.key).collect::<Vec<_>>();
+        assert_eq!(original.len(),2);assert_eq!(browse_label(&p),"Pack A");
+        // Keep a fuzzy omission in each token, but require an o: the Night
+        // control haystack has no o. Shorter tokens can match across metadata.
+        f.text="mornng lght".into();assert_eq!(SearchScope::of(&f,&p),Some(SearchScope::AllPacks));
+        let rows=query(&c,&h,&f,&p);assert_eq!(rows.len(),3);
+        for entry in &c[..3]{assert!(rows.iter().any(|r|r.key==SongKey::of(entry)));}
+        assert_eq!(p.pack,"Pack A");assert_eq!(p.root.as_deref(),Some(Path::new("/a")));
+        f.text="zzzzzzzz".into();assert!(query(&c,&h,&f,&p).is_empty());
+        for text in ["", "  \t "]{f.text=text.into();assert_eq!(SearchScope::of(&f,&p),None);assert_eq!(query(&c,&h,&f,&p).into_iter().map(|r|r.key).collect::<Vec<_>>(),original);}
+    }
+    #[test]fn collection_search_stays_within_membership_across_roots(){
+        let c=vec![chart("/a","A","Light","a",8.0),chart("/b","B","Light","b",9.0),chart("/b","B","Light","c",10.0)];let h=haystacks(&c);
+        let f=Filter{text:"light".into(),sort:Sort::Recent,..Default::default()};
+        let mut p=Preferences{scope:"favorites".into(),favorites:BTreeSet::from(["a".into(),"c".into()]),recent:vec!["b".into(),"a".into()],..Default::default()};
+        assert_eq!(SearchScope::of(&f,&p),Some(SearchScope::Favorites));assert_eq!(browse_label(&p),"Favorites");
+        let indices=|p:&Preferences|query(&c,&h,&f,p).into_iter().flat_map(|r|r.charts).collect::<Vec<_>>();
+        assert_eq!(indices(&p),vec![0,2]);
+        p.scope="recent".into();assert_eq!(SearchScope::of(&f,&p),Some(SearchScope::Recent));assert_eq!(browse_label(&p),"Recently played");assert_eq!(indices(&p),vec![1,0]);
+        p.recent.clear();assert!(indices(&p).is_empty());
+    }
+    #[test]fn cross_pack_search_keeps_msd_and_sort_filters(){
+        let mut c=vec![chart("/a","A","Light Z","a",8.0),chart("/b","B","Light A","b",9.0),chart("/b","B","Light B","c",12.0)];
+        // The first chart passes at 1.0x but exceeds the range at 1.2x.
+        c[0].msd.as_mut().unwrap().rates[4..].fill([20.0;8]);
+        let h=haystacks(&c);let p=Preferences{pack:"A".into(),root:Some("/a".into()),..Default::default()};
+        let mut f=Filter{text:"light".into(),limit:true,min:7.0,max:10.0,rate:1.2,sort:Sort::Title};
+        assert_eq!(query(&c,&h,&f,&p)[0].charts,vec![1]);assert_eq!(query(&c,&h,&f,&p).len(),1);
+        f.rate=1.0;assert_eq!(query(&c,&h,&f,&p).len(),2);f.rate=1.2;
+        f.limit=false;assert_eq!(query(&c,&h,&f,&p).into_iter().map(|r|r.charts[0]).collect::<Vec<_>>(),vec![1,2,0]);
+        f.sort=Sort::Msd;assert_eq!(query(&c,&h,&f,&p).into_iter().map(|r|r.charts[0]).collect::<Vec<_>>(),vec![1,2,0]);
+    }
     #[test]fn song_offset_preferences_are_isolated_and_resettable(){
         let mut prefs:Preferences=toml::from_str("[gameplay]\noffset_ms = -12.5").unwrap();
         assert_eq!(prefs.gameplay.offset_ms,-12.5);assert_eq!(prefs.gameplay.visual_offset_ms,0.0);

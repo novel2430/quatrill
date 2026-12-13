@@ -1,4 +1,5 @@
 //! P2-R03: persistent gameplay options, audio-clock transport and presentation.
+use super::{icons::Icon, widgets as qw};
 use egui_sdl3::{egui::{self, Align2, Color32, FontId, Pos2, Rect, Vec2}, sdl3::keyboard::Scancode};
 use quatrill_content::LoadedChart;
 use quatrill_core::judgment::Judgment;
@@ -113,13 +114,13 @@ pub fn timing_ui(ui:&mut egui::Ui,o:&mut Options,nav:&mut super::settings_nav::S
     nav.row(n::TIMING);ui.push_id("global-offset",|ui|nav.offset(frame,ui,t,n::id("global-offset"),"Global Offset",&mut o.offset_ms,n::id("global-reset")));
     nav.row(n::TIMING);ui.push_id("visual-offset",|ui|nav.offset(frame,ui,t,n::id("visual-offset"),"Visual Offset",&mut o.visual_offset_ms,n::id("visual-reset")));
     ui.add_space(6.0);nav.row(n::TIMING);
-    ui.horizontal_wrapped(|ui|{let r=ui.button("Calibrate");let start=nav.button(frame,ui,t,n::TIMING,n::id("calibrate"),r);ui.small("Calibrate audio and visual timing.");start}).inner
+    ui.horizontal_wrapped(|ui|{let r=qw::action_button(ui,t,Icon::Target,"Calibrate",true);let start=nav.button(frame,ui,t,n::TIMING,n::id("calibrate"),r);ui.small("Calibrate audio and visual timing.");start}).inner
 }
 
 pub fn options_ui(ui:&mut egui::Ui,o:&mut Options,key_draft:&mut [String;4],notice:&mut String,nav:&mut super::settings_nav::SettingsNav,frame:&super::navigation::controller::NavFrame,t:&super::theme::Theme){
     use super::settings_nav as n;
     macro_rules! select{($ui:expr,$g:expr,$id:expr,$selected:expr,$label:expr)=>{{let r=$ui.selectable_label($selected,$label);nav.button(frame,$ui,t,$g,$id,r)}};}
-    macro_rules! button{($ui:expr,$g:expr,$id:expr,$label:expr)=>{{let r=$ui.button($label);nav.button(frame,$ui,t,$g,n::id($id),r)}};}
+    macro_rules! button{($ui:expr,$g:expr,$id:expr,$icon:expr,$label:expr)=>{{let r=qw::action_button($ui,t,$icon,$label,true);nav.button(frame,$ui,t,$g,n::id($id),r)}};}
     macro_rules! toggle{($g:expr,$id:expr,$v:expr,$label:expr)=>{{nav.row($g);let mut v=$v;let r=ui.checkbox(&mut v,$label);if nav.button(frame,ui,t,$g,n::id($id),r){$v=!$v;}}};}
     macro_rules! slider{($g:expr,$id:expr,$label:expr,$v:expr,$lo:expr,$hi:expr,$step:expr,$enabled:expr)=>{{nav.row($g);nav.slider(frame,ui,t,$g,n::id($id),$label,&mut $v,$lo,$hi,$step,$enabled);}};}
     nav.row(n::FIELD);ui.horizontal_wrapped(|ui|{ui.label("Notes");for (i,(v,label)) in [(Style::Arrow,"Arrow"),(Style::Circle,"Circle"),(Style::Block,"Block")].into_iter().enumerate(){if select!(ui,n::FIELD,n::indexed("style",i),o.style==v,label){o.style=v;}}});
@@ -133,7 +134,7 @@ pub fn options_ui(ui:&mut egui::Ui,o:&mut Options,key_draft:&mut [String;4],noti
     if o.xmod{slider!(n::FIELD,"x-speed","X multiplier",o.x_multiplier,0.25,10.0,0.05,true);}else{slider!(n::FIELD,"c-speed","C-Mod",o.speed,150.0,1200.0,10.0,true);}
     ui.label("Lane keys (SDL physical key names; e.g. D, F, J, K, Left, Space)");
     nav.row(n::KEYS);ui.horizontal_wrapped(|ui|{for (i,k) in key_draft.iter_mut().enumerate(){ui.label(format!("{}",i+1));nav.text(frame,ui,t,n::KEYS,n::indexed("lane-key",i),&format!("Lane {} key",i+1),k,85.0);}});
-    nav.row(n::KEYS);ui.horizontal(|ui|{if button!(ui,n::KEYS,"apply-keys","Apply keys"){let mut next=o.clone();next.keys=key_draft.clone();match next.bindings(){Ok(_)=>{o.keys=next.keys;*notice="Lane keys updated".into();},Err(e)=>*notice=e}}if button!(ui,n::KEYS,"reset-gameplay","Reset gameplay defaults"){o.reset_gameplay();*key_draft=o.keys.clone();*notice="Gameplay defaults restored (timing preserved)".into();}});
+    nav.row(n::KEYS);ui.horizontal(|ui|{if button!(ui,n::KEYS,"apply-keys",Icon::Check,"Apply keys"){let mut next=o.clone();next.keys=key_draft.clone();match next.bindings(){Ok(_)=>{o.keys=next.keys;*notice="Lane keys updated".into();},Err(e)=>*notice=e}}if button!(ui,n::KEYS,"reset-gameplay",Icon::Retry,"Reset gameplay defaults"){o.reset_gameplay();*key_draft=o.keys.clone();*notice="Gameplay defaults restored (timing preserved)".into();}});
     ui.small("Esc, F1, F2 and F3 are reserved. Music rate and autoplay are selected before play.");
     ui.separator();ui.label("Hit feedback");
     slider!(n::FEEDBACK,"visual-intensity","Visual intensity",o.visual_intensity,0.0,1.0,0.01,true);
@@ -242,7 +243,7 @@ pub fn viewing_rate(recorded:f64,speed:f64)->Option<f64>{
     let rate=recorded*speed;
     (speed.is_finite()&&speed>0.0&&(0.5..=2.0).contains(&rate)).then_some(rate)
 }
-fn replay_dock(ctx:&egui::Context,j:&Game<'_>,rate:f64,seconds:f64,transport:Transport,t:&super::theme::Theme,controls:&mut ReplayControls,actions:&mut Actions,library:bool,nav:&mut SessionNav)->f32{
+fn replay_dock(ctx:&egui::Context,j:&Game<'_>,rate:f64,seconds:f64,transport:Transport,t:&super::theme::Theme,controls:&mut ReplayControls,actions:&mut Actions,nav:&mut SessionNav)->f32{
     let source=(seconds-j.chart_seconds(0.0)).clamp(j.start,j.end);
     let enabled=transport.can_seek()&&!j.restart_pending;
     let mut root=egui::Ui::new(ctx.clone(),egui::Id::new("replay-dock-root"),egui::UiBuilder::new().layer_id(egui::LayerId::background()).max_rect(ctx.content_rect()));
@@ -279,11 +280,15 @@ fn replay_dock(ctx:&egui::Context,j:&Game<'_>,rate:f64,seconds:f64,transport:Tra
             else if controls.draft.take().is_some()||response.changed(){actions.seek=Some(target);}
         }
         ui.horizontal_wrapped(|ui|{
+            // Give transport controls room to breathe, including wrapped rows.
+            ui.spacing_mut().item_spacing=Vec2::new(10.0,6.0);
             nav.row();
-            for (legal,label,action) in [(enabled,if transport==Transport::Paused{"Play (F3)"}else{"Pause (F3)"},SA::Toggle),(enabled,"-5s",SA::Back5),(enabled,"+5s",SA::Forward5),(!matches!(transport,Transport::Seeking{..}|Transport::Restarting{..}),"Restart (F2)",SA::Retry)]{
-                let response=ui.add_enabled(legal,egui::Button::new(label));nav.track(ui,t,action,TargetKind::Button,&response);
+            for (legal,label,tooltip,action) in [(enabled,"(F3)",if transport==Transport::Paused{"Play (F3)"}else{"Pause (F3)"},SA::Toggle),(enabled,"","Seek back 5 seconds",SA::Back5),(enabled,"","Seek forward 5 seconds",SA::Forward5),(!matches!(transport,Transport::Seeking{..}|Transport::Restarting{..}),"(F2)","Restart (F2)",SA::Retry)]{
+                let icon=match action{SA::Toggle=>if transport==Transport::Paused{Icon::Play}else{Icon::Pause},SA::Back5=>Icon::SkipBack,SA::Forward5=>Icon::SkipForward,SA::Retry=>Icon::Retry,_=>unreachable!()};let response=qw::toolbar_button(ui,t,icon,label,tooltip,legal);nav.track(ui,t,action,TargetKind::Button,&response);
             }
             let speed_response=ui.add_enabled_ui(enabled,|ui|{
+                ui.spacing_mut().interact_size.y=qw::TOOLBAR_HEIGHT;
+                ui.spacing_mut().button_padding.y=4.0;
                 egui::ComboBox::from_id_salt("replay-speed").width(82.0).selected_text(format!("View {:.2}x",nav.speed().unwrap_or(controls.speed))).show_ui(ui,|ui|{
                     for speed in [0.5,0.75,1.0,1.25,1.5,2.0]{
                         if ui.add_enabled(viewing_rate(rate,speed).is_some(),egui::Button::new(format!("{speed:.2}x")).selected(controls.speed==speed)).clicked(){actions.replay_speed=Some(speed);ui.close();}
@@ -292,7 +297,6 @@ fn replay_dock(ctx:&egui::Context,j:&Game<'_>,rate:f64,seconds:f64,transport:Tra
             }).inner;
             nav.set_native_popup(speed_response.inner.is_some());
             nav.track(ui,t,SA::Speed,TargetKind::Slider,&speed_response.response);
-            let response=ui.button(if library{"Back (Esc)"}else{"Quit (Esc)"});nav.track(ui,t,SA::Exit,TargetKind::Button,&response);
             let state=match transport{Transport::Running=>"Playing",Transport::Paused=>"Paused",Transport::Seeking{..}=>"Seeking…",Transport::Restarting{..}=>"Restarting…",Transport::Pausing=>"Pausing…",_=>"Resuming…"};
             ui.label(egui::RichText::new(format!("{} / {}",clock_text(target),clock_text(j.end))).strong());
             ui.label(egui::RichText::new("REPLAY · UNRANKED").strong().color(t.accent));
@@ -307,10 +311,18 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,ms
     let margin=(r.width()*0.025).clamp(8.0,24.0);let x=r.left()+margin;let right=r.right()-margin;
     let y=r.top()+margin;let bottom=r.bottom()-margin;let center=r.center();let s=&j.engine.score;
     let text_size=(r.width()*0.018).clamp(11.0,21.0);
+    let song_x=if j.replaying(){
+        let back=super::header::replay_back(ctx,t,Pos2::new(x,y),library,|ui,response|nav.track_toolbar(ui,t,SA::Exit,response));
+        back.right()+super::header::GAP
+    }else{x};
     if o.hud==Hud::Standard {
-        let song_clip=Rect::from_min_max(Pos2::new(x,y),Pos2::new((center.x-4.0).max(x),y+54.0));let song=p.with_clip_rect(song_clip);
-        label(&song,Pos2::new(x,y),Align2::LEFT_TOP,&c.title,text_size,fg);
-        label(&song,Pos2::new(x,y+text_size+4.0),Align2::LEFT_TOP,format!("{} · {}",c.artist,c.info.difficulty),12.0,muted);
+        // Clip song metadata rather than overlap the Back target or accuracy.
+        let song_right=(center.x-4.0).max(x);
+        if song_x<song_right{
+            let song_clip=Rect::from_min_max(Pos2::new(song_x,y),Pos2::new(song_right,y+54.0));let song=p.with_clip_rect(song_clip);
+            label(&song,Pos2::new(song_x,y),Align2::LEFT_TOP,&c.title,text_size,fg);
+            label(&song,Pos2::new(song_x,y+text_size+4.0),Align2::LEFT_TOP,format!("{} · {}",c.artist,c.info.difficulty),12.0,muted);
+        }
         let right_clip=p.with_clip_rect(Rect::from_min_max(Pos2::new(center.x+4.0,y),Pos2::new(right.max(center.x+4.0),y+54.0)));
         label(&right_clip,Pos2::new(right,y),Align2::RIGHT_TOP,if s.judged_heads==0{"—".into()}else{format!("{:.2}%",s.accuracy())},text_size+5.0,fg);
         let bpm=c.bpm_at(seconds)*rate;
@@ -351,7 +363,7 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,ms
     let count=if o.hud==Hud::Standard{4}else{3};
     let stack_height=offsets[count-1]+heights[count-1];
     let top_limit=y+if o.hud==Hud::Standard {52.0}else{12.0};
-    let dock_top=if j.replaying(){Some(replay_dock(ctx,j,rate,seconds,transport,t,replay_controls,&mut actions,library,nav))}else{None};
+    let dock_top=if j.replaying(){Some(replay_dock(ctx,j,rate,seconds,transport,t,replay_controls,&mut actions,nav))}else{None};
     let bottom_limit=dock_top.map_or(bottom-36.0,|top|top-8.0);
     let top_y=feedback_stack_top(receptor_y,receptor_gap,stack_height,o.reverse,top_limit,bottom_limit);
     for (i,(galley,color,visible)) in rows.into_iter().take(count).enumerate(){
@@ -369,7 +381,16 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,ms
         let title=match transport{Transport::Pausing=>"Pausing…",Transport::Paused=>"Paused",Transport::Countdown{..}=>"Get ready",Transport::Resuming=>"Resuming…",Transport::Restarting{..}=>"Restarting…",_=>""};
         egui::Window::new(title).id(egui::Id::new("r03-pause")).anchor(Align2::CENTER_CENTER,[0.0,0.0]).collapsible(false).resizable(false).show(ctx,|ui|{
             if let Some(n)=transport.countdown(ticks_ns()){ui.heading(n.to_string());ui.label("Press F3 to cancel");}
-            ui.horizontal(|ui|{nav.row();if transport==Transport::Paused||matches!(transport,Transport::Countdown{..}){let response=ui.button(if transport==Transport::Paused{"Resume (F3)"}else{"Cancel"});nav.track(ui,t,SA::Toggle,TargetKind::Button,&response);}let response=ui.button("Retry (F2)");nav.track(ui,t,SA::Retry,TargetKind::Button,&response);let response=ui.button(if library{"Back"}else{"Quit"});nav.track(ui,t,SA::Exit,TargetKind::Button,&response);});
+            ui.horizontal(|ui|{
+                ui.spacing_mut().item_spacing.x=super::header::GAP;
+                nav.row();
+                let response=super::header::back(ui,t,library,true);nav.track(ui,t,SA::Exit,TargetKind::Button,&response);
+                let response=qw::toolbar_button(ui,t,Icon::Retry,"(F2)","Retry (F2)",true);nav.track(ui,t,SA::Retry,TargetKind::Button,&response);
+                if transport==Transport::Paused||matches!(transport,Transport::Countdown{..}){
+                    let (icon,label)=if transport==Transport::Paused{(Icon::Play,"Resume (F3)")}else{(Icon::Close,"Cancel (F3)")};
+                    let response=qw::primary_button(ui,t,icon,label,true,Vec2::new(0.0,qw::TOOLBAR_HEIGHT));nav.track(ui,t,SA::Toggle,TargetKind::Button,&response);
+                }
+            });
             ui.horizontal_wrapped(|ui|nav.indicator(ui));
         });
     }

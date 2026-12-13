@@ -1,4 +1,5 @@
 //! P2-R02 Library screen. A committed SQLite snapshot drives the UI; never calculate MSD per frame.
+use super::{icons::Icon, widgets as qw};
 use super::{model::{self,Filter,Preferences,SongRow,Sort},theme::{self,Theme},preview::Preview,navigation::{Page,PageStack,controller::{Direction,EditKind,InputMode,NavCommand,NavFrame,NavId,Intent,FocusTransition,TargetKind,ActionOutcome,PageTransition,Registry},keymap::{InputRouter,Route},sdl as nav_sdl}};
 use egui_sdl3::{egui::{self,RichText,Vec2},sdl3};
 use crate::ui_canvas::EguiCanvas;
@@ -180,7 +181,7 @@ impl Screen {
             Action::GoToSong(chart,rate)=>{
                 if let Some(i)=self.charts.iter().position(|c|c.chart_id==chart){
                     self.nav_router.reset();self.pages.reset();self.history_pages.clear();self.recorded_pages.clear();
-                    self.filter=Filter{rate:(rate as f32).clamp(0.7,2.0),..Filter::default()};self.scope("all",String::new(),None);self.select_chart(i);self.rebuild();if let Some(r)=self.rows.get(self.cursor){let id=ln::song_id(r);self.focus_item(id);self.nav_ui.reveal=true;}self.save();
+                    self.filter=Filter{rate:(rate as f32).clamp(0.7,2.0),..Filter::default()};self.scope("",String::new(),None);self.select_chart(i);self.rebuild();if let Some(r)=self.rows.get(self.cursor){let id=ln::song_id(r);self.focus_item(id);self.nav_ui.reveal=true;}self.save();
                 }else{self.notice="Chart is no longer in the Library".into();}
             },
         }
@@ -332,26 +333,55 @@ impl Screen {
         }false
     }
     fn top(&mut self,root:&mut egui::Ui,t:&Theme){
-        egui::Panel::top("library-top").frame(egui::Frame::NONE.fill(t.background).inner_margin(egui::Margin::same(20))).show_inside(root,|ui|{
-            ui.horizontal(|ui|{ui.label(RichText::new("quatrill.").size(30.0).strong());ui.add_space(16.0);ui.label(RichText::new("FOUR KEYS. ONE FLOW.").size(11.0).color(t.muted));ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
-                match self.pages.current(){
-                    Page::Library=>{
+        use super::header;
+        header::bar(root,t,"library-top",|ui|{
+            match self.pages.current(){
+                Page::Library=>{
+                    header::brand(ui,t);
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
                         self.nav_ui.start_row(ln::TOOLBAR);
-                        button!(self,ui,t,ln::TOOLBAR,A::Settings,ui.button("Settings"));
-                        button!(self,ui,t,ln::TOOLBAR,A::Scores,ui.button("Scores"));
-                        button!(self,ui,t,ln::TOOLBAR,A::Refresh,ui.add_enabled(self.refresh.is_none(),egui::Button::new("Refresh")));
-                    },
-                    Page::Scores=>{
-                        self.history_nav.row(nm::TOOLBAR);
-                        for (label,id,a) in [("Settings","history.settings",HA::Settings),("Back to library","history.back",HA::Back)]{let response=ui.button(label);self.history_nav.track(self.pages.nav(),ui,t,nm::TOOLBAR,NavId::fixed(id),TargetKind::Button,a,&response,true);}
-                    },
-                    Page::ChartHistory|Page::RecordedResults=>{let response=ui.button("Back");self.history_nav.track(self.pages.nav(),ui,t,nm::TOOLBAR,NavId::fixed("history.back"),TargetKind::Button,HA::Back,&response,false);},
-                    Page::Settings=>{let r=ui.button("Back");if self.settings_nav.button(self.pages.nav(),ui,t,nm::TOOLBAR,super::settings_nav::id("settings-back"),r){self.settings_nav.back=true;}},
-                    Page::Calibration=>{let r=ui.button("Back");if self.calibration.toolbar(self.pages.nav(),ui,t,&r){self.back_page();}},
-                }
-            });});
-            if self.pages.current()==Page::Library {ui.add_space(8.0);let mut sort_anchor=None;self.nav_ui.start_row(ln::FILTERS);ui.horizontal_wrapped(|ui|{
-                let edit=track!(self,ui,t,ln::FILTERS,A::Search,TargetKind::Search,ui.add_sized([ui.available_width().mul_add(0.54,0.0).max(130.0),36.0],egui::TextEdit::singleline(&mut self.filter.text).hint_text("Search songs, artists, packs, charters  /")));
+                        // Library's RTL registration prepends each target.
+                        button!(self,ui,t,ln::TOOLBAR,A::Settings,qw::icon_button(ui,t,Icon::Settings,"Settings",true));
+                        button!(self,ui,t,ln::TOOLBAR,A::Scores,qw::icon_button(ui,t,Icon::Scores,"Scores",true));
+                        button!(self,ui,t,ln::TOOLBAR,A::Refresh,qw::icon_button(ui,t,Icon::Refresh,"Refresh library",self.refresh.is_none()));
+                    });
+                },
+                Page::Scores=>{
+                    self.history_nav.row(nm::TOOLBAR);
+                    let response=header::back(ui,t,true,false);
+                    self.history_nav.track(self.pages.nav(),ui,t,nm::TOOLBAR,NavId::fixed("history.back"),TargetKind::Button,HA::Back,&response,false);
+                    header::title(ui,t,"Scores");
+                    let (settings,reload)=ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
+                        (qw::icon_button(ui,t,Icon::Settings,"Settings",true),qw::icon_button(ui,t,Icon::Refresh,"Reload scores",true))
+                    }).inner;
+                    // Append in visual order, irrespective of RTL paint order.
+                    for (id,a,response) in [("scores.reload",HA::Reload,reload),("history.settings",HA::Settings,settings)]{
+                        self.history_nav.track(self.pages.nav(),ui,t,nm::TOOLBAR,NavId::fixed(id),TargetKind::Button,a,&response,false);
+                    }
+                },
+                Page::ChartHistory|Page::RecordedResults=>{
+                    let response=header::back(ui,t,true,false);
+                    self.history_nav.track(self.pages.nav(),ui,t,nm::TOOLBAR,NavId::fixed("history.back"),TargetKind::Button,HA::Back,&response,false);
+                    header::title(ui,t,if self.pages.current()==Page::ChartHistory{"Chart History"}else{"Results"});
+                },
+                Page::Settings=>{
+                    let r=header::back(ui,t,true,false);
+                    if self.settings_nav.button(self.pages.nav(),ui,t,nm::TOOLBAR,super::settings_nav::id("settings-back"),r){self.settings_nav.back=true;}
+                    header::title(ui,t,"Settings");
+                },
+                Page::Calibration=>{
+                    let r=header::back(ui,t,true,false);
+                    header::title(ui,t,"Calibration");
+                    if self.calibration.toolbar(self.pages.nav(),ui,t,&r){self.back_page();}
+                },
+            }
+        });
+        if self.pages.current()!=Page::Library{return;}
+        egui::Panel::top("library-filters").frame(egui::Frame::NONE.fill(t.background).inner_margin(egui::Margin::symmetric(header::INSET,8))).show_inside(root,|ui|{
+            let mut sort_anchor=None;self.nav_ui.start_row(ln::FILTERS);ui.horizontal_wrapped(|ui|{
+                qw::glyph(ui,t,Icon::Search);
+                let search_width=ui.available_width().mul_add(0.54,0.0).max(130.0);
+                let edit=track!(self,ui,t,ln::FILTERS,A::Search,TargetKind::Search,qw::toolbar_text_edit(ui,search_width,egui::TextEdit::singleline(&mut self.filter.text).hint_text("Search songs, artists, packs, charters  /")));
                 let requested=self.search_request;if requested{edit.request_focus();self.search_request=false;}
                 if edit.changed(){self.dirty=true;}
                 self.search_focus=requested||edit.has_focus();
@@ -359,9 +389,9 @@ impl Screen {
                     if !matches!(self.nav_ui.edit,Some(Edit::Search)) {self.begin_edit(EditKind::Search,A::Search);self.search_request=false;self.pages.nav().hide();}
                     self.nav_ui.native_focus=Some(edit.id);
                 }else if matches!(self.nav_ui.edit,Some(Edit::Search)){self.finish_edit(true,false);}
-                button!(self,ui,t,ln::FILTERS,A::Clear,ui.button("Clear"));
+                button!(self,ui,t,ln::FILTERS,A::Clear,qw::icon_button(ui,t,Icon::Close,"Clear search",true));
                 let sort=match &self.nav_ui.edit{Some(Edit::Sort{draft,..})=>*draft,_=>self.filter.sort};
-                let response=track!(self,ui,t,ln::FILTERS,A::Sort,TargetKind::Popup,ui.button(format!("{sort:?} ▾")));
+                let response=track!(self,ui,t,ln::FILTERS,A::Sort,TargetKind::Popup,qw::toolbar_button(ui,t,Icon::ChevronDown,&format!("{sort:?}"),"Sort search results",true));
                 sort_anchor=Some(response.rect);
                 if response.clicked(){if matches!(self.nav_ui.edit,Some(Edit::Sort{..})){self.finish_edit(true,false);}else{self.nav_actions.push(A::Sort);}}
             });
@@ -378,31 +408,30 @@ impl Screen {
                 track!(self,ui,t,ln::FILTERS,A::Min,TargetKind::Slider,theme::slider(ui,t,self.filter.limit,&mut self.filter.min,0.0..=50.0,0.5,100.0));ui.small(format!("{:.1}",self.filter.min));ui.label("–");
                 track!(self,ui,t,ln::FILTERS,A::Max,TargetKind::Slider,theme::slider(ui,t,self.filter.limit,&mut self.filter.max,0.0..=50.0,0.5,100.0));ui.small(format!("{:.1}",self.filter.max));ui.label("Rate");
                 track!(self,ui,t,ln::FILTERS,A::Rate,TargetKind::Slider,theme::slider(ui,t,true,&mut self.filter.rate,0.7..=2.0,0.1,100.0));ui.small(format!("{:.1}x",self.filter.rate));
-                button!(self,ui,t,ln::FILTERS,A::Random,ui.button("Random"));
+                button!(self,ui,t,ln::FILTERS,A::Random,qw::icon_button(ui,t,Icon::Random,"Random song (r)",true));
             });if self.filter!=old{if self.filter.min>self.filter.max{if self.filter.min!=old.min{self.filter.max=self.filter.min;}else{self.filter.min=self.filter.max;}}self.dirty=true;}
-            }
         });
     }
     fn settings(&mut self,root:&mut egui::Ui,t:&Theme){
         use super::settings_nav as n;
         let mut calibrate=false;let mut save=false;
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.background).inner_margin(egui::Margin::same(28))).show_inside(root,|ui|{egui::ScrollArea::vertical().show(ui,|ui|{
-            ui.heading("Settings");ui.add_space(18.0);theme::section(ui,t,"APPEARANCE");
+            theme::section(ui,t,"APPEARANCE");
             self.settings_nav.row(n::APPEARANCE);
             ui.horizontal_wrapped(|ui|{for (i,th) in self.themes.iter().enumerate(){let text=RichText::new(&th.name).color(th.text);let stroke=egui::Stroke::new(if i==self.theme_idx{2.0_f32}else{1.0_f32},if i==self.theme_idx{th.focus}else{th.border});let r=ui.add(egui::Button::new(text).fill(th.background).stroke(stroke).corner_radius(0).min_size(Vec2::new(110.0,42.0)));if self.settings_nav.button(self.pages.nav(),ui,t,n::APPEARANCE,NavId::dynamic("theme",[th.id.clone().into()]),r){self.theme_idx=i;self.theme_dirty=true;}}});
             if self.theme_dirty{self.prefs.theme=self.themes[self.theme_idx].id.clone();save=true;}
-            self.settings_nav.row(n::APPEARANCE);let r=ui.button("Reload themes");if self.settings_nav.button(self.pages.nav(),ui,t,n::APPEARANCE,n::id("reload-themes"),r){let (themes,errors)=theme::registry(&self.theme_dir);self.themes=themes;self.theme_idx=self.themes.iter().position(|t|t.id==self.prefs.theme).unwrap_or(0);self.theme_dirty=true;self.notice=errors.join("; ");}
+            self.settings_nav.row(n::APPEARANCE);let r=qw::action_button(ui,t,Icon::Refresh,"Reload themes",true);if self.settings_nav.button(self.pages.nav(),ui,t,n::APPEARANCE,n::id("reload-themes"),r){let (themes,errors)=theme::registry(&self.theme_dir);self.themes=themes;self.theme_idx=self.themes.iter().position(|t|t.id==self.prefs.theme).unwrap_or(0);self.theme_dirty=true;self.notice=errors.join("; ");}
             ui.small(format!("Custom themes: {}",self.theme_dir.display()));ui.add_space(20.0);theme::section(ui,t,"SONGS DIRECTORIES");
-            let mut remove=None;for (i,p) in self.roots.iter().enumerate(){self.settings_nav.row(n::DIRECTORIES);ui.horizontal(|ui|{ui.label(p.display().to_string());let r=ui.add_enabled(self.refresh.is_none()&&self.roots.len()>1,egui::Button::new("Remove"));if self.settings_nav.button(self.pages.nav(),ui,t,n::DIRECTORIES,NavId::dynamic("remove-directory",[p.as_os_str().to_owned()]),r){remove=Some(i);}});}if let Some(i)=remove{self.roots.remove(i);}
-            self.settings_nav.row(n::DIRECTORIES);ui.horizontal(|ui|{self.settings_nav.text(self.pages.nav(),ui,t,n::DIRECTORIES,n::id("directory-input"),"Songs directory",&mut self.root_input,280.);let r=ui.add_enabled(self.refresh.is_none(),egui::Button::new("Add"));if self.settings_nav.button(self.pages.nav(),ui,t,n::DIRECTORIES,n::id("add-directory"),r){let p=PathBuf::from(self.root_input.trim());if p.is_absolute()&&!self.roots.contains(&p){self.roots.push(p);self.root_input.clear();}else{self.notice="Enter a new absolute Songs path".into();}}});
-            self.settings_nav.row(n::DIRECTORIES);let r=ui.add_enabled(self.refresh.is_none(),egui::Button::new("Apply and refresh"));if self.settings_nav.button(self.pages.nav(),ui,t,n::DIRECTORIES,n::id("refresh-directories"),r){self.start_refresh();}
+            let mut remove=None;for (i,p) in self.roots.iter().enumerate(){self.settings_nav.row(n::DIRECTORIES);ui.horizontal(|ui|{ui.label(p.display().to_string());let r=qw::action_button(ui,t,Icon::Remove,"Remove",self.refresh.is_none()&&self.roots.len()>1);if self.settings_nav.button(self.pages.nav(),ui,t,n::DIRECTORIES,NavId::dynamic("remove-directory",[p.as_os_str().to_owned()]),r){remove=Some(i);}});}if let Some(i)=remove{self.roots.remove(i);}
+            self.settings_nav.row(n::DIRECTORIES);ui.horizontal(|ui|{self.settings_nav.text(self.pages.nav(),ui,t,n::DIRECTORIES,n::id("directory-input"),"Songs directory",&mut self.root_input,280.);let r=qw::action_button(ui,t,Icon::Add,"Add",self.refresh.is_none());if self.settings_nav.button(self.pages.nav(),ui,t,n::DIRECTORIES,n::id("add-directory"),r){let p=PathBuf::from(self.root_input.trim());if p.is_absolute()&&!self.roots.contains(&p){self.roots.push(p);self.root_input.clear();}else{self.notice="Enter a new absolute Songs path".into();}}});
+            self.settings_nav.row(n::DIRECTORIES);let r=qw::action_button(ui,t,Icon::Check,"Apply and refresh",self.refresh.is_none());if self.settings_nav.button(self.pages.nav(),ui,t,n::DIRECTORIES,n::id("refresh-directories"),r){self.start_refresh();}
             ui.add_space(20.0);theme::section(ui,t,"PREVIEW");self.settings_nav.row(n::PREVIEW);let mut preview=self.prefs.preview;let r=ui.checkbox(&mut preview,"Automatically preview selected song");if self.settings_nav.button(self.pages.nav(),ui,t,n::PREVIEW,n::id("preview"),r){self.prefs.preview=!self.prefs.preview;save=true;}
             ui.add_space(20.0);theme::section(ui,t,"GAMEPLAY");let old=self.prefs.gameplay.clone();super::gameplay::options_ui(ui,&mut self.prefs.gameplay,&mut self.key_draft,&mut self.notice,&mut self.settings_nav,self.pages.nav(),t);
             ui.add_space(20.0);theme::section(ui,t,"TIMING & CALIBRATION");calibrate=super::gameplay::timing_ui(ui,&mut self.prefs.gameplay,&mut self.settings_nav,self.pages.nav(),t);save|=self.prefs.gameplay!=old;
             ui.add_space(20.0);theme::section(ui,t,"KEYBOARD NAVIGATION");
             self.settings_nav.row(n::NAVIGATION);let mut vim=self.prefs.navigation.vim;let r=ui.checkbox(&mut vim,"Enable Vim keymap");if self.settings_nav.button(self.pages.nav(),ui,t,n::NAVIGATION,n::id("vim-keymap"),r){self.prefs.navigation.vim=!self.prefs.navigation.vim;self.nav_router.reset();save=true;}
             self.settings_nav.row(n::NAVIGATION);let mut indicator=self.prefs.navigation.indicator;let r=ui.checkbox(&mut indicator,"Show mode indicator");if self.settings_nav.button(self.pages.nav(),ui,t,n::NAVIGATION,n::id("mode-indicator"),r){self.prefs.navigation.indicator=!self.prefs.navigation.indicator;save=true;}
-            self.settings_nav.row(n::NAVIGATION);let r=ui.button("View keybindings");if self.settings_nav.button(self.pages.nav(),ui,t,n::NAVIGATION,n::id("keybindings"),r){self.settings_nav.help=true;}
+            self.settings_nav.row(n::NAVIGATION);let r=qw::action_button(ui,t,Icon::Help,"View keybindings",true);if self.settings_nav.button(self.pages.nav(),ui,t,n::NAVIGATION,n::id("keybindings"),r){self.settings_nav.help=true;}
         });});
         if save{self.save();}
         self.settings_nav.finish(root.ctx(),self.pages.nav(),self.prefs.navigation);
@@ -425,7 +454,7 @@ impl Screen {
         self.top(root,&t);
         if self.pages.current()==Page::Calibration{
             if !self.calibration.running()&&self.prefs.navigation.indicator{egui::Panel::bottom("calibration-nav-indicator").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(8))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|super::navigation::preferences::indicator(ui,self.pages.nav(),self.prefs.navigation));});}
-            if !self.notice.is_empty(){egui::Panel::bottom("calibration-notice").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(10))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|{ui.colored_label(t.warning,&self.notice);let r=ui.small_button("Dismiss");if self.calibration.notice(self.pages.nav(),ui,&t,&r){self.notice.clear();}});});}
+            if !self.notice.is_empty(){egui::Panel::bottom("calibration-notice").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(10))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|{ui.colored_label(t.warning,&self.notice);let r=qw::icon_button(ui,&t,Icon::Close,"Dismiss",true);if self.calibration.notice(self.pages.nav(),ui,&t,&r){self.notice.clear();}});});}
             match self.calibration.draw(root,&t,&self.prefs.gameplay,self.pages.nav()){
                 super::calibration::Outcome::Apply(mode,offset)=>{self.prefs.gameplay.apply_calibration(mode,offset);self.save();},super::calibration::Outcome::Back=>self.back_page(),super::calibration::Outcome::Dismiss=>self.notice.clear(),super::calibration::Outcome::None=>{},
             }
@@ -433,7 +462,7 @@ impl Screen {
         }
         if matches!(self.pages.current(),Page::Scores|Page::ChartHistory|Page::RecordedResults){
             if self.prefs.navigation.indicator{egui::Panel::bottom("history-nav-indicator").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(8))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|super::navigation::preferences::indicator(ui,self.pages.nav(),self.prefs.navigation));});}
-            if !self.notice.is_empty(){egui::Panel::bottom("history-notice").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(10))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|{ui.colored_label(t.warning,&self.notice);let response=ui.small_button("Dismiss");self.history_nav.track(self.pages.nav(),ui,&t,nm::NOTICE,NavId::fixed("history.dismiss"),TargetKind::Button,HA::Dismiss,&response,false);});});}
+            if !self.notice.is_empty(){egui::Panel::bottom("history-notice").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(10))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|{ui.colored_label(t.warning,&self.notice);let response=qw::icon_button(ui,&t,Icon::Close,"Dismiss",true);self.history_nav.track(self.pages.nav(),ui,&t,nm::NOTICE,NavId::fixed("history.dismiss"),TargetKind::Button,HA::Dismiss,&response,false);});});}
             let action=match self.pages.current(){
                 Page::Scores=>self.score_page.draw(root,&t,self.scores.as_ref(),&self.available,&mut self.history_nav,self.pages.nav()),
                 Page::ChartHistory=>if let Some(p)=self.history_pages.last_mut(){p.draw(root,&t,&self.available,&mut self.history_nav,self.pages.nav())}else{None},
@@ -450,7 +479,7 @@ impl Screen {
             if let Some(a)=action{self.score_action(a);}return;
         }
         self.rebuild();
-        egui::Panel::bottom("library-footer").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(10))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|{ui.label(RichText::new(format!("{} songs · {} charts",self.rows.len(),self.charts.len())).color(t.muted).size(12.0));super::navigation::preferences::indicator(ui,self.pages.nav(),self.prefs.navigation);if !self.status.is_empty(){ui.small(&self.status);}});if !self.notice.is_empty(){ui.horizontal_wrapped(|ui|{ui.label(RichText::new(&self.notice).color(t.warning).size(12.0));if self.pages.current()==Page::Library{button!(self,ui,&t,ln::NOTICE,A::Dismiss,ui.small_button("Dismiss"));}else{let r=ui.small_button("Dismiss");if self.settings_nav.button(self.pages.nav(),ui,&t,nm::NOTICE,super::settings_nav::id("settings-dismiss"),r){self.notice.clear();}}});}});
+        egui::Panel::bottom("library-footer").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(10))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|{ui.label(RichText::new(format!("{} songs · {} charts",self.rows.len(),self.charts.len())).color(t.muted).size(12.0));super::navigation::preferences::indicator(ui,self.pages.nav(),self.prefs.navigation);if !self.status.is_empty(){ui.small(&self.status);}});if !self.notice.is_empty(){ui.horizontal_wrapped(|ui|{ui.label(RichText::new(&self.notice).color(t.warning).size(12.0));if self.pages.current()==Page::Library{button!(self,ui,&t,ln::NOTICE,A::Dismiss,qw::icon_button(ui,&t,Icon::Close,"Dismiss",true));}else{let r=qw::icon_button(ui,&t,Icon::Close,"Dismiss",true);if self.settings_nav.button(self.pages.nav(),ui,&t,nm::NOTICE,super::settings_nav::id("settings-dismiss"),r){self.notice.clear();}}});}});
         if self.pages.current()==Page::Settings{
             self.settings(root,&t);
             return;
@@ -463,8 +492,9 @@ impl Screen {
             .frame(egui::Frame::NONE.fill(t.background).inner_margin(egui::Margin::same(16))).show_inside(root,|ui|{
             ui.set_min_width(ui.available_width());
             theme::section(ui,&t,"COLLECTION");ui.add_space(6.0);
-            for (row,(scope,label)) in ln::SCOPES.into_iter().enumerate(){
-                let response=ui.selectable_label(self.prefs.scope==scope&&self.prefs.pack.is_empty(),label);
+            let selected_pack=ln::selected_pack(&self.packs,&self.prefs);
+            for (row,(_,label)) in ln::SCOPES.into_iter().enumerate(){
+                let response=ui.selectable_label(self.prefs.pack.is_empty()&&selected_pack==row,label);
                 self.nav_ui.row(self.pages.nav(),ui,&t,&ln::pack_id(&self.packs,row).unwrap(),&response);
                 if response.clicked(){self.choose_pack(row);}
             }
@@ -506,7 +536,8 @@ impl Screen {
             ui.add_space(8.0);
             let can_play=c.root_available&&c.music.as_ref().is_some_and(|p|p.is_file());
             self.nav_ui.start_row(ln::DETAILS);
-            button!(self,ui,&t,ln::DETAILS,A::Play,theme::primary(ui,&t,"Play",can_play));
+            let play_size=Vec2::new(ui.available_width().max(1.0),42.0);
+            button!(self,ui,&t,ln::DETAILS,A::Play,qw::primary_button(ui,&t,Icon::Play,"Play",can_play,play_size));
             let key=(c.chart_id.clone(),crate::scores::rate_key(f64::from(self.filter.rate)));
             if self.pb_key.as_ref()!=Some(&key){
                 self.pb_label=match &self.scores{Some(db)=>match db.best(&key.0,f64::from(self.filter.rate)){Ok(Some(b))=>format!("Personal best · {} · {:.2}% · {} combo",b.grade,b.accuracy,b.combo),Ok(None)=>"Personal best —".into(),Err(e)=>format!("Personal best unavailable: {e}")},None=>"Personal best unavailable".into()};self.pb_replays=self.scores.as_ref().and_then(|db|db.top_five(&key.0,f64::from(self.filter.rate)).ok()).unwrap_or_default();self.pb_count=self.scores.as_ref().and_then(|db|db.chart_count(&key.0).ok()).unwrap_or(0);self.pb_key=Some(key);
@@ -514,8 +545,8 @@ impl Screen {
             ui.label(RichText::new(&self.pb_label).size(12.0).color(t.muted));
             self.nav_ui.start_row(ln::DETAILS);
             ui.horizontal_wrapped(|ui|{
-                button!(self,ui,&t,ln::DETAILS,A::History,ui.add_enabled(self.pb_count>0,egui::Button::new(format!("View history ({})",self.pb_count))));
-                button!(self,ui,&t,ln::DETAILS,A::Replay,ui.add_enabled(can_play&&!self.pb_replays.is_empty(),egui::Button::new("Replay PB")));
+                button!(self,ui,&t,ln::DETAILS,A::History,qw::action_button(ui,&t,Icon::History,&format!("View history ({})",self.pb_count),self.pb_count>0));
+                button!(self,ui,&t,ln::DETAILS,A::Replay,qw::action_button(ui,&t,Icon::Play,"Replay PB",can_play&&!self.pb_replays.is_empty()));
             });
             if !c.root_available{ui.colored_label(t.warning,"Songs root unavailable");}
             if c.root_available&&!can_play{ui.colored_label(t.warning,match &c.music{Some(p)=>format!("Missing music: {}",p.display()),None=>"No MUSIC file found".into()});}
@@ -602,7 +633,7 @@ impl Screen {
                         self.offset_focus=response.has_focus();if response.clicked()||self.offset_focus&&!response.dragged(){mouse_edit=true;self.nav_ui.release_focus=Some(response.id);}response
                     };
                     self.nav_ui.track(self.pages.nav(),ui,&t,ln::DETAILS,A::Offset.fixed(),A::Offset,TargetKind::Number,&response);
-                    button!(self,ui,&t,ln::DETAILS,A::ResetOffset,ui.button("Reset"));
+                    button!(self,ui,&t,ln::DETAILS,A::ResetOffset,qw::action_button(ui,&t,Icon::Retry,"Reset",true));
                 }));
                 if !editing&&value!=previous{self.prefs.set_song_correction(key,value);self.save();}
                 if mouse_edit{self.begin_edit(EditKind::Number,A::Offset);self.pages.nav().hide();ui.ctx().request_repaint();}
@@ -611,8 +642,10 @@ impl Screen {
             track!(self,ui,&t,ln::DETAILS,A::Autoplay,TargetKind::Toggle,ui.checkbox(&mut self.autoplay,"Autoplay (unranked)"));
             self.nav_ui.start_row(ln::DETAILS);
             ui.horizontal(|ui|{
-                button!(self,ui,&t,ln::DETAILS,A::Favorite,ui.button(if favorite{"Unfavorite"}else{"Favorite"}));
-                if track!(self,ui,&t,ln::DETAILS,A::Preview,TargetKind::Toggle,ui.checkbox(&mut self.prefs.preview,"Preview")).changed(){self.save();}
+                button!(self,ui,&t,ln::DETAILS,A::Favorite,qw::toggle_button(ui,&t,if favorite{Icon::StarFilled}else{Icon::Star},if favorite{"Remove from favorites"}else{"Add to favorites"},favorite,true));
+                let preview=self.prefs.preview;
+                let r=track!(self,ui,&t,ln::DETAILS,A::Preview,TargetKind::Toggle,qw::toggle_button(ui,&t,if preview{Icon::Volume}else{Icon::Muted},if preview{"Disable song preview"}else{"Enable song preview"},preview,true));
+                if r.clicked(){self.nav_actions.push(A::Preview);}
             });
             if !self.preview.status.is_empty(){ui.label(RichText::new(&self.preview.status).size(12.0).color(t.muted));}
         });});
@@ -623,8 +656,13 @@ impl Screen {
             self.prefs.detail_panel_width=Some(detail_panel.response.rect.width());
         }
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.background).inner_margin(egui::Margin::same(18))).show_inside(root,|ui|{
-            ui.label(RichText::new(if self.prefs.pack.is_empty(){"Your music"}else{&self.prefs.pack}).size(25.0));ui.add_space(12.0);let (header,_)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(1.0),18.0),egui::Sense::hover());ui.separator();
-            if self.rows.is_empty(){self.song_scroll_offset=None;song_header(ui,&t,header,song_columns(header));ui.add_space(30.0);ui.label("No songs to display. Adjust the filters or add a Songs directory in Settings.");return;}
+            let search=model::SearchScope::of(&self.filter,&self.prefs);
+            if let Some(scope)=search{
+                ui.label(RichText::new("Search results").size(25.0));
+                ui.label(RichText::new(format!("{} · Clear to browse {}",scope.label(),model::browse_label(&self.prefs))).size(12.0).color(t.muted));
+            }else{ui.label(RichText::new(model::browse_label(&self.prefs)).size(25.0));}
+            ui.add_space(12.0);let (header,_)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(1.0),18.0),egui::Sense::hover());ui.separator();
+            if self.rows.is_empty(){self.song_scroll_offset=None;song_header(ui,&t,header,song_columns(header));ui.add_space(30.0);ui.label(if search.is_some(){"No matching songs. Try another search or adjust the filters."}else{"No songs to display. Adjust the filters or add a Songs directory in Settings."});return;}
             let row_h=SONG_ROW_HEIGHT;self.nav_ui.song_viewport=(ui.available_height().max(0.0)/(row_h+ui.spacing().item_spacing.y)).floor().max(1.0) as usize;
             // Explicitly match the geometry used by song_scroll_target. Vertical
             // scrolling has no horizontal scrollbar to subtract from the height.
@@ -638,7 +676,15 @@ impl Screen {
             }
             let mut clicked=None;let mut play=false;let mut columns=None;
             let output=scroll.show_rows(ui,row_h,self.rows.len(),|ui,range|{for r in range{let row=&self.rows[r];let c=&self.charts[row.charts[0]];let selected=r==self.cursor;let (rect,response)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(1.0),row_h),egui::Sense::click());let p=ui.painter_at(rect);p.rect_filled(rect,0,if selected{t.selected}else if response.hovered(){t.hover}else{t.background});if selected{p.rect_filled(egui::Rect::from_min_size(rect.min,Vec2::new(3.0,rect.height())),0,t.focus);}let (left,right)=song_columns(rect);columns.get_or_insert((left,right));
-                let clip=egui::Rect::from_min_max(egui::pos2(left,rect.top()),egui::pos2((right-70.0).max(left),rect.bottom()));let text=p.with_clip_rect(clip);text.text(egui::pos2(left,rect.top()+11.0),egui::Align2::LEFT_TOP,model::title(c),egui::FontId::proportional(16.0),t.text);text.text(egui::pos2(left,rect.top()+33.0),egui::Align2::LEFT_TOP,&c.artist,egui::FontId::proportional(12.0),t.muted);
+                let clip=egui::Rect::from_min_max(egui::pos2(left,rect.top()),egui::pos2((right-70.0).max(left),rect.bottom()));let text=p.with_clip_rect(clip);
+                let (title_y,artist_y)=if search.is_some(){(4.0,25.0)}else{(11.0,33.0)};
+                text.text(egui::pos2(left,rect.top()+title_y),egui::Align2::LEFT_TOP,model::title(c),egui::FontId::proportional(16.0),t.text);text.text(egui::pos2(left,rect.top()+artist_y),egui::Align2::LEFT_TOP,&c.artist,egui::FontId::proportional(12.0),t.muted);
+                // Keep the existing row height/stride for keyboard reveal and half-page motion.
+                // A separate Pack line cannot be pushed offscreen by a long artist name.
+                let response=if search.is_some(){
+                    text.text(egui::pos2(left,rect.top()+40.0),egui::Align2::LEFT_TOP,&c.pack,egui::FontId::proportional(11.0),t.muted);
+                    response.on_hover_text(format!("{}\n{}\n{} / {}",model::title(c),c.artist,c.root.display(),c.pack))
+                }else{response};
                 p.text(egui::pos2(right,rect.top()+11.0),egui::Align2::RIGHT_TOP,model::rating(c,self.filter.rate).map(|v|format!("{v:.2}")).unwrap_or_else(||"—".into()),egui::FontId::proportional(16.0),t.text);p.text(egui::pos2(right,rect.top()+34.0),egui::Align2::RIGHT_TOP,format!("{} charts",row.charts.len()),egui::FontId::proportional(11.0),t.muted);p.line_segment([rect.left_bottom(),rect.right_bottom()],egui::Stroke::new(1.0_f32,t.border));
                 self.nav_ui.row(self.pages.nav(),ui,&t,&ln::song_id(row),&response);
                 if response.clicked(){clicked=Some(r);}if response.double_clicked(){clicked=Some(r);play=true;}

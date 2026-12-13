@@ -1,4 +1,5 @@
 //! P3-R02 history browser. Only summaries are cached, with virtualized rows.
+use super::{icons::Icon, widgets as qw};
 use crate::scores::{HistoryRecord,HistorySnapshot,Store};
 use super::theme::Theme;
 use super::{history_nav as hn,navigation::{controller::*,menu as nm}};
@@ -9,14 +10,7 @@ pub fn playable(r:&HistoryRecord,available:&HashSet<String>)->bool{
     available.contains(&r.chart_id) && r.engine_version==crate::scores::ENGINE_VERSION && (0.5..=2.0).contains(&r.rate)
 }
 pub fn replay_button(ui:&mut egui::Ui,t:&Theme,rect:egui::Rect,id:egui::Id,enabled:bool)->bool{
-    let response=ui.interact(rect,id,if enabled{egui::Sense::click()}else{egui::Sense::hover()});
-    let p=ui.painter_at(rect);let button=rect.shrink(3.0);
-    p.rect_filled(button,0,if enabled&&response.hovered(){t.hover}else{t.surface});
-    p.rect_stroke(button,0,egui::Stroke::new(1.0_f32,t.border),egui::StrokeKind::Inside);
-    let c=button.center();let color=if enabled{t.accent}else{t.muted};
-    p.add(egui::Shape::convex_polygon(vec![c+egui::vec2(-4.0,-6.0),c+egui::vec2(6.0,0.0),c+egui::vec2(-4.0,6.0)],color,egui::Stroke::NONE));
-    let clicked=enabled&&response.clicked();
-    response.on_hover_text(if enabled{"Watch replay"}else{"Replay unavailable: missing chart/audio or incompatible scoring version"});clicked
+    qw::cell_icon(ui,t,rect,id,Icon::Play,enabled,if enabled{"Watch replay"}else{"Replay unavailable: missing chart/audio or incompatible scoring version"}).clicked() && enabled
 }
 
 use egui_sdl3::egui::{self,RichText,Vec2};
@@ -152,33 +146,31 @@ impl Screen {
         if !self.loaded{self.reload(db);}
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.background).inner_margin(egui::Margin::same(20))).show_inside(root,|ui|{
             ui.horizontal_wrapped(|ui|{
-                ui.heading("Your scores");ui.add_space(20.0);
                 theme_metric(ui,t,"TOTAL RECORDS",self.snapshot.records.len());
                 theme_metric(ui,t,"CHARTS PLAYED",self.snapshot.songs.len());
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{
-                    let response=ui.button("Reload scores");nav.row(nm::TOOLBAR);nav.track(frame,ui,t,nm::TOOLBAR,NavId::fixed("scores.reload"),TargetKind::Button,Action::Reload,&response,false);
-                });
             });
             if let Some(e)=&self.error{ui.label(RichText::new(e).color(t.warning));}
             ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui|{
-                nav.row(nm::FILTERS);
-                for (tab,label,id) in [(Tab::Records,"Records","scores.records"),(Tab::Songs,"Songs","scores.songs")]{let response=ui.selectable_label(self.tab==tab,label);nav.track(frame,ui,t,nm::FILTERS,NavId::fixed(id),TargetKind::Button,Action::Tab(tab==Tab::Songs),&response,false);}
-                ui.label(RichText::new(if self.tab==Tab::Records{"Newest first"}else{"Last played"}).color(t.muted).size(12.0));
-            });
             let tab=self.tab;
             let view=match tab{Tab::Records=>&mut self.records,Tab::Songs=>&mut self.songs};
             ui.horizontal(|ui|{
+                qw::glyph(ui,t,Icon::Search);
                 let hint=if tab==Tab::Records{"Search records..."}else{"Search songs..."};
-                let edit=ui.add_sized([ui.available_width().mul_add(0.65,0.0).max(1.0),32.0],egui::TextEdit::singleline(&mut view.query).id(egui::Id::new(("scores-search",tab==Tab::Songs))).hint_text(hint));
+                let search_width=ui.available_width().mul_add(0.65,0.0).max(1.0);
+                let edit=qw::toolbar_text_edit(ui,search_width,egui::TextEdit::singleline(&mut view.query).id(egui::Id::new(("scores-search",tab==Tab::Songs))).hint_text(hint));
                 let changed=edit.changed();
                 nav.row(nm::FILTERS);nav.track(frame,ui,t,nm::FILTERS,NavId::fixed("scores.search"),TargetKind::Search,Action::Search,&edit,false);
                 if self.search_finish.is_some(){edit.surrender_focus();self.search_focus=false;self.search_request=false;}
                 else if self.search_request{edit.request_focus();self.search_request=false;self.search_focus=true;}
                 else{self.search_focus=edit.has_focus();}
-                let clear=ui.button("Clear");nav.track(frame,ui,t,nm::FILTERS,NavId::fixed("scores.clear"),TargetKind::Button,Action::Clear,&clear,false);
+                let clear=qw::icon_button(ui,t,Icon::Close,"Clear search",true);nav.track(frame,ui,t,nm::FILTERS,NavId::fixed("scores.clear"),TargetKind::Button,Action::Clear,&clear,false);
                 if changed{view.visible=filter(&self.snapshot,tab,&view.query);view.reset_scroll=true;}
                 ui.label(RichText::new(format!("{} shown",view.visible.len())).color(t.muted).size(12.0));
+            });
+            ui.horizontal_wrapped(|ui|{
+                nav.row(nm::FILTERS);
+                for (choice,label,id) in [(Tab::Records,"Records","scores.records"),(Tab::Songs,"Songs","scores.songs")]{let response=ui.selectable_label(tab==choice,label);nav.track(frame,ui,t,nm::FILTERS,NavId::fixed(id),TargetKind::Button,Action::Tab(choice==Tab::Songs),&response,false);}
+                ui.label(RichText::new(if tab==Tab::Records{"Newest first"}else{"Last played"}).color(t.muted).size(12.0));
             });
             let (header_rect,_)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(1.0),26.0),egui::Sense::hover());
             if view.visible.is_empty(){header(ui,t,header_rect,columns(body_rect(header_rect,tab),tab),tab);ui.add_space(18.0);ui.label(if self.error.is_some(){"Unable to load scores."}else if view.query.trim().is_empty(){"No saved scores yet."}else{"No matching scores."});return;}
