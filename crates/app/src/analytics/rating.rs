@@ -20,8 +20,8 @@ CREATE TABLE IF NOT EXISTS score_ratings(
 );
 PRAGMA user_version=4;
 "#;
-const MATCH:&str="r.score_id=s.id AND r.chart_id=s.chart_id AND r.rate=s.rate AND r.accuracy=s.accuracy AND r.engine_version=s.engine_version AND r.calc_version=?1 AND r.serialization_version=?2 AND r.rating_version=?3";
-const ELIGIBLE:&str="s.engine_version=?4 AND s.accuracy>0 AND s.accuracy<=100 AND s.rate>0 AND s.total_heads>0 AND s.judged_heads=s.total_heads AND s.grade!='N/A'";
+pub(super) const MATCH:&str="r.score_id=s.id AND r.chart_id=s.chart_id AND r.rate=s.rate AND r.accuracy=s.accuracy AND r.engine_version=s.engine_version AND r.calc_version=?1 AND r.serialization_version=?2 AND r.rating_version=?3";
+pub(super) const ELIGIBLE:&str="s.engine_version=?4 AND s.accuracy>0 AND s.accuracy<=100 AND s.rate>0 AND s.total_heads>0 AND s.judged_heads=s.total_heads AND s.grade!='N/A'";
 fn err(e:impl std::fmt::Display)->String{e.to_string()}
 #[derive(Clone,Debug)]
 pub struct Rated {
@@ -34,7 +34,7 @@ pub struct Summary {
     pub eligible:usize,pub rated:usize,pub all_eligible:usize,pub all_rated:usize,
     pub top:[Vec<Rated>;8],
 }
-fn valid(values:&[f32;8])->bool{values.iter().all(|v|v.is_finite()&&*v>=0.0&&*v<=100.0)}
+pub(super) fn valid(values:&[f32;8])->bool{values.iter().all(|v|v.is_finite()&&*v>=0.0&&*v<=100.0)}
 
 // Etterna MinaCalcHelpers.h::aggregate_skill (MIT, see licenses/Etterna-MIT.txt).
 // Use the same f32 search grid and f64 accumulation; erfc is the system math
@@ -55,19 +55,26 @@ fn aggregate(values:impl Iterator<Item=f32>+Clone)->f32{
 }
 // Highest accuracy PB per chart/rate. Then top two rate PBs per chart by
 // Overall SSR, with stable tie-breaks. Do not reward repeated attempts.
+pub(super) fn better_pb(r:&Rated,best:&Rated)->bool{
+    r.accuracy>best.accuracy||(r.accuracy==best.accuracy&&(r.combo>best.combo||(r.combo==best.combo&&r.id<best.id)))
+}
+pub(super) fn order_by_chart_ssr(a:&Rated,b:&Rated)->std::cmp::Ordering{
+    a.chart_id.cmp(&b.chart_id).then_with(||b.values[0].total_cmp(&a.values[0])).then_with(||a.id.cmp(&b.id))
+}
 fn select(rows:&[Rated])->Vec<&Rated>{
     let mut pbs=HashMap::<(&str,i64),&Rated>::new();
     for r in rows{
         let best=pbs.entry((&r.chart_id,r.rate_key)).or_insert(r);
-        if r.accuracy>best.accuracy||(r.accuracy==best.accuracy&&(r.combo>best.combo||(r.combo==best.combo&&r.id<best.id))){*best=r;}
+        if better_pb(r,best){*best=r;}
     }
     let mut ordered:Vec<_>=pbs.into_values().collect();
-    ordered.sort_by(|a,b|a.chart_id.cmp(&b.chart_id).then_with(||b.values[0].total_cmp(&a.values[0])).then_with(||a.id.cmp(&b.id)));
+    ordered.sort_by(|a,b|order_by_chart_ssr(a,b));
     let mut prev=None;let mut count=0;ordered.retain(|r|{let r=*r;if prev!=Some(r.chart_id.as_str()){prev=Some(r.chart_id.as_str());count=0;}count+=1;count<=2});
     ordered
 }
-fn player(rows:&[Rated])->Option<[f32;8]>{
-    let top=select(rows);if top.is_empty(){return None;}
+pub(super) fn player(rows:&[Rated])->Option<[f32;8]>{player_selected(&select(rows))}
+pub(super) fn player_selected(top:&[&Rated])->Option<[f32;8]>{
+    if top.is_empty(){return None;}
     let mut out=[0.0;8];
     for k in 1..8{out[k]=aggregate(top.iter().map(|r|r.values[k]));}
     out[0]=out[1..].iter().sum::<f32>()/7.0;Some(out)
@@ -150,6 +157,7 @@ impl Worker{
                     let ratings=calculate(path.clone(),library_db.clone(),&flag);
                     rating_done.store(true,Ordering::Release);
                     if !flag.load(Ordering::Relaxed){if let Err(e)=super::patterns::calculate(&path,&library_db,&flag){eprintln!("Pattern analytics: {e}");}}
+                    if !flag.load(Ordering::Relaxed){if let Err(e)=super::patterns::calculate_timing(&path,&library_db,&flag){eprintln!("Timing analytics: {e}");}}
                     ratings
                 }).map_err(err)?;Ok((stop,done,job))
             }){Ok(job)=>self.job=Some(job),Err(e)=>{self.error=Some(e);changed=true;}}

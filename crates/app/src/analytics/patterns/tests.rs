@@ -54,12 +54,12 @@ fn insert(c:&Connection,id:i64,day:i64,engine:&str,raw:&str,e:&Expected){
     let c=db();assert_eq!(c.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0)).unwrap(),5);
     let chart=jack();let g=Geometry::build(&chart).unwrap();let(raw,e)=played(&chart,1.0);
     for (id,day,engine) in [(1,0,ENGINE_VERSION),(2,-100,ENGINE_VERSION),(3,0,ENGINE_VERSION),(4,0,ENGINE_VERSION),(5,0,"old")]{insert(&c,id,day,engine,&raw,&e);}
-    let jobs=pending(&c).unwrap();assert_eq!(jobs.len(),4);
+    let jobs=pending(&c,false).unwrap();assert_eq!(jobs.len(),4);
     for p in &jobs{match p.id{1|2=>cache(&c,p,metrics::analyze(&g,&raw,1.0,&e)).unwrap(),3=>cache(&c,p,Err("bad judgment".into())).unwrap(),_=>{}}}
     let week=query(&c,Range::Days7).unwrap();let all=query(&c,Range::All).unwrap();assert_eq!((week.eligible,week.analyzed,week.rejected,week.pending),(3,1,1,1));assert_eq!((all.eligible,all.analyzed,all.rejected,all.pending),(4,2,1,1));assert_eq!(all.stats.patterns[Pattern::Jack as usize].total.notes(),12);
     c.execute("INSERT INTO chart_patterns VALUES('jack',?1,?2,?3)",params![DETECTOR_VERSION,METRICS_VERSION,g.encode()]).unwrap();assert_eq!(geometry(&c,"jack",&HashMap::new()).unwrap(),Some(g));
-    c.execute("UPDATE score_patterns SET metrics_version=0 WHERE score_id=1",[]).unwrap();assert_eq!(pending(&c).unwrap().len(),2);
-    c.execute("UPDATE scores SET rate=1.5 WHERE id=2",[]).unwrap();assert_eq!(pending(&c).unwrap().len(),3);
+    c.execute("UPDATE score_patterns SET metrics_version=0 WHERE score_id=1",[]).unwrap();assert_eq!(pending(&c,false).unwrap().len(),2);
+    c.execute("UPDATE scores SET rate=1.5 WHERE id=2",[]).unwrap();assert_eq!(pending(&c,false).unwrap().len(),3);
     c.execute("UPDATE chart_patterns SET detector_version=0",[]).unwrap();assert!(geometry(&c,"jack",&HashMap::new()).unwrap().is_none());
     assert_eq!(query(&c,Range::All).unwrap().analyzed,0);
 }
@@ -70,4 +70,33 @@ fn insert(c:&Connection,id:i64,day:i64,engine:&str,raw:&str,e:&Expected){
     let s=metrics::analyze(&g,&crate::replay::judgments(&c,&e),1.0,&expected(&e.score)).unwrap();
     for p in [Pattern::Stream,Pattern::Trill]{let m=&s.patterns[p as usize].total;assert_eq!(m.notes(),6);assert_eq!(m.accuracy(),Some(-275.0));assert_eq!(m.miss_pct(),Some(100.0));assert_eq!(m.mean_offset_ms(),None);}
     assert_eq!(s.patterns[Pattern::Jack as usize].total.notes(),0);
+}
+#[test]fn timing_reuses_strict_alignment_and_real_time_offsets(){
+    let c=jack();let g=Geometry::build(&c).unwrap();
+    for rate in [1.0,1.5]{
+        let(raw,e)=played(&c,rate);let s=metrics::analyze_timing(&g,&raw,rate,&e).unwrap();let m=&s.total.moments;
+        assert_eq!(m.counts,[5,0,0,0,0,1]);assert_eq!(s.lanes[1].moments,*m);assert_eq!(s.lanes[0].moments.notes(),0);
+        assert!(m.mean_offset_ms().unwrap().abs()<1e-9);assert!((m.deviation_ms().unwrap()-40.0_f64.sqrt()).abs()<1e-9);
+        assert_eq!((s.phases[0].notes(),s.phases[2].notes(),s.phases[4].notes(),s.phases[6].notes(),s.phases[8].notes(),s.phases[9].notes()),(1,1,1,1,1,1));
+        assert_eq!(s.phases[6].counts[5],1);
+        assert!(metrics::analyze_timing(&g,&raw.replacen("0\t0\t1\tW1","0\t0\t2\tW1",1),rate,&e).is_err());
+    }
+}
+#[test]fn timing_worker_reuses_geometry_and_caches_independently(){
+    use std::{fs,time::{SystemTime,UNIX_EPOCH}};
+    let dir=std::env::temp_dir().join(format!("quatrill-timing-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
+    fs::create_dir(&dir).unwrap();let path=dir.join("scores.db");let library=dir.join("absent.db");
+    let c=db();c.execute_batch(super::super::timing::SCHEMA).unwrap();
+    let chart=jack();let g=Geometry::build(&chart).unwrap();let(raw,e)=played(&chart,1.0);
+    for(id,day,engine)in [(1,0,ENGINE_VERSION),(2,-100,ENGINE_VERSION),(3,0,ENGINE_VERSION),(4,0,"old")]{insert(&c,id,day,engine,if id==3{"bad header"}else{&raw},&e);}
+    c.execute("INSERT INTO chart_patterns VALUES('jack',?1,?2,?3)",params![DETECTOR_VERSION,METRICS_VERSION,g.encode()]).unwrap();
+    // VACUUM INTO makes a real DB copy without enabling rusqlite's backup feature.
+    c.execute("VACUUM INTO ?1",[path.to_str().unwrap()]).unwrap();drop(c);
+    let stop=AtomicBool::new(true);assert_eq!(calculate_timing(&path,&library,&stop).unwrap(),0);stop.store(false,Ordering::Relaxed);
+    assert_eq!(calculate_timing(&path,&library,&stop).unwrap(),2);assert_eq!(calculate_timing(&path,&library,&stop).unwrap(),0);
+    let c=Connection::open(&path).unwrap();let week=super::super::timing::query(&c,Range::Days7).unwrap();let all=super::super::timing::query(&c,Range::All).unwrap();
+    assert_eq!((week.eligible,week.analyzed,week.rejected,week.pending),(2,1,1,0));assert_eq!((all.eligible,all.analyzed,all.rejected,all.pending),(3,2,1,0));assert_eq!(all.stats.total.moments.notes(),12);
+    assert_eq!(c.query_row("SELECT COUNT(*) FROM score_patterns",[],|r|r.get::<_,i64>(0)).unwrap(),0);
+    c.execute("UPDATE score_timing SET timing_version=0 WHERE score_id=1",[]).unwrap();assert_eq!(pending(&c,true).unwrap().len(),1);drop(c);
+    assert_eq!(calculate_timing(&path,&library,&stop).unwrap(),1);fs::remove_dir_all(dir).unwrap();
 }

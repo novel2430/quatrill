@@ -57,7 +57,7 @@ fn cell_rect(rect: Rect, edges: &[f32], k: usize) -> Rect {
     let pad = 5.0_f32.min((b-a)*0.5);
     Rect::from_min_max(pos2(a+pad,rect.top()),pos2(b-pad,rect.bottom()))
 }
-fn cells(ui: &Ui, t: &Theme, rect: Rect, edges: &[f32], values: &[&str], header: bool) {
+pub(super) fn cells(ui: &Ui, t: &Theme, rect: Rect, edges: &[f32], values: &[&str], header: bool) {
     let p = ui.painter_at(rect);
     for (k,value) in values.iter().enumerate() {
         let clip = cell_rect(rect,edges,k);
@@ -67,7 +67,7 @@ fn cells(ui: &Ui, t: &Theme, rect: Rect, edges: &[f32], values: &[&str], header:
             if header {t.muted} else {t.text});
     }
 }
-fn separator(ui: &Ui,t: &Theme,rect: Rect) {
+pub(super) fn separator(ui: &Ui,t: &Theme,rect: Rect) {
     ui.painter_at(rect).line_segment([rect.left_top(),rect.right_top()],Stroke::new(1.0_f32,t.border));
 }
 const PATTERN_EDGES: [f32; 6] = [0.0,0.25,0.44,0.67,0.82,1.0];
@@ -100,14 +100,14 @@ fn table_body(ui: &mut Ui,t: &Theme,s: &PatternSummary,selected: usize,menu: &mu
     }
     ui.spacing_mut().item_spacing.y=spacing;
 }
-fn tile(ui: &mut Ui,t: &Theme,label: &str,value: &str,tip: &str) {
+pub(super) fn tile(ui: &mut Ui,t: &Theme,label: &str,value: &str,tip: &str) {
     egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(10)).show(ui,|ui|{
         ui.set_min_width(ui.available_width().max(0.0));
         ui.label(RichText::new(label).size(12.0).color(t.muted));
         ui.label(RichText::new(value).size(23.0).strong().color(t.text));
     }).response.on_hover_text(tip);
 }
-fn judgment_colors(t: &Theme) -> [Color32;6] {
+pub(super) fn judgment_colors(t: &Theme) -> [Color32;6] {
     // Gameplay's six judgment hues, darkened for contrast on light themes.
     let rgb=if t.dark {[[146,224,242],[241,219,148],[159,216,158],[180,175,232],[239,179,130],[242,129,129]]}
         else {[[49,123,145],[151,115,29],[60,119,64],[106,90,166],[171,91,41],[174,63,63]]};

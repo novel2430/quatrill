@@ -92,7 +92,7 @@ pub fn short_date(day:i64)->String{let(_,m,d)=date(day);format!("{m:02}/{d:02}")
 pub fn monday(day:i64)->i64{day-(day+3).rem_euclid(7)}
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
 pub enum Period{#[default]Daily,Weekly,Monthly}
-impl Period{pub const ALL:[Self;3]=[Self::Daily,Self::Weekly,Self::Monthly];pub fn label(self)->&'static str{match self{Self::Daily=>"Daily",Self::Weekly=>"Weekly",Self::Monthly=>"Monthly"}}fn start(self,d:i64)->i64{match self{Self::Daily=>d,Self::Weekly=>monday(d),Self::Monthly=>d-date(d).2+1}}}
+impl Period{pub const ALL:[Self;3]=[Self::Daily,Self::Weekly,Self::Monthly];pub fn label(self)->&'static str{match self{Self::Daily=>"Daily",Self::Weekly=>"Weekly",Self::Monthly=>"Monthly"}}pub(crate) fn start(self,d:i64)->i64{match self{Self::Daily=>d,Self::Weekly=>monday(d),Self::Monthly=>d-date(d).2+1}}}
 /// Bound chart geometry to 90 recent buckets. All selected-range totals remain
 /// available in the metric cards. Empty days/buckets are explicit zeroes.
 pub fn buckets(p:&Profile,period:Period)->(Vec<(i64,Totals)>,bool){

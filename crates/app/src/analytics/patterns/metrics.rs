@@ -86,7 +86,7 @@ impl Metrics {
         if let Some(us)=event.offset {let ms=us as f64/1000.0;self.offset_sum_ms+=ms;self.offset_sq_ms+=ms*ms;}
         self.rps_sum+=rps;self.nps_sum+=nps;
     }
-    fn merge(&mut self,b:&Self) {for (a,v) in self.counts.iter_mut().zip(b.counts){*a+=v;}self.points+=b.points;self.offset_sum_ms+=b.offset_sum_ms;self.offset_sq_ms+=b.offset_sq_ms;self.rps_sum+=b.rps_sum;self.nps_sum+=b.nps_sum;}
+    pub(crate) fn merge(&mut self,b:&Self) {for (a,v) in self.counts.iter_mut().zip(b.counts){*a+=v;}self.points+=b.points;self.offset_sum_ms+=b.offset_sum_ms;self.offset_sq_ms+=b.offset_sq_ms;self.rps_sum+=b.rps_sum;self.nps_sum+=b.nps_sum;}
 }
 #[derive(Clone,Debug,Serialize,Deserialize,PartialEq)]
 pub struct Bucket {pub lower_rps:u32,pub metrics:Metrics}
@@ -107,7 +107,7 @@ pub struct Stats {
     // Pattern::ALL order; special order = Hold, Roll, Mine, Lift.
     pub patterns:[PatternStats;10], pub special:[Special;4],
 }
-impl Stats {pub(super) fn merge(&mut self,b:&Self){for (a,b) in self.patterns.iter_mut().zip(&b.patterns){a.merge(b);}for (a,b) in self.special.iter_mut().zip(&b.special){a.success+=b.success;a.failure+=b.failure;}}}
+impl Stats {pub(crate) fn merge(&mut self,b:&Self){for (a,b) in self.patterns.iter_mut().zip(&b.patterns){a.merge(b);}for (a,b) in self.special.iter_mut().zip(&b.special){a.success+=b.success;a.failure+=b.failure;}}}
 #[derive(Clone,Copy,Debug)] struct Hit {index:usize,offset:Option<i64>}
 #[derive(Default)] struct Events {head:Option<Hit>, outcome:Option<bool>}
 #[derive(Clone,Debug)] pub(super) struct Expected {pub counts:[u64;6],pub held:u64,pub dropped:u64,pub mines_hit:u64,pub mines_avoided:u64,pub total:u64,pub points:f64}
@@ -115,7 +115,7 @@ impl Stats {pub(super) fn merge(&mut self,b:&Self){for (a,b) in self.patterns.it
 /// Strictly align every stored judgment, including non-pattern notes and tails.
 /// A missing, duplicate or mismatched event rejects the entire score. Real-time
 /// offset is already rate-adjusted by the engine: never divide it by rate again.
-pub(super) fn analyze(g:&Geometry,raw:&str,rate:f64,expected:&Expected)->Result<Stats,String>{
+fn align(g:&Geometry,raw:&str,rate:f64,expected:&Expected)->Result<Vec<Events>,String>{
     if !rate.is_finite() || !(0.5..=2.0).contains(&rate) {return Err("Invalid score rate".into());}
     let mut lines=raw.lines();if lines.next()!=Some(HEADER){return Err("Unsupported judgment header".into());}
     let map:HashMap<_,_>=g.notes.iter().enumerate().map(|(i,n)|(n.index,i)).collect();
@@ -146,6 +146,15 @@ pub(super) fn analyze(g:&Geometry,raw:&str,rate:f64,expected:&Expected)->Result<
     }
     if counts!=expected.counts || counts.iter().sum::<u64>()!=expected.total || (held,dropped,mines_hit,mines_avoided)!=(expected.held,expected.dropped,expected.mines_hit,expected.mines_avoided){return Err("Judgments disagree with saved score counts".into());}
     if !expected.points.is_finite() || (points-expected.points).abs()>1e-6 {return Err("Judgments disagree with saved Wife3 points".into());}
+    for (n,ev) in g.notes.iter().zip(&events) {
+        if n.kind==NoteKind::Mine {ev.outcome.ok_or("Missing mine outcome")?;continue;}
+        ev.head.ok_or("Missing head judgment")?;
+        if matches!(n.kind,NoteKind::Hold|NoteKind::Roll) {ev.outcome.ok_or("Missing hold/roll outcome")?;}
+    }
+    Ok(events)
+}
+pub(super) fn analyze(g:&Geometry,raw:&str,rate:f64,expected:&Expected)->Result<Stats,String>{
+    let events=align(g,raw,rate,expected)?;
     let mut stats=Stats::default();
     for (n,ev) in g.notes.iter().zip(events) {
         if n.kind==NoteKind::Mine {let ok=ev.outcome.ok_or("Missing mine outcome")?;let s=&mut stats.special[2];if ok{s.success+=1}else{s.failure+=1}continue;}
@@ -153,6 +162,23 @@ pub(super) fn analyze(g:&Geometry,raw:&str,rate:f64,expected:&Expected)->Result<
         let special=match n.kind {NoteKind::Hold=>Some((0,ev.outcome.ok_or("Missing hold outcome")?)),NoteKind::Roll=>Some((1,ev.outcome.ok_or("Missing roll outcome")?)),NoteKind::Lift=>Some((3,hit.index!=5)),_=>None};
         if let Some((i,ok))=special {let s=&mut stats.special[i];if ok{s.success+=1}else{s.failure+=1}}
         for &(p,rps,nps) in &n.speeds {stats.patterns[p].add(hit,rps*rate,nps*rate);}
+    }
+    Ok(stats)
+}
+
+/// Timing counts each head once, independently of pattern membership.
+/// Phase uses scheduled source time from first to last judgable head (not note rank).
+pub(super) fn analyze_timing(g:&Geometry,raw:&str,rate:f64,expected:&Expected)->Result<crate::analytics::timing::Stats,String>{
+    let events=align(g,raw,rate,expected)?;
+    let mut times=g.notes.iter().filter(|n|n.kind!=NoteKind::Mine).map(|n|n.hit_us);
+    let first=times.next().ok_or("No timing heads")?;
+    let last=times.last().unwrap_or(first);
+    let mut stats=crate::analytics::timing::Stats::default();
+    for (n,ev) in g.notes.iter().zip(events) {
+        if let Some(hit)=ev.head {
+            let phase=crate::analytics::timing::phase(first,last,n.hit_us);
+            stats.add(n.lane as usize,phase,hit.index,hit.offset);
+        }
     }
     Ok(stats)
 }

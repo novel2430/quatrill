@@ -10,35 +10,44 @@ pub(super) fn coverage(r:Option<&Ratings>,running:bool,all:bool)->String{
         format!("{scope}\n{done}/{total} eligible scores rated\n{}\nMinaCalc v527 · Quatrill J4 Wife3",if running{"Calculating missing ratings"}else if done==total{"Rating cache up to date"}else{"Some ratings unavailable; original chart or calculation missing"})
     }else{format!("{scope}\nRating unavailable")}
 }
-fn tile(ui:&mut Ui,t:&Theme,label:&str,value:&str,tip:String){
+pub(super) fn tile(ui:&mut Ui,t:&Theme,label:&str,value:&str,tip:String){
     egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(12)).show(ui,|ui|{
         ui.set_min_width(ui.available_width().max(0.0));ui.label(RichText::new(label).color(t.muted).size(12.0));ui.label(RichText::new(value).size(25.0).strong().color(t.text));
     }).response.on_hover_text(tip);
 }
 fn axis(v:&[f32;8])->f32{let max=v[1..].iter().copied().fold(0.0,f32::max);(max/5.0).ceil().max(1.0)*5.0}
-const RADAR_WIDTH:f32=350.0;
-const BARS_WIDTH:f32=310.0;
-const CHART_HEIGHT:f32=250.0;
-const CHART_SCALE:f32=2.25;
-const CHART_GAP:f32=60.0;
-fn pair_scale(width:f32)->Option<f32>{
+pub(super) const RADAR_WIDTH:f32=350.0;
+pub(super) const BARS_WIDTH:f32=310.0;
+pub(super) const CHART_HEIGHT:f32=250.0;
+pub(super) const CHART_SCALE:f32=2.25;
+pub(super) const CHART_GAP:f32=60.0;
+pub(super) fn pair_scale(width:f32)->Option<f32>{
     let base=RADAR_WIDTH+BARS_WIDTH;
     (width>=base+CHART_GAP).then(||((width-CHART_GAP)/base).min(CHART_SCALE))
 }
 fn radar(ui:&mut Ui,t:&Theme,r:Option<[f32;8]>,factor:f32){
-    heading(ui,t,"Skill Profile");
+    heading(ui,t,"Skill Profile");radar_body(ui,t,r,None,factor);
+}
+pub(super) fn radar_body(ui:&mut Ui,t:&Theme,r:Option<[f32;8]>,previous:Option<[f32;8]>,factor:f32){
     let (rect,response)=ui.allocate_exact_size(Vec2::new((RADAR_WIDTH*factor).min(ui.available_width()).max(1.0),CHART_HEIGHT*factor),Sense::hover());
     if rect.width()<180.0{return;}
     let p=ui.painter_at(rect);let center=rect.center();let radius=(rect.width()*0.5-85.0*factor).clamp(10.0,90.0*factor);
-    let scale=r.as_ref().map_or(5.0,axis);
+    let scale=r.as_ref().map_or(5.0,axis).max(previous.as_ref().map_or(5.0,axis));
     let dir=|k:usize|{let a=k as f32*std::f32::consts::TAU/7.0-std::f32::consts::FRAC_PI_2;egui::vec2(a.cos(),a.sin())};
     let point=|k:usize,f:f32|center+dir(k)*radius*f;
     for j in 1..=5{let f=j as f32/5.0;let mut pts=(0..7).map(|k|point(k,f)).collect::<Vec<_>>();pts.push(pts[0]);p.add(Shape::line(pts,Stroke::new(0.8_f32*factor,t.border)));p.text(point(0,f)+egui::vec2(4.0*factor,0.0),Align2::LEFT_CENTER,format!("{:.0}",scale*f),FontId::proportional(9.0*factor),t.muted);}
     for k in 0..7{p.line_segment([center,point(k,1.0)],Stroke::new(0.8_f32*factor,t.border));let anchor=point(k,1.0)+dir(k)*13.0*factor;let align=if k==0{Align2::CENTER_BOTTOM}else if k<4{Align2::LEFT_CENTER}else{Align2::RIGHT_CENTER};p.text(anchor,align,SKILLSETS[k+1],FontId::proportional(11.0*factor),t.text);}
+    if let Some(v)=previous{
+        let pts=(0..7).map(|k|point(k,(v[k+1]/scale).clamp(0.0,1.0))).collect::<Vec<_>>();
+        let c=t.muted;let fill=Color32::from_rgba_unmultiplied(c.r(),c.g(),c.b(),24);
+        for k in 0..7{let a=pts[k];let b=pts[(k+1)%7];p.add(Shape::convex_polygon(vec![center,a,b],fill,Stroke::NONE));
+            let len=a.distance(b);if len>0.0{let d=(b-a)/len;let mut i=0.0;while i<len{p.line_segment([a+d*i,a+d*(i+4.0*factor).min(len)],Stroke::new(1.3_f32*factor,c));i+=7.0*factor;}}
+        }
+    }
     if let Some(v)=r{let mut pts=(0..7).map(|k|point(k,(v[k+1]/scale).clamp(0.0,1.0))).collect::<Vec<_>>();let fill=Color32::from_rgba_unmultiplied(t.accent.r(),t.accent.g(),t.accent.b(),52);
         for k in 0..7{p.add(Shape::convex_polygon(vec![center,pts[k],pts[(k+1)%7]],fill,Stroke::NONE));}
         for &pt in &pts{p.circle_filled(pt,2.5*factor,t.accent);}pts.push(pts[0]);p.add(Shape::line(pts,Stroke::new(1.7_f32*factor,t.accent)));
-        response.on_hover_text((1..8).map(|k|format!("{}: {:.2}",SKILLSETS[k],v[k])).collect::<Vec<_>>().join("\n"));
+        response.on_hover_text((1..8).map(|k|if let Some(old)=previous{format!("{}: {:.2} (previous {:.2})",SKILLSETS[k],v[k],old[k])}else{format!("{}: {:.2}",SKILLSETS[k],v[k])}).collect::<Vec<_>>().join("\n"));
     }else{p.text(center,Align2::CENTER_CENTER,"—",FontId::proportional(22.0),t.muted);}
 }
 fn skill_bars(ui:&mut Ui,t:&Theme,r:Option<[f32;8]>,factor:f32){
@@ -103,7 +112,7 @@ fn performances(ui:&mut Ui,t:&Theme,rows:&[Rated],skill:usize,menu:&mut Menu<Act
     }
     ui.spacing_mut().item_spacing.y=spacing;
 }
-fn centered_chart(ui:&mut Ui,width:f32,draw:impl FnOnce(&mut Ui)){
+pub(super) fn centered_chart(ui:&mut Ui,width:f32,draw:impl FnOnce(&mut Ui)){
     let offset=((ui.available_width()-width)*0.5).max(0.0);
     ui.horizontal_top(|ui|{
         let spacing=ui.spacing().item_spacing.x;ui.spacing_mut().item_spacing.x=0.0;

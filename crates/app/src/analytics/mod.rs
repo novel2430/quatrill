@@ -5,6 +5,8 @@ mod storage;
 pub mod profile;
 pub mod rating;
 pub mod patterns;
+pub mod timing;
+pub mod progression;
 pub use activity::{Activity, summary};
 pub(crate) use activity::query as activity_query;
 pub use session::{Outcome, Tracker};

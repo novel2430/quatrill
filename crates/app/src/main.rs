@@ -26,15 +26,18 @@ use ui::gameplay::{Options,Transport};
 use std::{path::PathBuf, time::{Duration, Instant}};
 
 #[derive(Debug, Default)]
-struct Args { analytics_summary:bool, pattern_summary:bool, pattern_backfill:bool, capture: Option<PathBuf>, capture_options: Option<PathBuf>, seconds: Option<f64>, fps: Option<u32>, vsync_off: bool, idle: bool, audio: bool, music: Option<PathBuf>, buffer: Option<u32>, rate: Option<f64>, simfile: Option<PathBuf>, chart: usize, list_charts: bool, autoplay:bool, offset_ms:f64, song_offset_ms:f64, xmod:Option<f32>, exit_on_complete:bool, songs:Vec<PathBuf>, library_db:Option<PathBuf>, lab:bool }
+struct Args { analytics_summary:bool, progression_summary:bool, pattern_summary:bool, pattern_backfill:bool, timing_summary:bool, timing_backfill:bool, capture: Option<PathBuf>, capture_options: Option<PathBuf>, seconds: Option<f64>, fps: Option<u32>, vsync_off: bool, idle: bool, audio: bool, music: Option<PathBuf>, buffer: Option<u32>, rate: Option<f64>, simfile: Option<PathBuf>, chart: usize, list_charts: bool, autoplay:bool, offset_ms:f64, song_offset_ms:f64, xmod:Option<f32>, exit_on_complete:bool, songs:Vec<PathBuf>, library_db:Option<PathBuf>, lab:bool }
 fn parse_args() -> Result<Option<Args>, String> {
     let mut a=Args::default(); let mut it=std::env::args().skip(1);
     while let Some(arg)=it.next() {
         match arg.as_str() {
-            "--help" | "-h" => { println!("quatrill [--analytics-summary | --pattern-summary | --pattern-backfill] [--songs DIR (repeatable)] [--library-db FILE] [--lab] [--capture DIR] [--capture-options FILE (direct autoplay capture only)] [--seconds N] [--fps N] [--no-vsync] [--idle] [--audio | --music FILE] [--buffer FRAMES] [--rate N] [--simfile FILE --chart N | --simfile FILE --list-charts] [--autoplay] [--offset-ms N] [--xmod N] [--exit-on-complete]\nDefault: Library. j/k browse, h/l charts, / search, Enter play. Gameplay: configured lane keys (default DFJK), F2 retry, F3 pause/resume, F4 performance (first unused F4–F8), Esc back (direct CLI: quit). --lab retains debug controls; --capture writes timing/score logs."); return Ok(None); }
+            "--help" | "-h" => { println!("quatrill [--analytics-summary | --pattern-summary | --pattern-backfill | --timing-summary | --timing-backfill | --progression-summary] [--songs DIR (repeatable)] [--library-db FILE] [--lab] [--capture DIR] [--capture-options FILE (direct autoplay capture only)] [--seconds N] [--fps N] [--no-vsync] [--idle] [--audio | --music FILE] [--buffer FRAMES] [--rate N] [--simfile FILE --chart N | --simfile FILE --list-charts] [--autoplay] [--offset-ms N] [--xmod N] [--exit-on-complete]\nDefault: Library. j/k browse, h/l charts, / search, Enter play. Gameplay: configured lane keys (default DFJK), F2 retry, F3 pause/resume, F4 performance (first unused F4–F8), Esc back (direct CLI: quit). --lab retains debug controls; --capture writes timing/score logs."); return Ok(None); }
             "--analytics-summary" => a.analytics_summary=true,
+            "--progression-summary" => a.progression_summary=true,
             "--pattern-summary" => a.pattern_summary=true,
             "--pattern-backfill" => a.pattern_backfill=true,
+            "--timing-summary" => a.timing_summary=true,
+            "--timing-backfill" => a.timing_backfill=true,
             "--songs" => a.songs.push(it.next().ok_or("missing Songs directory")?.into()),
             "--library-db" => a.library_db=Some(it.next().ok_or("missing library database")?.into()),
             "--lab" => a.lab=true,
@@ -136,6 +139,8 @@ impl Input {
 }
 
 fn run(args: Args) -> Result<(),String> {
+    if args.progression_summary{return analytics::progression::cli();}
+    if args.timing_summary||args.timing_backfill{return analytics::timing::cli(args.library_db,args.timing_backfill);}
     if args.pattern_summary||args.pattern_backfill{return analytics::patterns::cli(args.library_db,args.pattern_backfill);}
     if args.analytics_summary{return analytics::summary(args.library_db);}
     if args.list_charts {

@@ -2,6 +2,9 @@
 mod charts;
 mod skills;
 mod patterns;
+mod timing;
+mod progression;
+use crate::analytics::timing::Summary as TimingSummary;
 use crate::analytics::patterns::Summary as PatternSummary;
 use crate::analytics::rating::Summary as Ratings;
 use quatrill_content::difficulty::SKILLSETS;
@@ -14,16 +17,22 @@ const SIDEBAR:GroupId=GroupId("profile.sidebar");
 const CALENDAR:GroupId=GroupId("profile.calendar");
 const PATTERNS:GroupId=GroupId("profile.patterns");
 const PATTERN_DETAIL:GroupId=GroupId("profile.pattern-detail");
+const TIMING_DISTRIBUTION:GroupId=GroupId("profile.timing-distribution");
+const TIMING_PHASE:GroupId=GroupId("profile.timing-phase");
+const PROGRESSION_PERFORMANCE:GroupId=GroupId("profile.progression-performance");
+const PROGRESSION_SKILLS:GroupId=GroupId("profile.progression-skills");
+const PROGRESSION_EVOLUTION:GroupId=GroupId("profile.progression-evolution");
+const PROGRESSION_PATTERN:GroupId=GroupId("profile.progression-pattern");
 const PATTERN_COMPARE:GroupId=GroupId("profile.pattern-compare");
-#[derive(Clone,Copy,Default,PartialEq,Eq)]enum Tab{#[default]Overview,Activity,Skills,Patterns}
-impl Tab{fn label(self)->&'static str{match self{Self::Overview=>"Overview",Self::Activity=>"Activity",Self::Skills=>"Skills",Self::Patterns=>"Patterns"}}}
-#[derive(Clone,Copy)]enum Action{Back,Reload,Tab(Tab),Range(Range),Period(Period),Day(i64),Skill(usize),Pattern(usize),PatternMetric(bool,patterns::Metric),PatternCompare(usize),Recorded(i64)}
-impl Action{fn id(self)->NavId{match self{Self::Back=>NavId::fixed("profile.back"),Self::Reload=>NavId::fixed("profile.reload"),Self::Tab(v)=>NavId::dynamic("profile.tab",[v.label().into()]),Self::Range(v)=>NavId::dynamic("profile.range",[v.label().into()]),Self::Period(v)=>NavId::dynamic("profile.period",[v.label().into()]),Self::Day(d)=>NavId::dynamic("profile.day",[d.to_string().into()]),Self::Skill(k)=>NavId::dynamic("profile.skill",[k.to_string().into()]),Self::Pattern(k)=>NavId::dynamic("profile.pattern",[k.to_string().into()]),Self::PatternMetric(compare,m)=>NavId::dynamic("profile.pattern-metric",[compare.to_string().into(),m.label().into()]),Self::PatternCompare(k)=>NavId::dynamic("profile.pattern-compare",[k.to_string().into()]),Self::Recorded(id)=>NavId::dynamic("profile.rated-score",[id.to_string().into()])}}}
-#[derive(Default)]pub struct Screen{tab:Tab,range:Range,period:Period,selected_day:Option<i64>,snapshot:Option<Result<Profile,String>>,menu:Menu<Action>,scroll:[f32;4],ratings:Option<Result<Ratings,String>>,skill:usize,pattern_summary:Option<Result<PatternSummary,String>>,patterns:patterns::State}
+#[derive(Clone,Copy,Default,PartialEq,Eq)]enum Tab{#[default]Overview,Activity,Skills,Patterns,Timing,Progression}
+impl Tab{fn label(self)->&'static str{match self{Self::Overview=>"Overview",Self::Activity=>"Activity",Self::Skills=>"Skills",Self::Patterns=>"Patterns",Self::Timing=>"Timing",Self::Progression=>"Progression"}}}
+#[derive(Clone,Copy)]enum Action{Back,Reload,Tab(Tab),Range(Range),Period(Period),Day(i64),Skill(usize),Pattern(usize),PatternMetric(bool,patterns::Metric),PatternCompare(usize),TimingLane(timing::Lane),TimingMetric(timing::Metric),Progression(progression::Control),Recorded(i64)}
+impl Action{fn id(self)->NavId{match self{Self::Back=>NavId::fixed("profile.back"),Self::Reload=>NavId::fixed("profile.reload"),Self::Tab(v)=>NavId::dynamic("profile.tab",[v.label().into()]),Self::Range(v)=>NavId::dynamic("profile.range",[v.label().into()]),Self::Period(v)=>NavId::dynamic("profile.period",[v.label().into()]),Self::Day(d)=>NavId::dynamic("profile.day",[d.to_string().into()]),Self::Skill(k)=>NavId::dynamic("profile.skill",[k.to_string().into()]),Self::Pattern(k)=>NavId::dynamic("profile.pattern",[k.to_string().into()]),Self::PatternMetric(compare,m)=>NavId::dynamic("profile.pattern-metric",[compare.to_string().into(),m.label().into()]),Self::PatternCompare(k)=>NavId::dynamic("profile.pattern-compare",[k.to_string().into()]),Self::TimingLane(v)=>NavId::dynamic("profile.timing-lane",[v.label().into()]),Self::TimingMetric(v)=>NavId::dynamic("profile.timing-metric",[v.label().into()]),Self::Progression(v)=>NavId::dynamic("profile.progression",[format!("{v:?}").into()]),Self::Recorded(id)=>NavId::dynamic("profile.rated-score",[id.to_string().into()])}}}
+#[derive(Default)]pub struct Screen{tab:Tab,range:Range,period:Period,selected_day:Option<i64>,snapshot:Option<Result<Profile,String>>,menu:Menu<Action>,scroll:[f32;6],ratings:Option<Result<Ratings,String>>,skill:usize,pattern_summary:Option<Result<PatternSummary,String>>,patterns:patterns::State,timing_summary:Option<Result<timing::View,String>>,timing:timing::State,progression_view:Option<Result<progression::View,String>>,progression:progression::State}
 pub enum Outcome{Back,Recorded(i64),Reload}
 impl Screen{
     pub fn invalidate(&mut self){self.snapshot=None;self.invalidate_ratings();}
-    pub fn invalidate_ratings(&mut self){self.ratings=None;self.pattern_summary=None;}
+    pub fn invalidate_ratings(&mut self){self.ratings=None;self.pattern_summary=None;self.timing_summary=None;self.progression_view=None;}
     pub fn enter(&mut self){self.invalidate();self.menu.reset();}
     pub fn begin(&mut self){self.menu.begin();}
     pub fn command(&mut self,c:NavCommand){self.menu.commands.push_back(c);}
@@ -31,12 +40,15 @@ impl Screen{
     pub fn header(&mut self,ui:&mut Ui,t:&Theme,frame:&NavFrame){self.menu.row(nm::TOOLBAR);let r=header::back(ui,t,true,false);track(&mut self.menu,frame,ui,t,nm::TOOLBAR,Action::Back,&r);header::title(ui,t,"Profile");ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{let r=qw::icon_button(ui,t,Icon::Refresh,"Reload profile",true);track(&mut self.menu,frame,ui,t,nm::TOOLBAR,Action::Reload,&r);});}
     /// PageStack retains the originating Profile frame when opening a score.
     pub fn draw(&mut self,root:&mut Ui,t:&Theme,store:Option<&Store>,library:&[ChartEntry],frame:&mut NavFrame,rating_running:bool,rating_error:Option<&str>,analytics_running:bool)->Option<Outcome>{
-        if self.snapshot.is_none()&&self.tab!=Tab::Patterns{self.snapshot=Some(store.ok_or_else(||"Score database unavailable".to_string()).and_then(|s|s.profile(library,self.range)));}
+        if self.snapshot.is_none()&&!matches!(self.tab,Tab::Patterns|Tab::Timing|Tab::Progression){self.snapshot=Some(store.ok_or_else(||"Score database unavailable".to_string()).and_then(|s|s.profile(library,self.range)));}
         if self.ratings.is_none()&&matches!(self.tab,Tab::Overview|Tab::Skills){self.ratings=Some(store.ok_or_else(||"Score database unavailable".to_string()).and_then(|s|s.ratings(self.range)));}
         if self.pattern_summary.is_none()&&self.tab==Tab::Patterns{self.pattern_summary=Some(store.ok_or_else(||"Score database unavailable".to_string()).and_then(|s|s.pattern_summary(self.range)));}
+        if self.timing_summary.is_none()&&self.tab==Tab::Timing{self.timing_summary=Some(store.ok_or_else(||"Score database unavailable".to_string()).and_then(|s|s.timing_summary(self.range)).map(timing::View::new));}
+        if self.progression_view.is_none()&&self.tab==Tab::Progression{self.progression_view=Some(store.ok_or_else(||"Score database unavailable".to_string()).and_then(Store::progression).map(progression::View::new));}
+        let mut opened_score=None;
         let width=root.available_rect_before_wrap().width();
         if width>=540.0{let sidebar=(width*0.22).clamp(132.0,190.0);egui::Panel::left("profile-sidebar").resizable(false).default_size(sidebar).size_range(sidebar..=sidebar).show_separator_line(true).frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(12))).show_inside(root,|ui|{self.tabs(ui,t,frame,true);});}
-        let tab=self.tab;let scroll_index=match tab{Tab::Overview=>0,Tab::Activity=>1,Tab::Skills=>2,Tab::Patterns=>3};
+        let tab=self.tab;let scroll_index=match tab{Tab::Overview=>0,Tab::Activity=>1,Tab::Skills=>2,Tab::Patterns=>3,Tab::Timing=>4,Tab::Progression=>5};
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.background).inner_margin(egui::Margin::same(20))).show_inside(root,|ui|{
             if width<540.0{ui.horizontal_wrapped(|ui|{self.tabs(ui,t,frame,false);});}
             header::title(ui,t,tab.label());self.menu.row(nm::FILTERS);
@@ -47,6 +59,10 @@ impl Screen{
             let out=area.show(ui,|ui|{
                 if tab==Tab::Patterns{
                     patterns::draw(ui,t,self.pattern_summary.as_ref(),&mut self.patterns,analytics_running,&mut self.menu,frame);
+                }else if tab==Tab::Timing{
+                    timing::draw(ui,t,self.timing_summary.as_ref(),&self.timing,analytics_running,&mut self.menu,frame);
+                }else if tab==Tab::Progression{
+                    opened_score=progression::draw(ui,t,self.progression_view.as_mut(),self.range,&mut self.progression,analytics_running,&mut self.menu,frame);
                 }else{match self.snapshot.as_ref().expect("loaded"){
                     Err(e)=>{ui.colored_label(t.warning,format!("Profile unavailable: {e}"));note(ui,t,"Use Reload to try again.");},
                     Ok(p)=>{note(ui,t,format!("{} – {} · Local dates",data::date_label(p.first),data::date_label(p.today)));if p.total.attempts()==0{note(ui,t,"No plays in this range. Completed scores and new manual attempts will appear here.");}
@@ -54,23 +70,23 @@ impl Screen{
                             Tab::Overview=>overview(ui,t,p,self.ratings.as_ref().and_then(|r|r.as_ref().ok()),rating_running),
                             Tab::Activity=>activity(ui,t,p,self.period,self.selected_day,&mut self.menu,frame),
                             Tab::Skills=>skills::draw(ui,t,self.ratings.as_ref(),self.skill,rating_running,rating_error,&mut self.menu,frame),
-                            Tab::Patterns=>unreachable!("handled separately"),
+                            Tab::Patterns|Tab::Timing|Tab::Progression=>unreachable!("handled separately"),
                         }
                     }
                 }
                 }
             });self.scroll[scroll_index]=out.state.offset.y;
         });
-        match self.menu.finish_ordered(frame,SIDEBAR,None,None,&[nm::TOOLBAR,SIDEBAR,nm::FILTERS,CALENDAR,PATTERNS,PATTERN_DETAIL,PATTERN_COMPARE,nm::ACTIONS,nm::LIST]){
+        match self.menu.finish_ordered(frame,SIDEBAR,None,None,&[nm::TOOLBAR,SIDEBAR,nm::FILTERS,CALENDAR,PATTERNS,PATTERN_DETAIL,PATTERN_COMPARE,TIMING_DISTRIBUTION,TIMING_PHASE,PROGRESSION_PERFORMANCE,PROGRESSION_SKILLS,PROGRESSION_EVOLUTION,PROGRESSION_PATTERN,nm::ACTIONS,nm::LIST]){
             Intent::Back|Intent::Activate(Action::Back)=>return Some(Outcome::Back),
             Intent::Activate(Action::Reload)=>{self.invalidate();return Some(Outcome::Reload);},Intent::Activate(Action::Tab(v))=>self.tab=v,
-            Intent::Activate(Action::Range(v))=>{if v!=self.range{self.range=v;self.selected_day=None;self.invalidate();}},
-            Intent::Activate(Action::Period(v))=>self.period=v,Intent::Activate(Action::Day(v))=>self.selected_day=Some(v),Intent::Activate(Action::Skill(k))=>self.skill=k,Intent::Activate(Action::Pattern(k))=>self.patterns.selected=k,Intent::Activate(Action::PatternMetric(compare,m))=>{if compare{self.patterns.compare_metric=m;}else{self.patterns.metric=m;}},Intent::Activate(Action::PatternCompare(k))=>self.patterns.compare[k]=!self.patterns.compare[k],Intent::Activate(Action::Recorded(id))=>return Some(Outcome::Recorded(id)),_=>{},
-        }None
+            Intent::Activate(Action::Range(v))=>{if v!=self.range{self.range=v;self.selected_day=None;let history=self.progression_view.take();self.invalidate();self.progression_view=history;}},
+            Intent::Activate(Action::Period(v))=>self.period=v,Intent::Activate(Action::Day(v))=>self.selected_day=Some(v),Intent::Activate(Action::Skill(k))=>self.skill=k,Intent::Activate(Action::Pattern(k))=>self.patterns.selected=k,Intent::Activate(Action::PatternMetric(compare,m))=>{if compare{self.patterns.compare_metric=m;}else{self.patterns.metric=m;}},Intent::Activate(Action::PatternCompare(k))=>self.patterns.compare[k]=!self.patterns.compare[k],Intent::Activate(Action::TimingLane(v))=>self.timing.lane=v,Intent::Activate(Action::TimingMetric(v))=>self.timing.metric=v,Intent::Activate(Action::Progression(v))=>self.progression.apply(v),Intent::Activate(Action::Recorded(id))=>return Some(Outcome::Recorded(id)),_=>{},
+        }opened_score.map(Outcome::Recorded)
     }
-    fn tabs(&mut self,ui:&mut Ui,t:&Theme,frame:&NavFrame,vertical:bool){if !vertical{self.menu.row(SIDEBAR);}for tab in [Tab::Overview,Tab::Activity,Tab::Skills,Tab::Patterns]{if vertical{self.menu.row(SIDEBAR);}let r=if vertical{super::settings::components::sidebar_item(ui,t,match tab{Tab::Overview=>Icon::Activity,Tab::Activity=>Icon::Timer,Tab::Skills=>Icon::Target,Tab::Patterns=>Icon::Layers},tab.label(),self.tab==tab)}else{ui.add_sized([100.0,32.0],egui::Button::new(tab.label()).selected(self.tab==tab).corner_radius(0))};track(&mut self.menu,frame,ui,t,SIDEBAR,Action::Tab(tab),&r);}}
+    fn tabs(&mut self,ui:&mut Ui,t:&Theme,frame:&NavFrame,vertical:bool){if !vertical{self.menu.row(SIDEBAR);}for tab in [Tab::Overview,Tab::Activity,Tab::Skills,Tab::Patterns,Tab::Timing,Tab::Progression]{if vertical{self.menu.row(SIDEBAR);}let r=if vertical{super::settings::components::sidebar_item(ui,t,match tab{Tab::Overview=>Icon::Activity,Tab::Activity=>Icon::Timer,Tab::Skills=>Icon::Target,Tab::Patterns=>Icon::Layers,Tab::Timing=>Icon::Keyboard,Tab::Progression=>Icon::History},tab.label(),self.tab==tab)}else{ui.add_sized([100.0,32.0],egui::Button::new(tab.label()).selected(self.tab==tab).corner_radius(0))};track(&mut self.menu,frame,ui,t,SIDEBAR,Action::Tab(tab),&r);}}
 }
-fn track(menu:&mut Menu<Action>,frame:&NavFrame,ui:&Ui,t:&Theme,g:GroupId,a:Action,r:&egui::Response){let id=a.id();if menu.reveal&&frame.is_active(&id)&&matches!(g,nm::ACTIONS|CALENDAR|nm::LIST|PATTERNS|PATTERN_DETAIL|PATTERN_COMPARE){r.scroll_to_me(None);}menu.track(frame,ui,t,g,id,TargetKind::Button,a,r,false);}
+fn track(menu:&mut Menu<Action>,frame:&NavFrame,ui:&Ui,t:&Theme,g:GroupId,a:Action,r:&egui::Response){let id=a.id();if menu.reveal&&frame.is_active(&id)&&matches!(g,nm::ACTIONS|CALENDAR|nm::LIST|PATTERNS|PATTERN_DETAIL|PATTERN_COMPARE|TIMING_DISTRIBUTION|TIMING_PHASE|PROGRESSION_PERFORMANCE|PROGRESSION_SKILLS|PROGRESSION_EVOLUTION|PROGRESSION_PATTERN){r.scroll_to_me(None);}menu.track(frame,ui,t,g,id,TargetKind::Button,a,r,false);}
 fn duration(ms:u64)->String{let s=ms/1000;if s>=3600{format!("{}h {:02}m",s/3600,s%3600/60)}else if s>=60{format!("{}m {:02}s",s/60,s%60)}else{format!("{s}s")}}
 fn overview(ui:&mut Ui,t:&Theme,p:&Profile,ratings:Option<&Ratings>,running:bool){
     let a=&p.total;let metrics=[("Player Rating",skills::value(ratings.and_then(|r|r.player.map(|v|v[0]))),String::new()),("Peak SSR",skills::value(ratings.and_then(|r|r.peak)),String::new()),("Play Time",if a.time()==0&&a.unknown>0{"—".into()}else{duration(a.time())},format!("{} recorded · {} estimated",duration(a.recorded),duration(a.estimated))), ("Attempts",a.attempts().to_string(),format!("{} completed",a.completed())),("Unique Charts",p.charts.to_string(),"Distinct chart IDs".into()),("Best Combo",a.combo.to_string(),"Selected range".into()),("Active Days",p.days.len().to_string(),format!("{} day longest streak",p.longest_streak)),("Judged Notes",a.heads.to_string(),"Total judged heads".into())];
@@ -283,11 +299,16 @@ fn mix(a:egui::Color32,b:egui::Color32,f:f32)->egui::Color32{let v=|x:u8,y:u8|(x
             assert_eq!(weeks,((data::monday(today)-data::monday(today-days+1))/7+1).min(26));
         }}
     }
-    #[test]fn stable_distinct_controls(){let ids=[Action::Back,Action::Reload,Action::Tab(Tab::Overview),Action::Tab(Tab::Activity),Action::Tab(Tab::Skills),Action::Skill(0),Action::Skill(1),Action::Tab(Tab::Patterns),Action::Pattern(0),Action::Pattern(1),Action::PatternMetric(false,patterns::Metric::Accuracy),Action::PatternMetric(true,patterns::Metric::Accuracy),Action::PatternCompare(0),Action::Recorded(1),Action::Recorded(2),Action::Range(Range::Days7),Action::Range(Range::Days30),Action::Period(Period::Daily),Action::Period(Period::Weekly),Action::Day(0),Action::Day(1)].map(Action::id);for (i,id) in ids.iter().enumerate(){assert!(!ids[..i].contains(id));}}
+    #[test]fn stable_distinct_controls(){let ids=[Action::Back,Action::Reload,Action::Tab(Tab::Overview),Action::Tab(Tab::Activity),Action::Tab(Tab::Skills),Action::Skill(0),Action::Skill(1),Action::Tab(Tab::Patterns),Action::Pattern(0),Action::Pattern(1),Action::PatternMetric(false,patterns::Metric::Accuracy),Action::PatternMetric(true,patterns::Metric::Accuracy),Action::PatternCompare(0),Action::Tab(Tab::Timing),Action::TimingLane(timing::Lane::All),Action::TimingLane(timing::Lane::One),Action::TimingMetric(timing::Metric::Accuracy),Action::TimingMetric(timing::Metric::Deviation),Action::Tab(Tab::Progression),Action::Progression(progression::Control::Window(0)),Action::Progression(progression::Control::Window(1)),Action::Progression(progression::Control::Skill(0)),Action::Progression(progression::Control::PatternStep(false)),Action::Progression(progression::Control::SpeedStep(false)),Action::Recorded(1),Action::Recorded(2),Action::Range(Range::Days7),Action::Range(Range::Days30),Action::Period(Period::Daily),Action::Period(Period::Weekly),Action::Day(0),Action::Day(1)].map(Action::id);for (i,id) in ids.iter().enumerate(){assert!(!ids[..i].contains(id));}}
     #[test]fn pattern_refresh_preserves_selection_and_scroll(){
         let mut s=Screen::default();s.tab=Tab::Patterns;s.range=Range::Days30;s.patterns.selected=7;s.patterns.metric=patterns::Metric::Deviation;s.patterns.compare[0]=false;s.scroll[3]=120.0;
         s.pattern_summary=Some(Ok(PatternSummary::default()));s.invalidate_ratings();
         assert!(s.pattern_summary.is_none());assert_eq!(s.patterns.selected,7);assert_eq!(s.patterns.metric,patterns::Metric::Deviation);assert!(!s.patterns.compare[0]);assert_eq!(s.scroll[3],120.0);assert!(s.tab==Tab::Patterns&&s.range==Range::Days30);
     }
-    #[test]fn reload_keeps_tab_range_and_scroll(){let mut s=Screen::default();s.tab=Tab::Activity;s.range=Range::Days90;s.scroll=[15.0,70.0,0.0,0.0];s.selected_day=Some(42);s.snapshot=Some(Err("fixture".into()));s.enter();assert!(s.snapshot.is_none());assert!(s.tab==Tab::Activity&&s.range==Range::Days90);assert_eq!(s.scroll,[15.0,70.0,0.0,0.0]);assert_eq!(s.selected_day,Some(42));}
+    #[test]fn timing_refresh_preserves_controls(){
+        let mut s=Screen::default();s.tab=Tab::Timing;s.range=Range::Days30;s.timing.lane=timing::Lane::Left;s.timing.metric=timing::Metric::Mean;s.scroll[4]=90.0;
+        s.timing_summary=Some(Ok(timing::View::new(TimingSummary::default())));s.invalidate_ratings();
+        assert!(s.timing_summary.is_none());assert_eq!(s.timing.lane,timing::Lane::Left);assert_eq!(s.timing.metric,timing::Metric::Mean);assert_eq!(s.scroll[4],90.0);assert!(s.tab==Tab::Timing&&s.range==Range::Days30);
+    }
+    #[test]fn reload_keeps_tab_range_and_scroll(){let mut s=Screen::default();s.tab=Tab::Activity;s.range=Range::Days90;s.scroll=[15.0,70.0,0.0,0.0,0.0,0.0];s.selected_day=Some(42);s.snapshot=Some(Err("fixture".into()));s.enter();assert!(s.snapshot.is_none());assert!(s.tab==Tab::Activity&&s.range==Range::Days90);assert_eq!(s.scroll,[15.0,70.0,0.0,0.0,0.0,0.0]);assert_eq!(s.selected_day,Some(42));}
 }
