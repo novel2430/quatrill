@@ -474,7 +474,7 @@ impl Screen {
         self.top(root,&t);
         if self.pages.current()==Page::Profile{
             if self.prefs.navigation.indicator{egui::Panel::bottom("profile-nav-indicator").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(8))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|super::navigation::preferences::indicator(ui,self.pages.nav(),self.prefs.navigation));});}
-            match self.profile_page.draw(root,&t,self.scores.as_ref(),&self.charts,self.pages.nav(),self.rating_worker.running(),self.rating_worker.error.as_deref()){
+            match self.profile_page.draw(root,&t,self.scores.as_ref(),&self.charts,self.pages.nav(),self.rating_worker.running(),self.rating_worker.error.as_deref(),self.rating_worker.analytics_running()){
                 Some(super::profile::Outcome::Back)=>self.back_page(),
                 Some(super::profile::Outcome::Recorded(id))=>self.open_recorded(id),
                 Some(super::profile::Outcome::Reload)=>self.rating_worker.request(),None=>{},

@@ -115,16 +115,18 @@ impl Store {
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;").map_err(err)?;
         let tx=conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
         let version:i64=tx.query_row("PRAGMA user_version",[],|r|r.get(0)).map_err(err)?;
-        if version>4{return Err(format!("Unsupported score database schema {version}"));}
+        if version>5{return Err(format!("Unsupported score database schema {version}"));}
         tx.execute_batch(SCHEMA).map_err(err)?;
         if version<2 {tx.execute_batch("ALTER TABLE scores ADD COLUMN replay_tsv TEXT; PRAGMA user_version=2;").map_err(err)?;}
         if version<3 {tx.execute_batch(crate::analytics::SCHEMA).map_err(err)?;tx.execute_batch("ALTER TABLE scores ADD COLUMN attempt_key TEXT; CREATE UNIQUE INDEX scores_attempt_key ON scores(attempt_key); PRAGMA user_version=3;").map_err(err)?;}
         if version<4 {tx.execute_batch(crate::analytics::rating::SCHEMA).map_err(err)?;}
+        if version<5 {tx.execute_batch(crate::analytics::patterns::SCHEMA).map_err(err)?;}
         tx.commit().map_err(err)?;Ok(Self{conn})
     }
     pub(crate) fn persist_attempt(&self,a:&crate::analytics::Attempt){if let Err(e)=crate::analytics::write(&self.conn,a,None){eprintln!("Analytics attempt save: {e}");}}
     pub fn activity(&self,charts:&[quatrill_content::library::ChartEntry],from_ms:i64,to_ms:i64)->Result<crate::analytics::Activity,String>{crate::analytics::activity_query(&self.conn,charts,from_ms,to_ms)}
     pub fn profile(&self,charts:&[quatrill_content::library::ChartEntry],range:crate::analytics::profile::Range)->Result<crate::analytics::profile::Profile,String>{crate::analytics::profile::query(&self.conn,charts,range)}
+    pub fn pattern_summary(&self,range:crate::analytics::profile::Range)->Result<crate::analytics::patterns::Summary,String>{crate::analytics::patterns::query(&self.conn,range)}
     pub fn ratings(&self,range:crate::analytics::profile::Range)->Result<crate::analytics::rating::Summary,String>{crate::analytics::rating::query(&self.conn,range)}
     pub fn best(&self,id:&str,rate:f64)->Result<Option<Best>,String>{best(&self.conn,id,rate)}
     pub fn top_five(&self,id:&str,rate:f64)->Result<Vec<Ranked>,String>{
@@ -226,7 +228,7 @@ fn best(conn:&Connection,id:&str,rate:f64)->Result<Option<Best>,String>{
         let mut game=Game::new(&chart,1.0,false,0.0,Mode::H0,false);
         game.engine.input(Edge{source_us:0,lane:0,down:true});game.engine.advance(500_000);game.complete=true;
         let SaveStatus::Saved{id:old,..}=db.save("a","Song","Artist","Hard",&chart,&game,1.0,None,&Options::default()).unwrap() else{panic!("not saved")};
-        db.conn.execute_batch("DROP INDEX scores_attempt_key; ALTER TABLE scores DROP COLUMN attempt_key; DROP TABLE play_sessions; DROP TABLE score_ratings; PRAGMA user_version=2;").unwrap();
+        db.conn.execute_batch("DROP INDEX scores_attempt_key; ALTER TABLE scores DROP COLUMN attempt_key; DROP TABLE play_sessions; DROP TABLE score_ratings; DROP TABLE score_patterns; DROP TABLE chart_patterns; PRAGMA user_version=2;").unwrap();
         let mut db=Store::init(db.conn).unwrap();assert_eq!(db.recorded(old).unwrap().record.accuracy,100.0);assert!(db.replay(old,"a").unwrap().journal.is_some());
         let mut a=Attempt{key:"unique".into(),owner:"test".into(),meta:Metadata{chart_id:"a".into(),title:"Song".into(),artist:"Artist".into(),difficulty:"Hard".into(),pack:"Pack".into(),rate:1.0,msd:None,chart_duration_ms:1000},started_at_ms:1000,updated_at_ms:2000,active_ns:1_000_000_000,paused_ns:0,elapsed_ns:1_000_000_000,counts:Counts::from(&game.engine.score),outcome:Outcome::InProgress};
         crate::analytics::write(&db.conn,&a,None).unwrap();let checkpoint=a.clone();
@@ -240,6 +242,21 @@ fn best(conn:&Connection,id:&str,rate:f64)->Result<Option<Best>,String>{
         db.conn.execute_batch("CREATE TRIGGER block_session_update BEFORE UPDATE ON play_sessions WHEN NEW.outcome='completed' BEGIN SELECT RAISE(ABORT,'test'); END;").unwrap();
         assert!(matches!(db.save_with_attempt("a","Song","Artist","Hard",&chart,&game,1.0,None,&Options::default(),Some(&a)).unwrap(),SaveStatus::Saved{..}));
         let activity=db.activity(&[],i64::MIN,i64::MAX).unwrap();assert_eq!((activity.attempts,activity.completed,activity.legacy_completed,activity.in_progress),(3,3,2,0));
+    }
+    #[test]fn pattern_v4_migration_preserves_scores_and_ratings(){
+        let chart=CompiledChart::new(vec![Note{row:0,lane:0,kind:NoteKind::Tap,hit_us:0,tail_row:None,end_us:None,judgable:true,keysound_index:None}]);
+        let mut db=Store::init(Connection::open_in_memory().unwrap()).unwrap();
+        let mut game=Game::new(&chart,1.0,false,0.0,Mode::H0,false);
+        game.engine.input(Edge{source_us:0,lane:0,down:true});game.engine.advance(500_000);game.complete=true;
+        let SaveStatus::Saved{id,..}=db.save("a","Song","Artist","Hard",&chart,&game,1.0,None,&Options::default()).unwrap() else{panic!("not saved")};
+        db.conn.execute("INSERT INTO score_ratings VALUES(?1,'a',1.0,100.0,?2,527,1,1,0,8,8,8,8,8,8,8,8)",params![id,ENGINE_VERSION]).unwrap();
+        let before=db.replay(id,"a").unwrap().judgments;
+        db.conn.execute_batch("DROP TABLE score_patterns; DROP TABLE chart_patterns; PRAGMA user_version=4;").unwrap();
+        let db=Store::init(db.conn).unwrap();
+        assert_eq!(db.replay(id,"a").unwrap().judgments,before);
+        assert_eq!(db.conn.query_row("SELECT overall FROM score_ratings WHERE score_id=?1",[id],|r|r.get::<_,f64>(0)).unwrap(),8.0);
+        let summary=db.pattern_summary(crate::analytics::profile::Range::All).unwrap();assert_eq!((summary.eligible,summary.analyzed,summary.pending),(1,0,1));
+        assert_eq!(db.conn.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0)).unwrap(),5);
     }
     #[test]fn historical_timing_bins_match_live_and_ignore_non_hits(){
         let raw="note\trow\tlane\tjudgment\treal_us\toffset_real_us\n0\t0\t0\tW1\t0\t0\n1\t1\t1\tW2\t0\t-20000\n2\t2\t2\tMiss\t0\t\n3\t3\t3\tW3\t0\t200000\n";
@@ -285,11 +302,11 @@ fn best(conn:&Connection,id:&str,rate:f64)->Result<Option<Best>,String>{
         assert!(matches!(db.save("a","Song","Artist","Hard",&chart,&game,1.0,None,&Options::default()).unwrap(),SaveStatus::Replay{..}));
         assert_eq!(db.top_five("a",1.0).unwrap().len(),1);
         // Recreate the P2 schema by dropping only the additive column.
-        db.conn.execute_batch("DROP INDEX scores_attempt_key; ALTER TABLE scores DROP COLUMN attempt_key; ALTER TABLE scores DROP COLUMN replay_tsv; DROP TABLE play_sessions; DROP TABLE score_ratings; PRAGMA user_version=1;").unwrap();
+        db.conn.execute_batch("DROP INDEX scores_attempt_key; ALTER TABLE scores DROP COLUMN attempt_key; ALTER TABLE scores DROP COLUMN replay_tsv; DROP TABLE play_sessions; DROP TABLE score_ratings; DROP TABLE score_patterns; DROP TABLE chart_patterns; PRAGMA user_version=1;").unwrap();
         let db=Store::init(db.conn).unwrap();
         let r=db.replay(id,"a").unwrap();assert!(r.journal.is_none());assert!(r.prepare(&chart).unwrap().legacy);
         let db=Store::init(db.conn).unwrap();assert_eq!(db.top_five("a",1.0).unwrap().len(),1);
-        assert_eq!(db.conn.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0)).unwrap(),4);
+        assert_eq!(db.conn.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0)).unwrap(),5);
     }
     #[test]fn history_order_groups_and_best_scope(){
         let chart=CompiledChart::new(vec![Note{row:0,lane:0,kind:NoteKind::Tap,hit_us:0,tail_row:None,end_us:None,judgable:true,keysound_index:None}]);

@@ -1,0 +1,27 @@
+#TITLE:Pattern detector v1 fixture;
+#ARTIST:Quatrill;
+#OFFSET:0;
+#BPMS:0=120;
+#NOTES:
+    dance-single:
+    Pattern fixture:
+    Hard:
+    8:
+    0,0,0,0,0:
+1000
+1000
+1000
+1000
+1000
+1000
+0000
+0000
+1100
+0011
+1100
+0011
+1100
+0011
+0000
+0000
+;

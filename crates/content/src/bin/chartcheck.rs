@@ -1,7 +1,7 @@
 //! Headless chart inspection and corpus validation. No SDL or audio device required.
 use quatrill_content::{Simfile, difficulty::{Calculator, RATES, SKILLSETS, serialize_chart, CALC_VERSION, SERIALIZATION_VERSION}};
 use std::path::{Path,PathBuf};
-use quatrill_core::autoplay;
+use quatrill_core::{autoplay, patterns::{self, Pattern}};
 fn scan(dir:&Path,paths:&mut Vec<PathBuf>)->Result<(),String>{
     for e in std::fs::read_dir(dir).map_err(|e|format!("{}: {e}",dir.display()))? {
         let e=e.map_err(|e|e.to_string())?; let ty=e.file_type().map_err(|e|e.to_string())?;
@@ -9,7 +9,7 @@ fn scan(dir:&Path,paths:&mut Vec<PathBuf>)->Result<(),String>{
         if ty.is_dir(){scan(&p,paths)?;} else if ty.is_file() && p.extension().and_then(|v|v.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("sm")||s.eq_ignore_ascii_case("ssc")){paths.push(p);}
     } Ok(())
 }
-const USAGE: &str = "usage: chartcheck list FILE | dump FILE INDEX | scan ROOT [MAX_FILES] | msd FILE INDEX [RATE|all] | msd-rows FILE INDEX | scan-msd ROOT [MAX_FILES] | auto FILE INDEX [RATE] | scan-auto ROOT [MAX_FILES] [RATE]";
+const USAGE: &str = "usage: chartcheck list FILE | dump FILE INDEX | scan ROOT [MAX_FILES] | msd FILE INDEX [RATE|all] | msd-rows FILE INDEX | scan-msd ROOT [MAX_FILES] | auto FILE INDEX [RATE] | scan-auto ROOT [MAX_FILES] [RATE] | patterns FILE INDEX [RATE] | scan-patterns ROOT [MAX_FILES]";
 fn msd_line(rate:f32, scores:[f32;8])->String {
     format!("{rate:.3}\t{}",scores.iter().map(|v|format!("{v:.8}")).collect::<Vec<_>>().join("\t"))
 }
@@ -53,6 +53,62 @@ fn run()->Result<(),String>{
                 if rate=="all" {for (r,scores) in RATES.into_iter().zip(table.rates){println!("{}",msd_line(r,scores));}}
                 else {let r=rate.parse::<f32>().map_err(|_|"invalid rate")?;println!("{}",msd_line(r,table.at_rate(r)?));}
             }
+        },
+        Some("patterns")=>{
+            let index=args.next().ok_or("missing index")?.to_string_lossy().parse::<usize>().map_err(|_|"invalid index")?;
+            let rate=auto_rate(args.next())?;
+            if args.next().is_some(){return Err(USAGE.into());}
+            let c=Simfile::open(&path)?.compile(index)?;
+            let start=std::time::Instant::now();
+            let a=patterns::analyze(&c.chart)?;
+            eprintln!("Pattern detector v{} rows={} elapsed_ms={:.3} rate={rate}",patterns::DETECTOR_VERSION,a.rows().len(),start.elapsed().as_secs_f64()*1000.0);
+            eprintln!("pattern\trows\tnotes");
+            println!("pattern\trow\thit_us\tmask\tnote_indices\trps\tnps");
+            for p in Pattern::ALL {
+                eprintln!("{}\t{}\t{}",p.name(),a.matching_rows(p).count(),a.matching_notes(p).count());
+                for (i,r) in a.matching_rows(p){
+                    let speed=a.speed_at(i,p,rate).ok_or("matched row has no speed")?;
+                    let ids=r.note_indices().map(|i|i.to_string()).collect::<Vec<_>>().join(",");
+                    println!("{}\t{}\t{}\t{}\t{}\t{:.6}\t{:.6}",p.name(),r.row,r.hit_us,r.mask,ids,speed.rps,speed.nps);
+                }
+            }
+            let s=a.special();
+            eprintln!("holds={} rolls={} mines={} lifts={}",s.holds.len(),s.rolls.len(),s.mines.len(),s.lifts.len());
+        },
+        Some("scan-patterns")=>{
+            let limit=args.next().map(|v|v.to_string_lossy().parse::<usize>().map_err(|_|"invalid max files")).transpose()?.unwrap_or(50);
+            if args.next().is_some(){return Err(USAGE.into());}
+            let mut paths=Vec::new();scan(&path,&mut paths)?;paths.sort();
+            let start=std::time::Instant::now();
+            let (mut files,mut charts,mut ok,mut errors)=(0,0,0,0);
+            let mut detector_ms=0.0;
+            println!("path\tchart\tpress_heads\t{}\tholds\trolls\tmines\tlifts",Pattern::ALL.map(Pattern::name).join("\t"));
+            for p in paths.into_iter().take(limit){
+                files+=1;
+                let f=match Simfile::open(&p){Ok(f)=>f,Err(e)=>{errors+=1;eprintln!("FAIL\t{}\t{e}",p.display());continue;}};
+                let infos=match f.charts(){Ok(c)=>c,Err(e)=>{errors+=1;eprintln!("FAIL\t{}\t{e}",p.display());continue;}};
+                for i in infos{
+                    charts+=1;
+                    let result=f.compile(i.index).and_then(|c|{
+                        let t=std::time::Instant::now();
+                        let a=patterns::analyze(&c.chart)?;
+                        detector_ms+=t.elapsed().as_secs_f64()*1000.0;
+                        Ok(a)
+                    });
+                    match result{
+                        Ok(a)=>{
+                            ok+=1;
+                            let heads=a.rows().iter().map(|r|r.note_count() as usize).sum::<usize>();
+                            let counts=Pattern::ALL.map(|p|a.matching_notes(p).count().to_string()).join("\t");
+                            let s=a.special();
+                            println!("{}\t{}\t{heads}\t{counts}\t{}\t{}\t{}\t{}",p.display(),i.index,s.holds.len(),s.rolls.len(),s.mines.len(),s.lifts.len());
+                        },
+                        Err(e)=>{errors+=1;eprintln!("FAIL\t{}\t{}\t{e}",p.display(),i.index);}
+                    }
+                }
+            }
+            eprintln!("Pattern detector v{} files={files} charts={charts} ok={ok} errors={errors} detector_ms={detector_ms:.3} elapsed_s={:.3}",patterns::DETECTOR_VERSION,start.elapsed().as_secs_f64());
+            if errors>0{return Err("corpus had pattern detector or compile errors".into());}
         },
         Some("auto")=>{
             let index=args.next().ok_or("missing index")?.to_string_lossy().parse::<usize>().map_err(|_|"invalid index")?;

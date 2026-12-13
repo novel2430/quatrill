@@ -75,3 +75,5 @@ pub mod chart;
 pub mod judgment;
 
 pub mod autoplay;
+
+pub mod patterns;

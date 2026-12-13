@@ -127,29 +127,37 @@ fn calculate(score_db:PathBuf,library_db:PathBuf,stop:&AtomicBool)->Result<usize
     }
     Ok(count)
 }
-// A single worker, created only while in the Library UI. Stop/join on launch;
-// the maximum outstanding work is one chart calculation plus one SQLite write.
-// Missing charts are retried on the next refresh; no negative cache survives.
-#[derive(Default)]pub struct Worker{dirty:bool,job:Option<(Arc<AtomicBool>,JoinHandle<Result<usize,String>>)>,pub error:Option<String>}
+// One serial analytics worker (SSR, then patterns), only in the Library UI.
+// Stop/join on launch; outstanding work is bounded by one chart/score operation.
+// Missing charts are retried on the next refresh; SSR status ends before patterns.
+#[derive(Default)]pub struct Worker{dirty:bool,job:Option<(Arc<AtomicBool>,Arc<AtomicBool>,JoinHandle<Result<usize,String>>)>,rating_reported:bool,pub error:Option<String>}
 impl Worker{
     pub fn request(&mut self){self.dirty=true;self.error=None;}
-    pub fn running(&self)->bool{self.job.is_some()}
+    pub fn analytics_running(&self)->bool{self.job.as_ref().is_some_and(|(_,_,job)|!job.is_finished())}
+    pub fn running(&self)->bool{self.job.as_ref().is_some_and(|(_,done,_)|!done.load(Ordering::Acquire))}
     pub fn poll(&mut self,library_db:&std::path::Path,enabled:bool)->bool{
         let mut changed=false;
-        if self.job.as_ref().is_some_and(|(_,j)|j.is_finished()){
-            let (_,job)=self.job.take().unwrap();self.finish(job);changed=true;
+        if self.job.as_ref().is_some_and(|(_,_,j)|j.is_finished()){
+            let (_,_,job)=self.job.take().unwrap();self.finish(job);changed=true;
+        }else if !self.rating_reported&&self.job.as_ref().is_some_and(|(_,done,_)|done.load(Ordering::Acquire)){
+            self.rating_reported=true;changed=true;
         }
         if enabled&&self.dirty&&self.job.is_none()&&library_db.is_file(){
-            self.dirty=false;
+            self.dirty=false;self.rating_reported=false;
             match crate::scores::path().and_then(|path|{
-                let library_db=library_db.to_owned();let stop=Arc::new(AtomicBool::new(false));let flag=stop.clone();
-                let job=thread::Builder::new().name("quatrill-ssr".into()).spawn(move||calculate(path,library_db,&flag)).map_err(err)?;Ok((stop,job))
+                let library_db=library_db.to_owned();let stop=Arc::new(AtomicBool::new(false));let flag=stop.clone();let done=Arc::new(AtomicBool::new(false));let rating_done=done.clone();
+                let job=thread::Builder::new().name("quatrill-analytics".into()).spawn(move||{
+                    let ratings=calculate(path.clone(),library_db.clone(),&flag);
+                    rating_done.store(true,Ordering::Release);
+                    if !flag.load(Ordering::Relaxed){if let Err(e)=super::patterns::calculate(&path,&library_db,&flag){eprintln!("Pattern analytics: {e}");}}
+                    ratings
+                }).map_err(err)?;Ok((stop,done,job))
             }){Ok(job)=>self.job=Some(job),Err(e)=>{self.error=Some(e);changed=true;}}
         }
         changed
     }
     fn finish(&mut self,job:JoinHandle<Result<usize,String>>){match job.join(){Ok(Ok(_))=>{},Ok(Err(e))=>{eprintln!("SSR: {e}");self.error=Some(e);},Err(_)=>self.error=Some("SSR worker panicked".into())}}
-    pub fn stop(&mut self){if let Some((stop,job))=self.job.take(){stop.store(true,Ordering::Relaxed);self.finish(job);self.dirty=true;}}
+    pub fn stop(&mut self){if let Some((stop,_,job))=self.job.take(){stop.store(true,Ordering::Relaxed);self.finish(job);self.dirty=true;}}
 }
 impl Drop for Worker{fn drop(&mut self){self.stop();}}
 
