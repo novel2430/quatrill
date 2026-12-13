@@ -9,7 +9,7 @@ use std::{path::{Path,PathBuf},sync::mpsc::{self,Receiver,TryRecvError},time::{D
 // Preserve artwork proportions, with a bounded texture size and no black padding.
 const MAX_ART_EDGE:usize=1024;
 const ART_SCALE:&str="scale=w='min(1024,iw)':h='min(1024,ih)':force_original_aspect_ratio=decrease";
-struct Artwork {size:[usize;2],rgba:Vec<u8>}
+pub(super) struct Artwork {pub(super) size:[usize;2],pub(super) rgba:Vec<u8>}
 #[derive(Clone,PartialEq)]
 struct ArtRequest {dir:PathBuf,banner:Option<PathBuf>,background:Option<PathBuf>}
 #[derive(Clone,PartialEq)]struct Key {music:Option<PathBuf>,art:ArtRequest,start:f64,length:f64,enabled:bool}
@@ -182,7 +182,7 @@ fn cached_audio_with(key:&Key,pcm:&Mutex<ByteLru<Source>>,decode:impl FnOnce(&Pa
 
 // PAM carries dimensions in the same stream as RGBA pixels, so there is no
 // second probe or possibility of guessing a frame size from its byte count.
-fn parse_artwork(mut bytes:Vec<u8>)->Result<Artwork,String>{
+pub(super) fn parse_artwork(mut bytes:Vec<u8>)->Result<Artwork,String>{
     const END:&[u8]=b"ENDHDR\n";
     let end=bytes[..bytes.len().min(512)].windows(END.len()).position(|w|w==END)
         .ok_or("Invalid artwork header")?+END.len();
@@ -202,7 +202,7 @@ fn parse_artwork(mut bytes:Vec<u8>)->Result<Artwork,String>{
     bytes.drain(..end);
     Ok(Artwork{size:[width,height],rgba:bytes})
 }
-fn image(p:&Path)->Result<Artwork,String>{
+pub(super) fn image(p:&Path)->Result<Artwork,String>{
     let p=p.canonicalize().map_err(|e|e.to_string())?;
     let out=std::process::Command::new("ffmpeg").args(["-nostdin","-v","error","-i"]).arg(p).args(["-map","0:v:0","-frames:v","1","-vf",ART_SCALE,"-pix_fmt","rgba","-c:v","pam","-f","image2pipe","pipe:1"]).output().map_err(|e|e.to_string())?;
     if !out.status.success(){return Err(format!("artwork decode failed: {}",String::from_utf8_lossy(&out.stderr).trim()));}

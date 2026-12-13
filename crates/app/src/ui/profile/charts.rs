@@ -3,14 +3,6 @@
 use egui_sdl3::egui::{self,Align2,Color32,FontId,Rect,RichText,Sense,Stroke,Ui,Vec2,pos2};
 use crate::ui::theme::Theme;
 
-pub fn metric(ui:&mut Ui,t:&Theme,label:&str,value:&str,detail:&str)->egui::Response{
-    egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(12)).show(ui,|ui|{
-        ui.set_min_width(ui.available_width().max(0.0));
-        ui.label(RichText::new(label).color(t.muted).size(12.0));
-        ui.label(RichText::new(value).color(t.text).size(25.0).strong());
-        ui.label(RichText::new(detail).color(t.muted).size(12.0));
-    }).response
-}
 pub fn heading(ui:&mut Ui,t:&Theme,label:&str){ui.add_space(12.0);ui.label(RichText::new(label).size(18.0).strong().color(t.text));ui.add_space(5.0);}
 pub fn note(ui:&mut Ui,t:&Theme,label:impl Into<String>){ui.label(RichText::new(label.into()).size(12.0).color(t.muted));}
 pub fn legend(ui:&mut Ui,t:&Theme,items:&[(&str,Color32)]){ui.horizontal_wrapped(|ui|{for &(label,color) in items{let(r,_)=ui.allocate_exact_size(Vec2::splat(10.0),Sense::hover());ui.painter().rect_filled(r,0,color);note(ui,t,label);ui.add_space(10.0);}});}
