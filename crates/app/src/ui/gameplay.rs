@@ -31,7 +31,7 @@ pub struct Options {
     pub lane_colors: [[u8;3];4], pub beat_colors: [[u8;3];5],
 }
 impl Default for Options {
-    fn default()->Self { Self { style:Style::Block, coloring:Coloring::Lane, hud:Hud::Standard,
+    fn default()->Self { Self { style:Style::BlockFlat, coloring:Coloring::Lane, hud:Hud::Standard,
         reverse:false, speed:550.0, xmod:false, x_multiplier:2.0, width:DEFAULT_FIELD_WIDTH, opacity:DEFAULT_FIELD_OPACITY,
         visual_intensity:VISUAL_REFERENCE,hit_sound:Sound::Percussive,hit_volume:quatrill_media::DEFAULT_HIT_VOLUME,dynamic_feedback:true,
         background_brightness:DEFAULT_BACKGROUND_BRIGHTNESS,background_video:true,
@@ -106,59 +106,6 @@ pub fn offset_control(ui:&mut egui::Ui,label:&str,value:&mut f64,help:&str)->boo
         *value=crate::timing::normalize_ms(*value);
     });
     focused
-}
-
-/// Settings owns the Calibrate navigation action; timing controls share a row geometry.
-pub fn timing_ui(ui:&mut egui::Ui,o:&mut Options,nav:&mut super::settings_nav::SettingsNav,frame:&super::navigation::controller::NavFrame,t:&super::theme::Theme)->bool{
-    use super::settings_nav as n;
-    nav.row(n::TIMING);ui.push_id("global-offset",|ui|nav.offset(frame,ui,t,n::id("global-offset"),"Global Offset",&mut o.offset_ms,n::id("global-reset")));
-    nav.row(n::TIMING);ui.push_id("visual-offset",|ui|nav.offset(frame,ui,t,n::id("visual-offset"),"Visual Offset",&mut o.visual_offset_ms,n::id("visual-reset")));
-    ui.add_space(6.0);nav.row(n::TIMING);
-    ui.horizontal_wrapped(|ui|{let r=qw::action_button(ui,t,Icon::Target,"Calibrate",true);let start=nav.button(frame,ui,t,n::TIMING,n::id("calibrate"),r);ui.small("Calibrate audio and visual timing.");start}).inner
-}
-
-pub fn options_ui(ui:&mut egui::Ui,o:&mut Options,key_draft:&mut [String;4],notice:&mut String,nav:&mut super::settings_nav::SettingsNav,frame:&super::navigation::controller::NavFrame,t:&super::theme::Theme){
-    use super::settings_nav as n;
-    macro_rules! select{($ui:expr,$g:expr,$id:expr,$selected:expr,$label:expr)=>{{let r=$ui.selectable_label($selected,$label);nav.button(frame,$ui,t,$g,$id,r)}};}
-    macro_rules! button{($ui:expr,$g:expr,$id:expr,$icon:expr,$label:expr)=>{{let r=qw::action_button($ui,t,$icon,$label,true);nav.button(frame,$ui,t,$g,n::id($id),r)}};}
-    macro_rules! toggle{($g:expr,$id:expr,$v:expr,$label:expr)=>{{nav.row($g);let mut v=$v;let r=ui.checkbox(&mut v,$label);if nav.button(frame,ui,t,$g,n::id($id),r){$v=!$v;}}};}
-    macro_rules! slider{($g:expr,$id:expr,$label:expr,$v:expr,$lo:expr,$hi:expr,$step:expr,$enabled:expr)=>{{nav.row($g);nav.slider(frame,ui,t,$g,n::id($id),$label,&mut $v,$lo,$hi,$step,$enabled);}};}
-    nav.row(n::FIELD);ui.horizontal_wrapped(|ui|{ui.label("Notes");for (i,(v,label)) in [(Style::Arrow,"Arrow"),(Style::Circle,"Circle"),(Style::Block,"Block")].into_iter().enumerate(){if select!(ui,n::FIELD,n::indexed("style",i),o.style==v,label){o.style=v;}}});
-    nav.row(n::FIELD);ui.horizontal_wrapped(|ui|{ui.label("Coloring");for (i,(v,label)) in [(Coloring::Lane,"Lane"),(Coloring::Beat,"Beat")].into_iter().enumerate(){if select!(ui,n::FIELD,n::indexed("coloring",i),o.coloring==v,label){o.coloring=v;}}});
-    nav.row(n::FIELD);ui.horizontal_wrapped(|ui|{match o.coloring{Coloring::Lane=>{for (i,c) in o.lane_colors.iter_mut().enumerate(){ui.label(format!("{}",i+1));nav.color(frame,ui,t,n::indexed("lane-color",i),&format!("Lane {} color",i+1),c);}},Coloring::Beat=>{for (i,(label,c)) in ["4th","8th","12th","16th","Other"].iter().zip(&mut o.beat_colors).enumerate(){ui.label(*label);nav.color(frame,ui,t,n::indexed("beat-color",i),&format!("{label} color"),c);}}}});
-    nav.row(n::FIELD);ui.horizontal(|ui|{ui.label("HUD");for (i,(v,label)) in [(Hud::Standard,"Standard"),(Hud::Minimal,"Minimal")].into_iter().enumerate(){if select!(ui,n::FIELD,n::indexed("hud",i),o.hud==v,label){o.hud=v;}}});
-    slider!(n::FIELD,"width","NoteField width",o.width,0.25,0.55,0.01,true);
-    slider!(n::FIELD,"opacity","NoteField opacity",o.opacity,0.0,1.0,0.01,true);
-    toggle!(n::FIELD,"reverse",o.reverse,"Reverse (downscroll)");
-    nav.row(n::FIELD);ui.horizontal(|ui|{if select!(ui,n::FIELD,n::id("cmod"),!o.xmod,"C-Mod"){o.xmod=false;}if select!(ui,n::FIELD,n::id("xmod"),o.xmod,"X-Mod"){o.xmod=true;}});
-    if o.xmod{slider!(n::FIELD,"x-speed","X multiplier",o.x_multiplier,0.25,10.0,0.05,true);}else{slider!(n::FIELD,"c-speed","C-Mod",o.speed,150.0,1200.0,10.0,true);}
-    ui.label("Lane keys (SDL physical key names; e.g. D, F, J, K, Left, Space)");
-    nav.row(n::KEYS);ui.horizontal_wrapped(|ui|{for (i,k) in key_draft.iter_mut().enumerate(){ui.label(format!("{}",i+1));nav.text(frame,ui,t,n::KEYS,n::indexed("lane-key",i),&format!("Lane {} key",i+1),k,85.0);}});
-    nav.row(n::KEYS);ui.horizontal(|ui|{if button!(ui,n::KEYS,"apply-keys",Icon::Check,"Apply keys"){let mut next=o.clone();next.keys=key_draft.clone();match next.bindings(){Ok(_)=>{o.keys=next.keys;*notice="Lane keys updated".into();},Err(e)=>*notice=e}}if button!(ui,n::KEYS,"reset-gameplay",Icon::Retry,"Reset gameplay defaults"){o.reset_gameplay();*key_draft=o.keys.clone();*notice="Gameplay defaults restored (timing preserved)".into();}});
-    ui.small("Esc, F1, F2 and F3 are reserved. Music rate and autoplay are selected before play.");
-    ui.separator();ui.label("Hit feedback");
-    slider!(n::FEEDBACK,"visual-intensity","Visual intensity",o.visual_intensity,0.0,1.0,0.01,true);
-    nav.row(n::FEEDBACK);ui.horizontal_wrapped(|ui|{ui.label("Hit sound");for (i,(v,label)) in [(Sound::Off,"Off"),(Sound::Percussive,"Percussive")].into_iter().enumerate(){if select!(ui,n::FEEDBACK,n::indexed("hit-sound",i),o.hit_sound==v,label){o.hit_sound=v;}}});
-    let sound_enabled=o.hit_sound!=Sound::Off;slider!(n::FEEDBACK,"hit-volume","Hit sound volume",o.hit_volume,0.0,1.0,0.01,sound_enabled);
-    toggle!(n::FEEDBACK,"dynamic-feedback",o.dynamic_feedback,"Dynamic hit feedback (experimental)");
-    ui.separator();ui.label("Background / Video");
-    slider!(n::BACKGROUND,"brightness","Background brightness",o.background_brightness,0.0,1.0,0.01,true);
-    toggle!(n::BACKGROUND,"background-video",o.background_video,"Background video");
-    ui.small("0 brightness disables background media. Video is always muted.");
-    ui.separator();ui.label("Audio / display");
-    slider!(n::AUDIO,"music-volume","Music volume",o.music_volume,0.0,1.0,0.01,true);
-    nav.row(n::AUDIO);ui.horizontal_wrapped(|ui|{
-        ui.label("Present mode");
-        if select!(ui,n::AUDIO,n::id("vsync"),o.vsync&&o.fps_limit==0,"VSync"){o.vsync=true;o.fps_limit=0;}
-        if select!(ui,n::AUDIO,n::id("fixed-fps"),!o.vsync&&o.fps_limit>0,"Fixed FPS"){o.vsync=false;if o.fps_limit==0{o.fps_limit=120;}}
-        if select!(ui,n::AUDIO,n::id("unlimited"),!o.vsync&&o.fps_limit==0,"Unlimited"){o.vsync=false;o.fps_limit=0;}
-    });
-    if !o.vsync&&o.fps_limit>0{
-        nav.row(n::AUDIO);nav.fps(frame,ui,t,n::id("fps-cap"),&mut o.fps_limit);
-        nav.row(n::AUDIO);ui.horizontal_wrapped(|ui|{for fps in [60,120,144,240]{let r=ui.button(fps.to_string());if nav.button(frame,ui,t,n::AUDIO,n::indexed("fps-preset",fps as usize),r){o.fps_limit=fps;}}});
-    }else if o.vsync&&o.fps_limit>0{ui.small(format!("Legacy combined mode: VSync + {} FPS cap. Select a mode above to change it.",o.fps_limit));}
-    let key=crate::performance::shortcut(&o.bindings().unwrap_or([Scancode::D,Scancode::F,Scancode::J,Scancode::K]));
-    ui.small(format!("{key:?}: toggle performance overlay during play (off by default)."));
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

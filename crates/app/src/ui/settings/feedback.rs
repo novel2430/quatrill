@@ -1,0 +1,28 @@
+//! Visual and percussive hit feedback settings. No feedback engine changes.
+use egui_sdl3::egui;
+use super::components as c;
+use super::super::{gameplay::Options,navigation::controller::NavFrame,settings_nav::{self as n,SettingsNav},theme::Theme};
+use crate::feedback::Sound;
+
+pub fn draw(ui:&mut egui::Ui,t:&Theme,o:&mut Options,nav:&mut SettingsNav,frame:&NavFrame){
+    c::section(ui,t,"VISUAL","");
+    nav.row(n::FEEDBACK);
+    c::row(ui,t,"Visual intensity","",|ui|nav.row_slider(frame,ui,t,n::FEEDBACK,n::id("visual-intensity"),"Visual intensity",&mut o.visual_intensity,0.,1.,0.01,true));
+    nav.row(n::FEEDBACK);
+    c::row(ui,t,"Dynamic hit feedback","Experimental",|ui|{
+        let mut v=o.dynamic_feedback;let r=ui.checkbox(&mut v,"Enabled");
+        if nav.button(frame,ui,t,n::FEEDBACK,n::id("dynamic-feedback"),r){o.dynamic_feedback=!o.dynamic_feedback;}
+    });
+    ui.separator();ui.add_space(c::ROW_GAP);
+    c::section(ui,t,"SOUND","");
+    nav.row(n::FEEDBACK);
+    c::row(ui,t,"Hit sound","",|ui|c::segmented(ui,|ui|{
+        for (i,(v,label)) in [(Sound::Off,"Off"),(Sound::Percussive,"Percussive")].into_iter().enumerate(){
+            let r=c::segment(ui,label,o.hit_sound==v);
+            if nav.button(frame,ui,t,n::FEEDBACK,n::indexed("hit-sound",i),r){o.hit_sound=v;}
+        }
+    }));
+    nav.row(n::FEEDBACK);
+    let enabled=o.hit_sound!=Sound::Off;
+    c::row(ui,t,"Hit sound volume","",|ui|nav.row_slider(frame,ui,t,n::FEEDBACK,n::id("hit-volume"),"Hit sound volume",&mut o.hit_volume,0.,1.,0.01,enabled));
+}

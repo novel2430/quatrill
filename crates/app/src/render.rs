@@ -5,9 +5,194 @@ use crate::{scroll::ScrollIndex,ui::gameplay::{Coloring,DEFAULT_FIELD_WIDTH,DEFA
 use serde::{Deserialize,Serialize};
 use quatrill_core::{LaneState, note_y, pulse, chart::NoteKind, judgment::{Engine,State}};
 
+pub mod circle_skin;
+pub mod arrow_skin;
+pub mod classic_skin;
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all="snake_case")]
-pub enum Style { Arrow, Circle, Block }
+pub enum Style {
+    #[serde(rename="arrow-flat",alias="arrow")]
+    Arrow,
+    #[serde(rename="circle-flat",alias="circle")]
+    CircleFlat,
+    #[serde(rename="block-flat",alias="block")]
+    BlockFlat,
+    #[serde(rename="block-layered")]
+    BlockLayered,
+    #[serde(rename="block-outline")]
+    BlockOutline,
+    #[serde(rename="circle-layered")]
+    CircleLayered,
+    #[serde(rename="circle-outline")]
+    CircleOutline,
+    #[serde(rename="circle-orbit")]
+    CircleOrbit,
+    #[serde(rename="arrow-layered")]
+    ArrowLayered,
+    #[serde(rename="arrow-outline")]
+    ArrowOutline,
+    #[serde(rename="classic")]
+    Classic,
+}
+impl Style {
+    // Preserve all existing option indices for settings navigation.
+    pub const CHOICES: [(Self,&'static str);11]=[
+        (Self::Arrow,"Arrow Flat"),(Self::CircleFlat,"Circle Flat"),(Self::BlockFlat,"Block Flat"),
+        (Self::BlockLayered,"Block Layered"),(Self::BlockOutline,"Block Outline"),
+        (Self::CircleLayered,"Circle Layered"),(Self::CircleOutline,"Circle Outline"),(Self::CircleOrbit,"Circle Orbit"),
+        (Self::ArrowLayered,"Arrow Layered"),(Self::ArrowOutline,"Arrow Outline"),(Self::Classic,"Classic"),
+    ];
+    pub fn custom_arrow(self)->bool{matches!(self,Self::ArrowLayered|Self::ArrowOutline)}
+    pub fn custom_circle(self)->bool{
+        matches!(self,Self::CircleLayered|Self::CircleOutline|Self::CircleOrbit)
+    }
+    /// Only the new Block skins replace the legacy Block special-note rendering.
+    pub fn custom_block(self)->bool{
+        matches!(self,Self::BlockLayered|Self::BlockOutline)
+    }
+}
+
+// Shared, non-overlapping normalized rectangles for the two new styles.
+// Each entry is ([left, top, width, height], tint). Dimensions are in units
+// of the original note width, with the hit center at (0,0). No allocations.
+// Positive tint mixes toward white; negative tint mixes toward black.
+// Deliberately broad, hard-edged bands: 30% highlight, 40% face,
+// 30% shadow. The dark side rails frame the inset face. Keep the
+// original tap bounds and five non-overlapping draws.
+const BLOCK_LAYERED:[([f32;4],f32);5]=[
+    ([-0.5,-0.16,1.0,0.096],0.65),
+    ([-0.5,-0.064,0.085,0.128],-0.60),
+    ([-0.415,-0.064,0.83,0.128],0.0),
+    ([0.415,-0.064,0.085,0.128],-0.60),
+    ([-0.5,0.064,1.0,0.096],-0.60),
+];
+const BLOCK_OUTLINE:[([f32;4],f32);5]=[
+    ([-0.5,-0.16,1.0,0.028],0.0),
+    ([-0.5,0.132,1.0,0.028],0.0),
+    ([-0.5,-0.132,0.028,0.264],0.0),
+    ([0.472,-0.132,0.028,0.264],0.0),
+    ([-0.40,-0.012,0.80,0.024],0.0),
+];
+pub fn block_parts(style:Style)->&'static [([f32;4],f32)]{
+    match style{Style::BlockLayered=>&BLOCK_LAYERED,Style::BlockOutline=>&BLOCK_OUTLINE,_=>&[]}
+}
+pub fn block_tint(rgb:[u8;3],tint:f32)->[u8;3]{
+    rgb.map(|v|{let v=v as f32;let target=if tint>=0.0{255.0}else{0.0};
+        (v+(target-v)*tint.abs()).round().clamp(0.0,255.0) as u8})
+}
+// Small rectangle vocabulary shared with the static egui preview. Coordinates
+// for heads/receptors are in units of note width; bodies use actual pixels.
+// Opacity is relative to the caller's color (including ignored/active state).
+#[derive(Clone,Copy,Debug)]
+pub struct SkinPart{pub rect:[f32;4],pub tint:f32,pub opacity:f32}
+impl SkinPart{
+    fn new(rect:[f32;4],tint:f32,opacity:f32)->Self{Self{rect,tint,opacity}}
+}
+fn frame<E>(x:f32,y:f32,w:f32,h:f32,t:f32,mut emit:impl FnMut(SkinPart)->Result<(),E>)->Result<(),E>{
+    let t=t.min(w*0.5).min(h*0.5);
+    for r in [[x,y,w,t],[x,y+h-t,w,t],[x,y+t,t,h-2.0*t],[x+w-t,y+t,t,h-2.0*t]]{
+        if r[2]>0.0&&r[3]>0.0{emit(SkinPart::new(r,0.0,1.0))?;}
+    }
+    Ok(())
+}
+/// Fixed-size shapes. No per-note allocations or texture resources.
+pub fn special_parts<E>(style:Style,kind:NoteKind,mut emit:impl FnMut(SkinPart)->Result<(),E>)->Result<(),E>{
+    debug_assert!(style.custom_block());
+    let layered=style==Style::BlockLayered;
+    match kind{
+        NoteKind::Mine=>{
+            if layered{
+                for (r,t) in [([-0.23,-0.23,0.46,0.085],0.65),([-0.23,-0.145,0.06,0.315],-0.60),([0.17,-0.145,0.06,0.315],-0.60),([-0.23,0.17,0.46,0.06],-0.60),([-0.17,-0.145,0.34,0.315],0.0)]{
+                    emit(SkinPart::new(r,t,1.0))?;
+                }
+            }else{frame(-0.23,-0.23,0.46,0.46,0.028,&mut emit)?;}
+            // Pixel-sharp X; merge the central crossing instead of drawing it twice.
+            for i in 0..7{
+                let y=-0.105+i as f32*0.03;
+                let x=(i as f32-3.0)*0.032;
+                let t=if layered{-0.75}else{0.0};
+                for center in (if i==3{[Some(0.0),None]}else{[Some(x),Some(-x)]}).into_iter().flatten(){
+                    emit(SkinPart::new([center-0.027,y,0.054,0.03],t,1.0))?;
+                }
+            }
+        }
+        NoteKind::Lift=>{
+            if layered{
+                emit(SkinPart::new([-0.45,-0.16,0.90,0.075],0.65,1.0))?;
+                emit(SkinPart::new([-0.45,-0.085,0.90,0.245],-0.60,1.0))?;
+                frame(-0.37,-0.065,0.74,0.18,0.022,&mut emit)?;
+            }else{frame(-0.45,-0.16,0.90,0.32,0.028,&mut emit)?;}
+            // Release chevron, distinct from an Outline tap's horizontal line.
+            for i in 0..4{
+                let x=i as f32*0.041;
+                let y=-0.045+i as f32*0.027;
+                emit(SkinPart::new([x-0.020,y,0.040,0.026],0.0,1.0))?;
+                if i!=0{emit(SkinPart::new([-x-0.020,y,0.040,0.026],0.0,1.0))?;}
+            }
+        }
+        _=>{}
+    }
+    Ok(())
+}
+/// Outline receptors have no tap center line. Their interior uses existing
+/// input/hit/sustain state, not an independent animation or clock.
+pub fn receptor_parts<E>(style:Style,lit:f32,mut emit:impl FnMut(SkinPart)->Result<(),E>)->Result<(),E>{
+    debug_assert!(style.custom_block());
+    if style==Style::BlockLayered{
+        for &(r,t) in block_parts(style){emit(SkinPart::new(r,t,1.0))?;}
+    }else{
+        frame(-0.5,-0.16,1.0,0.32,0.035,&mut emit)?;
+        if lit>0.0{emit(SkinPart::new([-0.465,-0.125,0.93,0.25],0.0,lit.clamp(0.0,1.0)))?;}
+    }
+    Ok(())
+}
+/// Continuous hold rails or tail-anchored roll stripes. Work is bounded by
+/// the clipped visible span, even for a very long hold or off-screen tail.
+pub fn sustain_parts<E>(style:Style,roll:bool,x:f32,y0:f32,y1:f32,tail:f32,size:f32,mut emit:impl FnMut(SkinPart)->Result<(),E>)->Result<(),E>{
+    if y1<=y0||size<=0.0||![x,y0,y1,tail,size].into_iter().all(f32::is_finite){return Ok(());}
+    let h=y1-y0;
+    let layered=style==Style::BlockLayered;
+    debug_assert!(style.custom_block());
+    let rail=if layered{0.065}else{0.028};
+    let tint=if layered{-0.60}else{0.0};
+    emit(SkinPart::new([x-size*0.18,y0,size*rail,h],tint,1.0))?;
+    emit(SkinPart::new([x+size*(0.18-rail),y0,size*rail,h],tint,1.0))?;
+    let inner_x=x-size*(0.18-rail);let inner_w=size*(0.36-2.0*rail);
+    if !roll{
+        if layered{emit(SkinPart::new([inner_x,y0,inner_w,h],0.0,1.0))?;}
+        return Ok(());
+    }
+    // Anchor stripes to the actual tail; clipping never restarts the pattern.
+    let step=(size*0.33).max(6.0);
+    let band=if layered{step*0.52}else{(size*0.028).max(0.7).min(step)};
+    let mut y=y0-(y0-tail).rem_euclid(step);
+    while y<y1{
+        let a=y.max(y0);let b=(y+band).min(y1);
+        if b>a{
+            if layered{
+                let split=(y+band*0.30).clamp(a,b);
+                if split>a{emit(SkinPart::new([inner_x,a,inner_w,split-a],0.65,1.0))?;}
+                if b>split{emit(SkinPart::new([inner_x,split,inner_w,b-split],0.0,1.0))?;}
+            }else{emit(SkinPart::new([inner_x,a,inner_w,b-a],0.0,1.0))?;}
+        }
+        if layered{
+            let a=(y+band).max(y0);let b=(y+step).min(y1);
+            if b>a{emit(SkinPart::new([inner_x,a,inner_w,b-a],-0.60,1.0))?;}
+        }
+        y+=step;
+    }
+    Ok(())
+}
+pub fn tail_parts<E>(style:Style,mut emit:impl FnMut(SkinPart)->Result<(),E>)->Result<(),E>{
+    debug_assert!(style.custom_block());
+    if style==Style::BlockLayered{
+        for (r,t) in [([-0.35,-0.06,0.70,0.036],0.65),([-0.35,-0.024,0.06,0.048],-0.60),([0.29,-0.024,0.06,0.048],-0.60),([-0.35,0.024,0.70,0.036],-0.60),([-0.29,-0.024,0.58,0.048],0.0)]{
+            emit(SkinPart::new(r,t,1.0))?;
+        }
+    }else{frame(-0.35,-0.06,0.70,0.12,0.024,&mut emit)?;}
+    Ok(())
+}
 #[derive(Debug)]
 pub struct Settings {
     pub style: Style,
@@ -29,7 +214,7 @@ pub struct Settings {
     pub vsync: bool,
 }
 impl Default for Settings {
-    fn default() -> Self { Self {style: Style::Block, production:false, coloring:Coloring::Lane, lane_colors:[[112,190,235],[173,151,232],[112,190,235],[231,151,167]], beat_colors:[[232,119,119],[117,167,235],[170,214,126],[228,199,111],[188,155,232]], key_labels:["D","F","J","K"].map(str::to_owned), speed: 550.0, xmod:false, x_multiplier:2.0, density: 8.0, width: DEFAULT_FIELD_WIDTH, opacity: DEFAULT_FIELD_OPACITY, intensity: VISUAL_REFERENCE, reverse: false, animate: true, fps_limit: 0, vsync: true} }
+    fn default() -> Self { Self {style: Style::BlockFlat, production:false, coloring:Coloring::Lane, lane_colors:[[112,190,235],[173,151,232],[112,190,235],[231,151,167]], beat_colors:[[232,119,119],[117,167,235],[170,214,126],[228,199,111],[188,155,232]], key_labels:["D","F","J","K"].map(str::to_owned), speed: 550.0, xmod:false, x_multiplier:2.0, density: 8.0, width: DEFAULT_FIELD_WIDTH, opacity: DEFAULT_FIELD_OPACITY, intensity: VISUAL_REFERENCE, reverse: false, animate: true, fps_limit: 0, vsync: true} }
 }
 
 fn fill(c: &mut Canvas<Window>, x:f32,y:f32,w:f32,h:f32,color:Color) -> Result<(),String> {
@@ -39,31 +224,55 @@ fn fill(c: &mut Canvas<Window>, x:f32,y:f32,w:f32,h:f32,color:Color) -> Result<(
 fn outline(c:&mut Canvas<Window>, x:f32,y:f32,w:f32,h:f32,color:Color) -> Result<(),String> {
     c.set_draw_color(color); c.draw_rect(FRect::new(x,y,w,h)).map_err(|e|e.to_string())
 }
+fn paint_part(c:&mut Canvas<Window>,part:SkinPart,x:f32,y:f32,size:f32,color:Color)->Result<(),String>{
+    let [dx,dy,w,h]=part.rect;
+    let [r,g,b]=block_tint([color.r,color.g,color.b],part.tint);
+    fill(c,x+dx*size,y+dy*size,w*size,h*size,Color::RGBA(r,g,b,(color.a as f32*part.opacity).round() as u8))
+}
+// SDL geometry uses straight-alpha vertex colours with BlendMode::Blend.
+// A fixed stack batch keeps allocation out of the per-note render path.
+fn paint_mesh(c:&mut Canvas<Window>,color:Color,draw:impl FnOnce(&mut dyn FnMut([circle_skin::Vertex;3])->Result<(),String>)->Result<(),String>)->Result<(),String>{
+    use egui_sdl3::sdl3::sys::{pixels::SDL_FColor,rect::SDL_FPoint,render::{SDL_Vertex,SDL_RenderGeometry}};
+    use std::mem::MaybeUninit;
+    let mut vertices=[const {MaybeUninit::<SDL_Vertex>::uninit()};1536];
+    let mut len=0;
+    let rgb=[color.r,color.g,color.b];
+    let light=block_tint(rgb,0.65);let dark=block_tint(rgb,-0.60);let mark=block_tint(rgb,-0.75);
+    let flush=|c:&mut Canvas<Window>,vertices:&[MaybeUninit<SDL_Vertex>],len:usize|{
+        // SAFETY: only the initialized prefix is submitted, in complete
+        // triangles. SDL copies the geometry during the call.
+        let ok=unsafe{SDL_RenderGeometry(c.raw(),std::ptr::null_mut(),vertices.as_ptr().cast(),len as i32,std::ptr::null(),0)};
+        if ok{Ok(())}else{Err(egui_sdl3::sdl3::get_error().to_string())}
+    };
+    draw(&mut |tri|{
+        if len+3>vertices.len(){flush(c,&vertices,len)?;len=0;}
+        for v in tri{
+            let [r,g,b]=if v.tint==0.0{rgb}else if v.tint==0.65{light}else if v.tint== -0.60{dark}else if v.tint== -0.75{mark}else{block_tint(rgb,v.tint)};
+            vertices[len].write(SDL_Vertex{position:SDL_FPoint{x:v.x,y:v.y},color:SDL_FColor{r:r as f32/255.0,g:g as f32/255.0,b:b as f32/255.0,a:color.a as f32/255.0*v.opacity},tex_coord:SDL_FPoint{x:0.0,y:0.0}});
+            len+=1;
+        }
+        Ok(())
+    })?;
+    if len>0{flush(c,&vertices,len)?;}
+    Ok(())
+}
+fn paint_circle(c:&mut Canvas<Window>,x:f32,y:f32,size:f32,color:Color,clip:Option<[f32;2]>,draw:impl FnOnce(&mut dyn FnMut(circle_skin::Part)->Result<(),String>)->Result<(),String>)->Result<(),String>{
+    paint_mesh(c,color,|emit|draw(&mut |part|part.triangles([x,y],size,1.0,clip,&mut *emit)))
+}
 fn shape(c:&mut Canvas<Window>,style:Style,lane:usize,x:f32,y:f32,size:f32,color:Color) -> Result<(),String> {
     c.set_draw_color(color);
     match style {
-        Style::Block => fill(c,x-size*0.5,y-size*0.16,size,size*0.32,color),
-        Style::Circle => {
-            let mut rows = [FRect::new(0.0,0.0,1.0,1.0); 24];
-            let r=size*0.46;
-            for (i,row) in rows.iter_mut().enumerate() {
-                let t=(i as f32+0.5)/24.0*2.0-1.0;
-                let w=(1.0-t*t).sqrt()*r;
-                *row=FRect::new(x-w,y-r+i as f32*2.0*r/24.0,2.0*w,2.0*r/24.0+0.15);
+        Style::BlockFlat => fill(c,x-size*0.5,y-size*0.16,size,size*0.32,color),
+        Style::BlockLayered|Style::BlockOutline => {
+            for &([dx,dy,w,h],tint) in block_parts(style){
+                let [r,g,b]=block_tint([color.r,color.g,color.b],tint);
+                fill(c,x+dx*size,y+dy*size,w*size,h*size,Color::RGBA(r,g,b,color.a))?;
             }
-            c.fill_rects(&rows).map_err(|e|e.to_string())
+            Ok(())
         }
-        Style::Arrow => {
-            // 12 strips for the triangular head and one for the stem. Rotate by lane.
-            let mut rows=[FRect::new(0.0,0.0,1.0,1.0);13];
-            let mut part=|i:usize,dx:f32,dy:f32,w:f32,h:f32| {
-                let (dx,dy,w,h)=match lane {0=>(dy,-dx,h,w),1=>(-dx,-dy,w,h),2=>(dx,dy,w,h),_=>(-dy,dx,h,w)};
-                rows[i]=FRect::new(x+dx-w/2.0,y+dy-h/2.0,w,h);
-            };
-            for i in 0..12 { let t=(i as f32+0.5)/12.0; part(i,0.0,(-0.47+t*0.55)*size,t*size,0.55*size/12.0+0.2); }
-            part(12,0.0,size*0.24,size*0.39,size*0.43);
-            c.fill_rects(&rows).map_err(|e|e.to_string())
-        }
+        Style::CircleFlat|Style::CircleLayered|Style::CircleOutline|Style::CircleOrbit => paint_circle(c,x,y,size,color,None,|emit|circle_skin::head_parts(style,emit)),
+        Style::Classic => paint_mesh(c,color,|emit|classic_skin::head(lane,[x,y],size,1.0,emit)),
+        Style::Arrow|Style::ArrowLayered|Style::ArrowOutline => paint_mesh(c,color,|emit|arrow_skin::head(style,lane,[x,y],size,1.0,0.0,emit)),
     }
 }
 
@@ -90,6 +299,8 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
     let alpha=|value:f32,cap:f32| value.min(cap*headroom).clamp(0.0,255.0) as u8;
     // Input pulse is independent of the judgment result and visual intensity.
     let input_pulse=|lane:usize|if feedback_active{pulse(now,lanes.0[lane].last_press_ns.or_else(||game.and_then(|(_,f)|f.auto_press[lane])),95.0)}else{0.0};
+    let hit_feedback=|lane:usize|if enhanced{game.and_then(|(_,f)|f.bursts[lane]).filter(|b|!b.mine).map_or(0.0,|b|b.envelope(now)*b.weight*intensity)}else{0.0};
+    let receptor_scale=|p:f32,hit:f32|if enhanced{0.90+0.10*p+0.10*hit.min(headroom)}else{0.90+0.10*p};
     let sustain=|lane:usize|feedback_active&&game.is_some_and(|(g,_)|match g.active_kind(lane){Some(NoteKind::Hold)=>g.key_down(lane),Some(NoteKind::Roll)=>true,_=>false});
     for lane in 0..4 {
         let x=left+lane_w*lane as f32;let state=lanes.0[lane];let cx=x+lane_w*0.5;
@@ -171,12 +382,35 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
                 if end<lo {continue;}
                 let lane=n.lane as usize;
                 let x=left+lane_w*(lane as f32+0.5);
-                let a=if state==State::Active && n.hit_us<= (seconds*1e6) as i64 {receptor}else{y_at(i,false)}; let b=y_at(i,true);
+                let active_head=state==State::Active && n.hit_us<= (seconds*1e6) as i64;
+                let a=if active_head {receptor}else{y_at(i,false)}; let b=y_at(i,true);
                 let y0=a.min(b).max(top); let y1=a.max(b).min(bottom);
                 let color=color_for(n.kind,lane,n.judgable,n.row);
                 let body=if state==State::Active {Color::RGBA(195,235,255,210)} else if !n.judgable {Color::RGBA(130,138,153,55)} else if n.kind==NoteKind::Roll {Color::RGBA(148,213,160,120)} else {let [r,g,b]=if s.coloring==Coloring::Beat{s.beat_colors[beat_color_index(n.row)]}else{s.lane_colors[lane]};Color::RGBA(r,g,b,120)};
-                fill(c,x-size*0.18,y0,size*0.36,y1-y0,body)?;
-                if b>=top && b<=bottom {fill(c,x-size*0.35,b-2.0,size*0.7,4.0,color)?;}
+                if s.style==Style::Classic{
+                    let head_scale=if active_head{receptor_scale(input_pulse(lane),hit_feedback(lane))}else{1.0};
+                    // Classic's solid body is more opaque; ignored notes keep their existing dim alpha.
+                    let body=if n.judgable{Color::RGBA(body.r,body.g,body.b,210)}else{body};
+                    let dir=if b>=a{1.0}else{-1.0};
+                    paint_mesh(c,body,|emit|classic_skin::sustain(n.kind==NoteKind::Roll,x,y0,y1,a,b,size,head_scale,1.0,emit))?;
+                    if b>=top&&b<=bottom{paint_mesh(c,color,|emit|classic_skin::tail([x,b],size,dir,1.0,Some([top,bottom]),emit))?;}
+                }else if s.style.custom_arrow(){
+                    let head_scale=if active_head{receptor_scale(input_pulse(lane),hit_feedback(lane))}else{1.0};
+                    paint_mesh(c,body,|emit|arrow_skin::sustain(s.style,lane,n.kind==NoteKind::Roll,x,y0,y1,a,b,size,head_scale,1.0,emit))?;
+                    if b>=top&&b<=bottom{paint_mesh(c,color,|emit|arrow_skin::tail(s.style,[x,b],size,1.0,Some([top,bottom]),emit))?;}
+                }else if s.style.custom_circle(){
+                    let head_scale=if active_head{receptor_scale(input_pulse(lane),hit_feedback(lane))}else{1.0};
+                    paint_circle(c,0.0,0.0,1.0,body,Some([top,bottom]),|emit|circle_skin::sustain_parts(s.style,n.kind==NoteKind::Roll,x,y0,y1,a,b,size,head_scale,emit))?;
+                    if b>=top&&b<=bottom{
+                        paint_circle(c,x,b,size,color,Some([top,bottom]),|emit|circle_skin::tail_parts(s.style,emit))?;
+                    }
+                }else if s.style.custom_block(){
+                    sustain_parts(s.style,n.kind==NoteKind::Roll,x,y0,y1,b,size,|part|paint_part(c,part,0.0,0.0,1.0,body))?;
+                    if b>=top&&b<=bottom{tail_parts(s.style,|part|paint_part(c,part,x,b,size,color))?;}
+                }else{
+                    fill(c,x-size*0.18,y0,size*0.36,y1-y0,body)?;
+                    if b>=top && b<=bottom {fill(c,x-size*0.35,b-2.0,size*0.7,4.0,color)?;}
+                }
             }
         }
         for i in candidates {
@@ -189,6 +423,13 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
             let x=left+lane_w*(lane as f32+0.5);
             let color=color_for(n.kind,lane,n.judgable,n.row);
             match n.kind {
+                NoteKind::Mine|NoteKind::Lift if s.style==Style::Classic=>{
+                    let color=if n.kind==NoteKind::Lift&&n.judgable{let [r,g,b]=classic_skin::LIFT;Color::RGB(r,g,b)}else{color};
+                    paint_mesh(c,color,|emit|classic_skin::special(n.kind,lane,[x,y],size,1.0,emit))?;
+                }
+                NoteKind::Mine|NoteKind::Lift if s.style.custom_arrow()=>paint_mesh(c,color,|emit|arrow_skin::special(s.style,n.kind,lane,[x,y],size,1.0,emit))?,
+                NoteKind::Mine|NoteKind::Lift if s.style.custom_circle()=>paint_circle(c,x,y,size,color,None,|emit|circle_skin::special_parts(s.style,n.kind,emit))?,
+                NoteKind::Mine|NoteKind::Lift if s.style.custom_block()=>special_parts(s.style,n.kind,|part|paint_part(c,part,x,y,size,color))?,
                 NoteKind::Mine=>{outline(c,x-size*0.23,y-size*0.23,size*0.46,size*0.46,color)?;fill(c,x-2.0,y-size*0.23,4.0,size*0.46,color)?;}
                 NoteKind::Lift=>outline(c,x-size*0.45,y-size*0.16,size*0.9,size*0.32,color)?,
                 _=>shape(c,s.style,lane,x,y,size,color)?,
@@ -212,9 +453,21 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
         let p=input_pulse(lane);
         let color=if feedback_active&&state.down||p>0.20 {Color::RGB(225,245,255)} else if enhanced&&intensity>0.0&&sustain(lane){Color::RGB(148,213,187)}else{Color::RGB(89,111,138)};
         // Immediate press/release pulse even on empty hits. No wait for chord detection.
-        let hit=if enhanced{game.and_then(|(_,f)|f.bursts[lane]).filter(|b|!b.mine).map_or(0.0,|b|b.envelope(now)*b.weight*intensity)}else{0.0};
-        let scale=if enhanced {0.90+0.10*p+0.10*hit.min(headroom)}else{0.90+0.10*p};
-        shape(c,s.style,lane,x,receptor,size*scale,color)?;
+        let hit=hit_feedback(lane);
+        let scale=receptor_scale(p,hit);
+        if s.style==Style::Classic{
+            let rgb=[color.r,color.g,color.b];
+            let base=if rgb==[89,111,138]{classic_skin::IDLE}else{rgb};
+            let [r,g,b]=block_tint(base,hit.clamp(0.0,0.65));
+            paint_mesh(c,Color::RGB(r,g,b),|emit|classic_skin::head(lane,[x,receptor],size*scale,1.0,emit))?;
+        }else if s.style.custom_block()||s.style.custom_circle()||s.style.custom_arrow(){
+            let held:f32=if feedback_active&&state.down{0.65}else if enhanced&&intensity>0.0&&sustain(lane){0.45}else{0.0};
+            let lit=held.max((p*0.65+hit*0.85).min(0.85));
+            let [r,g,b]=block_tint([color.r,color.g,color.b],hit.clamp(0.0,0.65));
+            if s.style.custom_arrow(){paint_mesh(c,Color::RGB(r,g,b),|emit|arrow_skin::head(s.style,lane,[x,receptor],size*scale,1.0,lit,emit))?;}
+            else if s.style.custom_circle(){paint_circle(c,x,receptor,size*scale,Color::RGB(r,g,b),None,|emit|circle_skin::receptor_parts(s.style,lit,emit))?;}
+            else{receptor_parts(s.style,lit,|part|paint_part(c,part,x,receptor,size*scale,Color::RGB(r,g,b)))?;}
+        }else{shape(c,s.style,lane,x,receptor,size*scale,color)?;}
     }
     // Key legends are useful in the diagnostic lab, not during production play.
     if !s.production {
@@ -224,4 +477,97 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
         }
     }
     Ok(())
+}
+
+#[cfg(test)]mod block_style_tests{
+    use super::*;
+    use crate::ui::gameplay::Options;
+    #[test]fn block_style_preferences_roundtrip(){
+        let old:Options=toml::from_str("style = 'block'\nwidth = 0.42").unwrap();
+        assert_eq!(old.style,Style::BlockFlat);
+        assert_eq!(old.width,0.42);
+        assert_eq!(toml::from_str::<Options>("style = 'circle'").unwrap().style,Style::CircleFlat);
+        assert_eq!(toml::from_str::<Options>("style = 'arrow'").unwrap().style,Style::Arrow);
+        assert_eq!(Options::default().style,Style::BlockFlat);
+        assert_eq!(Settings::default().style,Style::BlockFlat);
+        for (id,style) in [("block-flat",Style::BlockFlat),("block-layered",Style::BlockLayered),("block-outline",Style::BlockOutline),("arrow-flat",Style::Arrow),("arrow-layered",Style::ArrowLayered),("arrow-outline",Style::ArrowOutline),("circle-flat",Style::CircleFlat),("circle-layered",Style::CircleLayered),("circle-outline",Style::CircleOutline),("circle-orbit",Style::CircleOrbit),("classic",Style::Classic)]{
+            let o:Options=toml::from_str(&format!("style = '{id}'")).unwrap();
+            assert_eq!(o.style,style);
+            let raw=toml::to_string(&o).unwrap();
+            assert!(raw.contains(&format!("style = \"{id}\"")));
+            assert_eq!(toml::from_str::<Options>(&raw).unwrap(),o);
+        }
+    }
+    #[test]fn only_new_block_skins_change_special_elements(){
+        for (style,_) in Style::CHOICES{
+            assert_eq!(style.custom_block(),matches!(style,Style::BlockLayered|Style::BlockOutline));
+        }
+    }
+    fn collect(f:impl FnOnce(&mut dyn FnMut(SkinPart)->Result<(),()>)->Result<(),()>)->Vec<SkinPart>{
+        let mut parts=Vec::new();f(&mut |p|{parts.push(p);Ok(())}).unwrap();parts
+    }
+    #[test]fn outline_receptor_is_empty_at_idle(){
+        let idle=collect(|emit|receptor_parts(Style::BlockOutline,0.0,emit));
+        let pressed=collect(|emit|receptor_parts(Style::BlockOutline,0.65,emit));
+        assert_eq!(idle.len(),4);assert_eq!(pressed.len(),5);
+        assert_eq!(pressed[4].opacity,0.65);
+    }
+    #[test]fn special_shapes_remain_within_original_head_bounds(){
+        for style in [Style::BlockLayered,Style::BlockOutline]{
+            for (kind,w,h) in [(NoteKind::Mine,0.23,0.23),(NoteKind::Lift,0.45,0.16)]{
+                let parts=collect(|emit|special_parts(style,kind,emit));assert!(!parts.is_empty());
+                for p in parts{let [x,y,a,b]=p.rect;assert!(a>0.0&&b>0.0&&x>=-w-0.00001&&y>=-h-0.00001&&x+a<=w+0.00001&&y+b<=h+0.00001);}
+            }
+        }
+    }
+    #[test]fn hold_and_roll_parts_clip_and_distinguish(){
+        for style in [Style::BlockLayered,Style::BlockOutline]{
+            for tail in [-100000.0,100000.0]{
+                let hold=collect(|emit|sustain_parts(style,false,100.,20.,180.,tail,40.,emit));
+                let roll=collect(|emit|sustain_parts(style,true,100.,20.,180.,tail,40.,emit));
+                assert!(roll.len()>hold.len()&&roll.len()<50);
+                for p in hold.iter().chain(&roll){let [x,y,w,h]=p.rect;assert!(x>=92.79&&x+w<=107.21&&y>=20.0&&y+h<=180.001&&w>0.0&&h>0.0);}
+            }
+        }
+    }
+    #[test]fn roll_stripes_do_not_restart_at_clip_boundary(){
+        let parts=|lo|collect(|emit|sustain_parts(Style::BlockOutline,true,100.,lo,180.,300.,40.,emit));
+        let a=parts(20.);let b=parts(40.);
+        let full=|p:&&SkinPart|p.rect[1]>50.0&&p.rect[1]+p.rect[3]<170.0;
+        let a:Vec<_>=a.iter().filter(full).map(|p|p.rect).collect();
+        let b:Vec<_>=b.iter().filter(full).map(|p|p.rect).collect();
+        assert_eq!(a.len(),b.len());
+        for (a,b) in a.iter().zip(&b){for (x,y) in a.iter().zip(b){assert!((x-y).abs()<0.001);}}
+    }
+    #[test]fn layered_has_broad_high_contrast_bands(){
+        let parts=block_parts(Style::BlockLayered);
+        let (top,light)=parts[0];
+        let (face,base)=parts[2];
+        let (bottom,dark)=parts[4];
+        assert!(top[3]>=0.09&&bottom[3]>=0.09);
+        assert!(face[2]<=0.85&&base==0.0);
+        assert!(light>=0.60&&dark<=-0.55);
+        let rgb=[112,190,235];
+        assert_eq!(block_tint(rgb,light),[205,232,248]);
+        assert_eq!(block_tint(rgb,dark),[45,76,94]);
+        let area:f32=parts.iter().map(|(r,_)|r[2]*r[3]).sum();
+        assert!((area-0.32).abs()<0.00001);
+    }
+    #[test]fn block_parts_fit_original_tap_bounds(){
+        let eps=0.00001;
+        for style in [Style::BlockLayered,Style::BlockOutline]{
+            let parts=block_parts(style);
+            assert_eq!(parts.len(),5);
+            for (i,&([x,y,w,h],t)) in parts.iter().enumerate(){
+                assert!(w>0.0&&h>0.0&&x>=-0.5-eps&&y>=-0.16-eps&&x+w<=0.5+eps&&y+h<=0.16+eps);
+                assert!((-1.0..=1.0).contains(&t));
+                for &([a,b,c,d],_) in &parts[..i]{
+                    assert!(x+w<=a+eps||a+c<=x+eps||y+h<=b+eps||b+d<=y+eps);
+                }
+            }
+        }
+        assert_eq!(block_tint([112,190,235],0.0),[112,190,235]);
+        assert_eq!(block_tint([112,190,235],1.0),[255;3]);
+        assert_eq!(block_tint([112,190,235],-1.0),[0;3]);
+    }
 }

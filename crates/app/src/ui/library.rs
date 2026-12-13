@@ -126,7 +126,7 @@ impl Screen {
     fn favorite(&mut self){if let Some(i)=self.selected{let id=self.charts[i].chart_id.clone();if !self.prefs.favorites.remove(&id){self.prefs.favorites.insert(id);}self.dirty=true;self.save();}}
     fn random(&mut self){if !self.rows.is_empty(){let r=(crate::ticks_ns() as usize)%self.rows.len();self.select_row(r,true);}}
     fn open_page(&mut self,page:Page){
-        self.nav_router.reset();self.history_nav.reset();self.settings_nav.reset();self.help=false;if let Some(id)=self.nav_ui.native_focus.take(){self.nav_ui.release_focus=Some(id);}self.nav_ui.edit=None;self.nav_ui.ime_active=false;self.nav_ui.suppress_text=None;let show=self.pages.nav().visible();self.pages.push(page);if show&&matches!(page,Page::Scores|Page::ChartHistory|Page::RecordedResults|Page::Settings|Page::Calibration){self.pages.nav().show();}self.offset_focus=false;self.launch=false;self.replay_id=None;self.history_launch=None;self.search_focus=false;self.search_request=false;
+        self.nav_router.reset();self.history_nav.reset();if self.pages.current()==Page::Settings&&page==Page::Calibration{self.settings_nav.suspend();}else{self.settings_nav.reset();}self.help=false;if let Some(id)=self.nav_ui.native_focus.take(){self.nav_ui.release_focus=Some(id);}self.nav_ui.edit=None;self.nav_ui.ime_active=false;self.nav_ui.suppress_text=None;let show=self.pages.nav().visible();self.pages.push(page);if show&&matches!(page,Page::Scores|Page::ChartHistory|Page::RecordedResults|Page::Settings|Page::Calibration){self.pages.nav().show();}self.offset_focus=false;self.launch=false;self.replay_id=None;self.history_launch=None;self.search_focus=false;self.search_request=false;
         self.score_page.search_focus=false;self.score_page.search_request=false;self.score_page.search_finish=None;self.preview.stop();
         if page==Page::Scores{self.score_page.invalidate();}
         if page==Page::Calibration{self.calibration.reset();}
@@ -134,7 +134,7 @@ impl Screen {
     fn back_page(&mut self){
         let page=self.pages.current();
         if self.pages.pop(){
-            self.nav_router.reset();self.history_nav.reset();self.history_nav.reveal=true;self.settings_nav.reset();self.help=false;self.nav_ui.ime_active=false;self.nav_ui.suppress_text=None;
+            self.nav_router.reset();self.history_nav.reset();self.history_nav.reveal=true;if page==Page::Calibration&&self.pages.current()==Page::Settings{self.settings_nav.suspend();}else{self.settings_nav.reset();}self.help=false;self.nav_ui.ime_active=false;self.nav_ui.suppress_text=None;
             match page{Page::ChartHistory=>{self.history_pages.pop();},Page::RecordedResults=>{self.recorded_pages.pop();},Page::Calibration=>self.calibration.reset(),_=>{}}
             self.search_focus=false;self.search_request=false;self.score_page.search_focus=false;self.score_page.search_request=false;self.score_page.search_finish=None;self.preview.stop();
             if self.pages.current()==Page::Library{self.nav_ui.reveal=true;self.scroll_to=self.pages.nav().active().is_some_and(|f|f.group==ln::SONGS);}
@@ -413,26 +413,36 @@ impl Screen {
         });
     }
     fn settings(&mut self,root:&mut egui::Ui,t:&Theme){
-        use super::settings_nav as n;
+        use super::settings::{self,Category};
         let mut calibrate=false;let mut save=false;
-        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.background).inner_margin(egui::Margin::same(28))).show_inside(root,|ui|{egui::ScrollArea::vertical().show(ui,|ui|{
-            theme::section(ui,t,"APPEARANCE");
-            self.settings_nav.row(n::APPEARANCE);
-            ui.horizontal_wrapped(|ui|{for (i,th) in self.themes.iter().enumerate(){let text=RichText::new(&th.name).color(th.text);let stroke=egui::Stroke::new(if i==self.theme_idx{2.0_f32}else{1.0_f32},if i==self.theme_idx{th.focus}else{th.border});let r=ui.add(egui::Button::new(text).fill(th.background).stroke(stroke).corner_radius(0).min_size(Vec2::new(110.0,42.0)));if self.settings_nav.button(self.pages.nav(),ui,t,n::APPEARANCE,NavId::dynamic("theme",[th.id.clone().into()]),r){self.theme_idx=i;self.theme_dirty=true;}}});
-            if self.theme_dirty{self.prefs.theme=self.themes[self.theme_idx].id.clone();save=true;}
-            self.settings_nav.row(n::APPEARANCE);let r=qw::action_button(ui,t,Icon::Refresh,"Reload themes",true);if self.settings_nav.button(self.pages.nav(),ui,t,n::APPEARANCE,n::id("reload-themes"),r){let (themes,errors)=theme::registry(&self.theme_dir);self.themes=themes;self.theme_idx=self.themes.iter().position(|t|t.id==self.prefs.theme).unwrap_or(0);self.theme_dirty=true;self.notice=errors.join("; ");}
-            ui.small(format!("Custom themes: {}",self.theme_dir.display()));ui.add_space(20.0);theme::section(ui,t,"SONGS DIRECTORIES");
-            let mut remove=None;for (i,p) in self.roots.iter().enumerate(){self.settings_nav.row(n::DIRECTORIES);ui.horizontal(|ui|{ui.label(p.display().to_string());let r=qw::action_button(ui,t,Icon::Remove,"Remove",self.refresh.is_none()&&self.roots.len()>1);if self.settings_nav.button(self.pages.nav(),ui,t,n::DIRECTORIES,NavId::dynamic("remove-directory",[p.as_os_str().to_owned()]),r){remove=Some(i);}});}if let Some(i)=remove{self.roots.remove(i);}
-            self.settings_nav.row(n::DIRECTORIES);ui.horizontal(|ui|{self.settings_nav.text(self.pages.nav(),ui,t,n::DIRECTORIES,n::id("directory-input"),"Songs directory",&mut self.root_input,280.);let r=qw::action_button(ui,t,Icon::Add,"Add",self.refresh.is_none());if self.settings_nav.button(self.pages.nav(),ui,t,n::DIRECTORIES,n::id("add-directory"),r){let p=PathBuf::from(self.root_input.trim());if p.is_absolute()&&!self.roots.contains(&p){self.roots.push(p);self.root_input.clear();}else{self.notice="Enter a new absolute Songs path".into();}}});
-            self.settings_nav.row(n::DIRECTORIES);let r=qw::action_button(ui,t,Icon::Check,"Apply and refresh",self.refresh.is_none());if self.settings_nav.button(self.pages.nav(),ui,t,n::DIRECTORIES,n::id("refresh-directories"),r){self.start_refresh();}
-            ui.add_space(20.0);theme::section(ui,t,"PREVIEW");self.settings_nav.row(n::PREVIEW);let mut preview=self.prefs.preview;let r=ui.checkbox(&mut preview,"Automatically preview selected song");if self.settings_nav.button(self.pages.nav(),ui,t,n::PREVIEW,n::id("preview"),r){self.prefs.preview=!self.prefs.preview;save=true;}
-            ui.add_space(20.0);theme::section(ui,t,"GAMEPLAY");let old=self.prefs.gameplay.clone();super::gameplay::options_ui(ui,&mut self.prefs.gameplay,&mut self.key_draft,&mut self.notice,&mut self.settings_nav,self.pages.nav(),t);
-            ui.add_space(20.0);theme::section(ui,t,"TIMING & CALIBRATION");calibrate=super::gameplay::timing_ui(ui,&mut self.prefs.gameplay,&mut self.settings_nav,self.pages.nav(),t);save|=self.prefs.gameplay!=old;
-            ui.add_space(20.0);theme::section(ui,t,"KEYBOARD NAVIGATION");
-            self.settings_nav.row(n::NAVIGATION);let mut vim=self.prefs.navigation.vim;let r=ui.checkbox(&mut vim,"Enable Vim keymap");if self.settings_nav.button(self.pages.nav(),ui,t,n::NAVIGATION,n::id("vim-keymap"),r){self.prefs.navigation.vim=!self.prefs.navigation.vim;self.nav_router.reset();save=true;}
-            self.settings_nav.row(n::NAVIGATION);let mut indicator=self.prefs.navigation.indicator;let r=ui.checkbox(&mut indicator,"Show mode indicator");if self.settings_nav.button(self.pages.nav(),ui,t,n::NAVIGATION,n::id("mode-indicator"),r){self.prefs.navigation.indicator=!self.prefs.navigation.indicator;save=true;}
-            self.settings_nav.row(n::NAVIGATION);let r=qw::action_button(ui,t,Icon::Help,"View keybindings",true);if self.settings_nav.button(self.pages.nav(),ui,t,n::NAVIGATION,n::id("keybindings"),r){self.settings_nav.help=true;}
-        });});
+        let category=self.settings_nav.category();
+        settings::sidebar(root,t,&mut self.settings_nav,self.pages.nav());
+        let old=self.prefs.gameplay.clone();
+        settings::content(root,t,category,|ui|{match category{
+            Category::Appearance=>{
+            let (chosen,reload)=settings::appearance::draw(ui,t,&self.themes,self.theme_idx,&self.theme_dir,&mut self.settings_nav,self.pages.nav());
+            if let Some(i)=chosen{self.theme_idx=i;self.theme_dirty=true;}
+            if reload{let (themes,errors)=theme::registry(&self.theme_dir);self.themes=themes;self.theme_idx=self.themes.iter().position(|t|t.id==self.prefs.theme).unwrap_or(0);self.theme_dirty=true;self.notice=errors.join("; ");}
+            if self.prefs.theme!=self.themes[self.theme_idx].id{self.prefs.theme=self.themes[self.theme_idx].id.clone();save=true;}
+            },
+            Category::Library=>{
+                let outcome=settings::library::draw(ui,t,&mut self.roots,&mut self.root_input,&mut self.prefs.preview,&mut self.notice,self.refresh.is_none(),&mut self.settings_nav,self.pages.nav());
+                save|=outcome.preview_changed;
+                if outcome.refresh{self.start_refresh();}
+            },
+            Category::NoteField=>settings::notefield::draw(ui,t,&mut self.prefs.gameplay,&mut self.settings_nav,self.pages.nav()),
+            Category::HitFeedback=>settings::feedback::draw(ui,t,&mut self.prefs.gameplay,&mut self.settings_nav,self.pages.nav()),
+            Category::Controls=>settings::controls::draw(ui,t,&mut self.prefs.gameplay,&mut self.key_draft,&mut self.notice,&mut self.settings_nav,self.pages.nav()),
+            Category::AudioDisplay=>settings::audio_display::draw(ui,t,&mut self.prefs.gameplay,&mut self.settings_nav,self.pages.nav()),
+            Category::Timing=>{calibrate=settings::timing::draw(ui,t,&mut self.prefs.gameplay,&mut self.settings_nav,self.pages.nav());},
+            Category::Navigation=>{
+                let old=self.prefs.navigation;
+                settings::navigation::draw(ui,t,&mut self.prefs.navigation,&mut self.settings_nav,self.pages.nav());
+                if old.vim!=self.prefs.navigation.vim{self.nav_router.reset();}
+                save|=old!=self.prefs.navigation;
+            },
+        }});
+        save|=self.prefs.gameplay!=old;
         if save{self.save();}
         self.settings_nav.finish(root.ctx(),self.pages.nav(),self.prefs.navigation);
         if self.settings_nav.back{self.back_page();}else if calibrate{self.open_page(Page::Calibration);}

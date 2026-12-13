@@ -1,6 +1,7 @@
 //! One chart, all historical attempts; no replay payloads are loaded here.
 use egui_sdl3::egui::{self,RichText,Vec2};
 use std::collections::{BTreeSet,HashSet};
+mod progression;
 use crate::scores::{HistoryRecord,Store,rate_key};
 use super::{scores::{Action,playable,replay_button,theme_metric},theme::Theme,preview::ResultArt,history_nav as hn,navigation::{controller::*,menu as nm}};
 
@@ -116,8 +117,9 @@ impl Screen {
             let (header_rect,_)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(1.0),26.0),egui::Sense::hover());
             let mut anchors=None;
             let old=ui.spacing().item_spacing.y;ui.spacing_mut().item_spacing.y=0.0;
-            let viewport=ui.available_height().max(1.0);self.viewport=(viewport/54.0).floor().max(1.0) as usize;
-            let mut area=egui::ScrollArea::vertical().id_salt(("chart-history",&self.id,rate)).auto_shrink([false,false]).content_margin(egui::Margin::ZERO);
+            let reserved=progression::reserved_height(ui.available_width(),ui.available_height(),visible.iter().filter(|r|r.accuracy.is_finite()).count());
+            let viewport=(ui.available_height()-reserved).max(1.0);self.viewport=(viewport/54.0).floor().max(1.0) as usize;
+            let mut area=egui::ScrollArea::vertical().id_salt(("chart-history",&self.id,rate)).auto_shrink([false,false]).max_height(viewport).content_margin(egui::Margin::ZERO);
             if nav.reveal{if let Some(f)=frame.active().filter(|f|f.group==nm::LIST){area=area.vertical_scroll_offset(nm::reveal_offset(self.scroll,f.slot.row,visible.len(),54.0,viewport));}}
             let output=area.show_rows(ui,54.0,visible.len(),|ui,range|{
                 for pos in range{
@@ -141,8 +143,10 @@ impl Screen {
                     else if resp.clicked(){nav.click(hn::body_id(r,false),Action::Details(r.id));}
                     hn::paint_row(ui,t,frame,r,false,body,Some(replay_rect));
                 }
-            });self.scroll=output.state.offset.y;ui.spacing_mut().item_spacing.y=old;
+            });self.scroll=output.state.offset.y;
             history_header(ui,t,header_rect,anchors.unwrap_or_else(||columns(output.inner_rect)));
+            if let Some(r)=progression::draw(ui,t,&visible,best,reserved){nav.click(hn::body_id(r,false),Action::Details(r.id));}
+            ui.spacing_mut().item_spacing.y=old;
         });
         let visible:Vec<_>=self.rows.iter().filter(|r|self.rate.is_none_or(|k|r.rate_key==k)).collect();
         let rows=hn::Rows{records:&visible,songs:false,available,viewport:self.viewport};

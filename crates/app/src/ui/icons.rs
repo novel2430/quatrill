@@ -6,6 +6,7 @@ pub enum Icon {
     Back, Settings, Scores, Refresh, Play, Pause, Retry, History,
     Star, StarFilled, Random, Volume, Muted, Search, Close, Add, Remove,
     Check, ChevronDown, Help, SkipBack, SkipForward, Exit, Target,
+    Palette, Folder, Layers, Keyboard, Activity, Monitor, Timer, Compass,
 }
 
 /// Draw at the requested size, preserving aspect ratio. All colors are supplied
@@ -70,6 +71,14 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
         Icon::SkipBack => { polygon(&[(18.,5.),(7.,12.),(18.,19.)]);square(3.,5.,2.,14.); }
         Icon::SkipForward => { polygon(&[(6.,5.),(17.,12.),(6.,19.)]);square(19.,5.,2.,14.); }
         Icon::Exit => { path(&[(11.,4.),(4.,4.),(4.,20.),(11.,20.)]);path(&[(9.,12.),(21.,12.),(16.,7.)]);path(&[(21.,12.),(16.,17.)]); }
+        Icon::Palette => { path(&[(12.,3.),(6.,4.),(3.,8.),(3.,15.),(7.,20.),(13.,21.),(15.,18.),(14.,15.),(17.,13.),(21.,13.),(21.,8.),(17.,4.),(12.,3.)]);for (x,y) in [(8.,8.),(13.,7.),(17.,9.),(7.,13.)]{p.circle_filled(point(x,y),1.15*unit,color);} }
+        Icon::Folder => path(&[(3.,6.),(10.,6.),(12.,9.),(21.,9.),(21.,20.),(3.,20.),(3.,6.)]),
+        Icon::Layers => {path(&[(3.,8.),(12.,3.),(21.,8.),(12.,13.),(3.,8.)]);path(&[(3.,12.),(12.,17.),(21.,12.)]);path(&[(3.,16.),(12.,21.),(21.,16.)]);}
+        Icon::Keyboard => {path(&[(2.,5.),(22.,5.),(22.,19.),(2.,19.),(2.,5.)]);for y in [8.,11.]{for x in [5.,9.,13.,17.]{square(x,y,2.,1.5);}}square(7.,15.,10.,1.5);}
+        Icon::Activity => path(&[(2.,12.),(6.,12.),(9.,5.),(13.,19.),(16.,12.),(22.,12.)]),
+        Icon::Monitor => {path(&[(3.,3.),(21.,3.),(21.,16.),(3.,16.),(3.,3.)]);path(&[(12.,16.),(12.,21.)]);path(&[(7.,21.),(17.,21.)]);}
+        Icon::Timer => {circle(12.,13.,8.);path(&[(12.,13.),(12.,8.)]);path(&[(9.,2.),(15.,2.)]);path(&[(12.,2.),(12.,5.)]);}
+        Icon::Compass => {circle(12.,12.,9.);path(&[(8.,16.),(10.,10.),(16.,8.),(14.,14.),(8.,16.)]);}
         Icon::Target => { circle(12.,12.,9.);circle(12.,12.,4.);p.circle_filled(point(12.,12.),unit,color); }
     }
 }

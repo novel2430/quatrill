@@ -1,0 +1,5 @@
+# R05-R4-R4 UI follow-up
+
+- NoteField: Appearance left, static preview right at content widths >= 720 pt; 24 pt gap, preview width 45% of available column space capped at 480 pt. Below the threshold retain the stacked arrangement. Field Layout and Scrolling stay full-width. Preview painting remains deferred until the end of the page and remains non-interactive.
+- Shared Settings modal: remove slider tracks. Adjustment drafts now use a single editable numeric field, with the same step motion, range validation, Apply/Cancel and no commit until confirmation. Color modal uses numeric RGB DragValues, a rectangular sample and editable hex value. Inline page sliders remain unchanged. Stable text widget ID survives conditional RGB display. This affects all settings adjustment/color modals, not the Replay or Library editors.
+- Added width-plan and adjustment input/validation tests. No Rust toolchain available; actual layout and interaction need local verification. Patch application and whitespace checks are separate from compilation.

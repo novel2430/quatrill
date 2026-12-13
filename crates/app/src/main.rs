@@ -426,7 +426,7 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
                 ui.label(format!("SDL event queue age: {}",input.last_age_ms.map(|x|format!("{x:.3} ms")).unwrap_or_else(||"—".into())));
                 ui.small("Not hardware input-to-display latency.");
                 ui.separator();
-                ui.horizontal(|ui| {ui.selectable_value(&mut settings.style,Style::Arrow,"Arrow");ui.selectable_value(&mut settings.style,Style::Circle,"Circle");ui.selectable_value(&mut settings.style,Style::Block,"Block");});
+                ui.horizontal_wrapped(|ui| {for (style,label) in Style::CHOICES{ui.selectable_value(&mut settings.style,style,label);}});
                 if loaded.is_some(){ui.horizontal(|ui|{ui.selectable_value(&mut settings.xmod,false,"C-Mod");ui.selectable_value(&mut settings.xmod,true,"X-Mod");});}
                 if settings.xmod{ui.add(egui::Slider::new(&mut settings.x_multiplier,0.25..=10.0).text("X multiplier"));}else{ui.add(egui::Slider::new(&mut settings.speed,150.0..=1200.0).text("Scroll px/s @720p"));}
                 if loaded.is_none() {ui.add(egui::Slider::new(&mut settings.density,2.0..=32.0).text("Rows/s"));}
