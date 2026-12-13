@@ -52,6 +52,34 @@ fn polygon<E,const N:usize>(p:[Point;N],center:Point,size:f32,lane:usize,aa:f32,
     }
     Ok(())
 }
+// A thin, single-colour AA contour for hit effects. The existing head
+// polygons supply the geometry; unlike an Outline skin, the band thickness
+// is measured in pixels. All bands partition the silhouette (no overdraw).
+// The outer edge is feathered inward, so it cannot spill past its bounds.
+pub(super) fn effect_contour<E,const N:usize>(contour:impl Fn(f32)->[Point;N],kernel:Point,center:Point,size:f32,lane:usize,fill:f32,stroke:f32,emit:&mut impl FnMut([Vertex;3])->Result<(),E>)->Result<(),E>{
+    if size<=0.0||!size.is_finite()||(fill<=0.0&&stroke<=0.0){return Ok(());}
+    let width=(1.6/size).clamp(0.012,0.04);
+    let aa=(0.8/size).min(width*0.45);
+    let outer=contour(0.0);let inside=contour(-aa);
+    let ring=contour(-width);let inner=contour(-width-aa);
+    let v=|q:Point,opacity:f32|{let [x,y]=rotate(q,lane);Vertex{x:center[0]+x*size,y:center[1]+y*size,tint:0.0,opacity}};
+    for i in 0..N{
+        let j=(i+1)%N;let edge=if stroke>0.0{stroke}else{fill};
+        quad(v(outer[i],0.0),v(inside[i],edge),v(inside[j],edge),v(outer[j],0.0),emit)?;
+        if stroke>0.0{
+            quad(v(inside[i],stroke),v(ring[i],stroke),v(ring[j],stroke),v(inside[j],stroke),emit)?;
+            quad(v(ring[i],stroke),v(inner[i],fill),v(inner[j],fill),v(ring[j],stroke),emit)?;
+            if fill>0.0{emit([v(kernel,fill),v(inner[i],fill),v(inner[j],fill)])?;}
+        }else if fill>0.0{emit([v(kernel,fill),v(inside[i],fill),v(inside[j],fill)])?;}
+    }
+    Ok(())
+}
+pub(super) fn hit_effect<E>(lane:usize,center:Point,radius:f32,fill:f32,stroke:f32,mut emit:impl FnMut([Vertex;3])->Result<(),E>)->Result<(),E>{
+    effect_contour(|d|offset(HEAD,d),[0.0,0.0],center,radius*2.0,lane,fill,stroke,&mut emit)
+}
+pub(super) fn hit_particle<E>(center:Point,diameter:f32,opacity:f32,mut emit:impl FnMut([Vertex;3])->Result<(),E>)->Result<(),E>{
+    effect_contour(|d|offset(DIAMOND,d),[0.0,0.0],center,diameter/0.70,2,opacity,0.0,&mut emit)
+}
 pub fn head<E>(style:Style,lane:usize,center:Point,size:f32,aa:f32,lit:f32,mut emit:impl FnMut([Vertex;3])->Result<(),E>)->Result<(),E>{
     polygon(HEAD,center,size,lane,aa,style,lit,0.,1.,&mut emit)
 }

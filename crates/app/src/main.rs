@@ -25,16 +25,17 @@ use ui::gameplay::{Options,Transport};
 use std::{path::PathBuf, time::{Duration, Instant}};
 
 #[derive(Debug, Default)]
-struct Args { capture: Option<PathBuf>, seconds: Option<f64>, fps: Option<u32>, vsync_off: bool, idle: bool, audio: bool, music: Option<PathBuf>, buffer: Option<u32>, rate: Option<f64>, simfile: Option<PathBuf>, chart: usize, list_charts: bool, autoplay:bool, offset_ms:f64, song_offset_ms:f64, xmod:Option<f32>, exit_on_complete:bool, songs:Vec<PathBuf>, library_db:Option<PathBuf>, lab:bool }
+struct Args { capture: Option<PathBuf>, capture_options: Option<PathBuf>, seconds: Option<f64>, fps: Option<u32>, vsync_off: bool, idle: bool, audio: bool, music: Option<PathBuf>, buffer: Option<u32>, rate: Option<f64>, simfile: Option<PathBuf>, chart: usize, list_charts: bool, autoplay:bool, offset_ms:f64, song_offset_ms:f64, xmod:Option<f32>, exit_on_complete:bool, songs:Vec<PathBuf>, library_db:Option<PathBuf>, lab:bool }
 fn parse_args() -> Result<Option<Args>, String> {
     let mut a=Args::default(); let mut it=std::env::args().skip(1);
     while let Some(arg)=it.next() {
         match arg.as_str() {
-            "--help" | "-h" => { println!("quatrill [--songs DIR (repeatable)] [--library-db FILE] [--lab] [--capture DIR] [--seconds N] [--fps N] [--no-vsync] [--idle] [--audio | --music FILE] [--buffer FRAMES] [--rate N] [--simfile FILE --chart N | --simfile FILE --list-charts] [--autoplay] [--offset-ms N] [--xmod N] [--exit-on-complete]\nDefault: Library. j/k browse, h/l charts, / search, Enter play. Gameplay: configured lane keys (default DFJK), F2 retry, F3 pause/resume, F4 performance (first unused F4–F8), Esc back (direct CLI: quit). --lab retains debug controls; --capture writes timing/score logs."); return Ok(None); }
+            "--help" | "-h" => { println!("quatrill [--songs DIR (repeatable)] [--library-db FILE] [--lab] [--capture DIR] [--capture-options FILE (direct autoplay capture only)] [--seconds N] [--fps N] [--no-vsync] [--idle] [--audio | --music FILE] [--buffer FRAMES] [--rate N] [--simfile FILE --chart N | --simfile FILE --list-charts] [--autoplay] [--offset-ms N] [--xmod N] [--exit-on-complete]\nDefault: Library. j/k browse, h/l charts, / search, Enter play. Gameplay: configured lane keys (default DFJK), F2 retry, F3 pause/resume, F4 performance (first unused F4–F8), Esc back (direct CLI: quit). --lab retains debug controls; --capture writes timing/score logs."); return Ok(None); }
             "--songs" => a.songs.push(it.next().ok_or("missing Songs directory")?.into()),
             "--library-db" => a.library_db=Some(it.next().ok_or("missing library database")?.into()),
             "--lab" => a.lab=true,
             "--capture" => a.capture=Some(it.next().ok_or("missing capture directory")?.into()),
+            "--capture-options" => a.capture_options=Some(it.next().ok_or("missing capture options file")?.into()),
             "--seconds" => { let v=it.next().ok_or("missing seconds")?.parse::<f64>().map_err(|_|"invalid seconds")?; if !v.is_finite() || v<=0.0 || v>3600.0 {return Err("seconds must be in (0, 3600]".into());} a.seconds=Some(v); }
             "--fps" => { let v=it.next().ok_or("missing fps")?.parse::<u32>().map_err(|_|"invalid fps")?; if v>1000 {return Err("fps must be 0 (unlimited) or 1–1000".into());} a.fps=Some(v); }
             "--no-vsync" => a.vsync_off=true,
@@ -53,6 +54,9 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--rate" => { let r=it.next().ok_or("missing rate")?.parse::<f64>().map_err(|_|"invalid rate")?; if !r.is_finite() || !(0.5..=2.0).contains(&r) {return Err("rate must be 0.5..2.0".into());} a.rate=Some(r); a.audio=true; }
             _ => return Err(format!("unknown argument: {arg}")),
         }
+    }
+    if a.capture_options.is_some()&&(a.capture.is_none()||a.simfile.is_none()||!a.autoplay||a.lab||a.list_charts){
+        return Err("--capture-options requires --capture, --simfile and --autoplay (not --lab or --list-charts)".into());
     }
     Ok(Some(a))
 }
@@ -190,6 +194,11 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
     let preview_results=replay_record.is_none()&&production&&args.capture.is_none()&&!args.exit_on_complete
         &&std::env::var_os("QUATRILL_DEBUG_RESULTS").as_deref()==Some(std::ffi::OsStr::new("1"));
     let mut options=entry.map(|(_,o,_)|o.clone()).unwrap_or_default();
+    if let Some(path)=args.capture_options.as_ref(){
+        let text=std::fs::read_to_string(path).map_err(|e|format!("Capture options: {e}"))?;
+        options=toml::from_str::<Options>(&text).map_err(|e|format!("Capture options: {e}"))?;
+        options.normalize();
+    }
     let timing=if replay_record.is_some(){timing::TimingContext::recorded(args.offset_ms,options.visual_offset_ms)}else{timing::TimingContext::live(args.offset_ms,args.song_offset_ms,options.visual_offset_ms,args.rate.unwrap_or(1.0))};
     args.offset_ms=timing.effective_ms();
     if let Some(x)=args.xmod{options.xmod=true;options.x_multiplier=x;}
@@ -316,7 +325,10 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
             if let Some(a)=audio.as_ref(){playing=!playing;if let Some(j)=game.as_mut(){j.clear(a,ticks_ns());input.lanes.clear();}a.send(Command::Playing(playing));}
         }
         if let (Some(a),Some(j))=(audio.as_ref(),game.as_mut()){
-            j.update(a,ticks_ns());
+            let feedback_active=!production||input.transport.accepts_input();
+            j.update(a,ticks_ns(),feedback_active);
+            // Also clear while the clock is unavailable or awaiting a new epoch.
+            if !feedback_active{j.clear_feedback();}
             if j.assisted(){for lane in 0..4{input.lanes.0[lane].down=(!production||input.transport.accepts_input())&&j.engine.key_down(lane);}}
             if !j.complete {saved_result=None;}
             if j.complete && !j.restart_pending {
@@ -490,6 +502,7 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
         if old_vsync!=settings.vsync || old_fps!=settings.fps_limit {pacer.reset();metrics.clear_recent();overlay_stats=Default::default();}
         // One clear, SDL game pass, SDL texture, egui pass, ONE present.
         g.clear([23,29,40,255]);
+        let mut note_render_ms=None;
         if !(production&&game.as_ref().is_some_and(|j|j.complete&&!j.restart_pending)){
         if let Some(bg)=background.as_mut(){
             // Raw audio source time (not chart offset or wall time); epoch resets video on retry.
@@ -508,14 +521,16 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
         // Only note rendering sees visual correction; HUD, replay seek and MV retain the original clocks.
         let viewing_rate=if game.as_ref().is_some_and(|j|j.replaying()){audio_rate*replay_controls.speed}else{audio_rate};
         let render_seconds=game.as_ref().map_or(render_seconds,|j|j.timing.render_seconds(render_seconds,viewing_rate));
+        let note_render_start=capture.then(Instant::now);
         if let Err(e)=render::draw(&mut g.painter.canvas,&settings,&input.lanes,render_seconds,render_ns,loaded.as_ref().zip(scroll_index.as_ref()),audio_rate,game.as_ref().map(|j|(&j.engine,&j.feedback)),!production||input.transport.accepts_input()){result=Err(e);break;}
+        note_render_ms=note_render_start.map(|start|start.elapsed().as_secs_f64()*1000.0);
         }
         if let Some(texture)=native_texture.as_ref() {if let Err(e)=g.painter.canvas.copy(texture,None::<FRect>,FRect::new(pw as f32-52.0,8.0,44.0,44.0)){result=Err(e.to_string());break;}}
         g.paint();
         let present_start=Instant::now();
         g.present();
         let end=Instant::now();
-        if capture||(input.performance&&!showing_results)||!production {metrics.push(Frame {elapsed_ms:started.elapsed().as_secs_f64()*1000.0,interval_ms:interval,work_ms:present_start.duration_since(frame_start).as_secs_f64()*1000.0,present_ms:end.duration_since(present_start).as_secs_f64()*1000.0},capture);}
+        if capture||(input.performance&&!showing_results)||!production {metrics.push(Frame {elapsed_ms:started.elapsed().as_secs_f64()*1000.0,interval_ms:interval,work_ms:present_start.duration_since(frame_start).as_secs_f64()*1000.0,present_ms:end.duration_since(present_start).as_secs_f64()*1000.0,note_render_ms},capture);}
         redraw=old_mode!=input.ui_mode || old_vsync!=settings.vsync || pulse_active;
         next_repaint=end+g.repaint_delay().min(if audio.is_some() {Duration::from_millis(100)} else {Duration::from_secs(3600)});
         if production&&game.as_ref().is_some_and(|j|j.complete&&!j.restart_pending){
@@ -540,8 +555,8 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
         metrics.write(&dir).map_err(|e|e.to_string())?;
         if let Some(j)=game.as_ref(){j.write(&dir)?;}
         let display=performance::DisplayInfo::query(g);
-        std::fs::write(dir.join("environment.txt"),format!("actual_vsync={:?}\ndisplay_refresh_hz={:?}\nframe_pacer=absolute_deadline\nwork_ms_scope=full_loop_before_present\nvideo_driver={driver}\nrenderer={renderer}\nrequested_vsync={}\nvsync_status={vsync_status}\nfps_cap={}\nanimate={}\nwindow_session={}\n",display.vsync,display.refresh_hz,settings.vsync,settings.fps_limit,settings.animate,std::env::var("XDG_SESSION_TYPE").unwrap_or_default())).map_err(|e|e.to_string())?;
-        std::fs::write(dir.join("feedback-settings.txt"),format!("mode={feedback_mode:?}\nrate={audio_rate}\nchart_index={}\noffset_ms={}\nautoplay={}\nvisual_intensity={}\nhit_volume={}\nhit_sound={:?}\nscroll_speed={}\nxmod={}\nx_multiplier={}\nfield_width={}\nreverse={}\nstyle={:?}\n",args.chart,args.offset_ms,args.autoplay,settings.intensity,hit_volume,options.hit_sound,settings.speed,settings.xmod,settings.x_multiplier,settings.width,settings.reverse,settings.style)).map_err(|e|e.to_string())?;
+        std::fs::write(dir.join("environment.txt"),format!("actual_vsync={:?}\ndisplay_refresh_hz={:?}\nframe_pacer=absolute_deadline\nwork_ms_scope=full_loop_before_present\nnote_render_ms_scope=cpu_wall_time_render_draw_only\nvideo_driver={driver}\nrenderer={renderer}\nrequested_vsync={}\nvsync_status={vsync_status}\nfps_cap={}\nanimate={}\nwindow_session={}\n",display.vsync,display.refresh_hz,settings.vsync,settings.fps_limit,settings.animate,std::env::var("XDG_SESSION_TYPE").unwrap_or_default())).map_err(|e|e.to_string())?;
+        std::fs::write(dir.join("feedback-settings.txt"),format!("mode={feedback_mode:?}\nrate={audio_rate}\nchart_index={}\noffset_ms={}\nautoplay={}\nvisual_intensity={}\nhit_volume={}\nhit_sound={:?}\nscroll_speed={}\nxmod={}\nx_multiplier={}\nfield_width={}\nreverse={}\nstyle={:?}\nhud_animation={}\ndynamic_feedback={}\nbackground_video={}\nbackground_brightness={}\n",args.chart,args.offset_ms,args.autoplay,settings.intensity,hit_volume,options.hit_sound,settings.speed,settings.xmod,settings.x_multiplier,settings.width,settings.reverse,settings.style,options.hud_animation,feedback_mode.dynamic(),options.background_video,options.background_brightness)).map_err(|e|e.to_string())?;
         println!("Capture: {} ({} frames, {} lane events)",dir.display(),metrics.captured.len(),metrics.input_events.len());
     }
     result.map(|_|(input.back,game.is_some(),open_history))

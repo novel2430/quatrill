@@ -6,7 +6,7 @@ use quatrill_core::judgment::Judgment;
 use quatrill_media::{Audio, Command};
 use serde::{Deserialize, Serialize};
 use super::{session_nav::{SessionNav,Action as SA},navigation::controller::TargetKind};
-use crate::{feedback::{Mode,Sound,VISUAL_REFERENCE,visual_gain},game::Game, render::{Settings, Style}, ticks_ns};
+use crate::{feedback::{ComboAnimation,ComboVisual,JudgmentVisual,Mode,Sound,VISUAL_REFERENCE,visual_gain},game::Game, render::{Settings, Style}, ticks_ns};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all="snake_case")]
@@ -25,7 +25,7 @@ pub struct Options {
     pub style: Style, pub coloring: Coloring, pub hud: Hud, pub reverse: bool,
     pub speed: f32, pub xmod: bool, pub x_multiplier: f32,
     pub width: f32, pub opacity: f32, pub keys: [String;4],
-    pub visual_intensity:f32, pub hit_sound:Sound, pub hit_volume:f32, pub dynamic_feedback:bool,
+    pub visual_intensity:f32, pub hit_sound:Sound, pub hit_volume:f32, pub dynamic_feedback:bool, pub hud_animation:bool,
     pub background_brightness:f32, pub background_video:bool,
     pub music_volume:f32,pub offset_ms:f64,pub visual_offset_ms:f64,pub vsync:bool,pub fps_limit:u32,
     pub lane_colors: [[u8;3];4], pub beat_colors: [[u8;3];5],
@@ -33,7 +33,7 @@ pub struct Options {
 impl Default for Options {
     fn default()->Self { Self { style:Style::BlockFlat, coloring:Coloring::Lane, hud:Hud::Standard,
         reverse:false, speed:550.0, xmod:false, x_multiplier:2.0, width:DEFAULT_FIELD_WIDTH, opacity:DEFAULT_FIELD_OPACITY,
-        visual_intensity:VISUAL_REFERENCE,hit_sound:Sound::Percussive,hit_volume:quatrill_media::DEFAULT_HIT_VOLUME,dynamic_feedback:true,
+        visual_intensity:VISUAL_REFERENCE,hit_sound:Sound::Percussive,hit_volume:quatrill_media::DEFAULT_HIT_VOLUME,dynamic_feedback:true,hud_animation:true,
         background_brightness:DEFAULT_BACKGROUND_BRIGHTNESS,background_video:true,
         music_volume:0.75,offset_ms:0.0,visual_offset_ms:0.0,vsync:true,fps_limit:0,
         keys:["D","F","J","K"].map(str::to_owned),
@@ -289,8 +289,15 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,ms
         p.layout_no_wrap(text,FontId::proportional(snap_pixel(size,scale).max(1.0/scale)),color)
     };
     let (name,color)=j.last.map(judgment_text).unwrap_or(("",fg));
-    // Brightness-only pulse; keep galley dimensions and combo layout stable.
-    let glow=if j.feedback.mode.visual()&&transport==Transport::Running{quatrill_core::pulse(ticks_ns(),j.feedback.judgment_at,160.0)*visual_gain(o.visual_intensity)*0.46}else{0.0};
+    let now=ticks_ns();
+    let running=transport==Transport::Running&&!j.restart_pending;
+    let judgment_visual=if !o.hud_animation{JudgmentVisual::STATIC}else if running{
+        JudgmentVisual::sample(now,j.feedback.judgment_at,j.last)
+    }else{JudgmentVisual::HIDDEN};
+    // Preserve the original glow with animation disabled. Negative judgments
+    // use their original readable color rather than a rewarding white flash.
+    let positive=matches!(j.last,Some(Judgment::W1|Judgment::W2|Judgment::W3|Judgment::W4|Judgment::Held));
+    let glow=if j.feedback.mode.visual()&&running&&(!o.hud_animation||positive){quatrill_core::pulse(now,j.feedback.judgment_at,160.0)*visual_gain(o.visual_intensity)*0.46}else{0.0};
     let brighten=|v:u8| (v as f32+(255.0-v as f32)*glow).round() as u8;
     let color=Color32::from_rgb(brighten(color.r()),brighten(color.g()),brighten(color.b()));
     let timing=j.last_offset.map(|offset|{
@@ -299,13 +306,27 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,ms
     });
     // Reserve empty judgment/timing rows so the combo does not jump on a miss,
     // a hold judgment, or before the first judged note (especially in Reverse).
+    let fade=|c:Color32|Color32::from_rgba_unmultiplied(c.r(),c.g(),c.b(),(255.0*judgment_visual.alpha).round() as u8);
+    let judge_color=fade(color);let timing_color=fade(muted);
     let rows=[
-        (layout((if name.is_empty(){"Marvelous"}else{name}).into(),judge_size,color),color,!name.is_empty()),
+        (layout((if name.is_empty(){"Marvelous"}else{name}).into(),judge_size,judge_color),judge_color,!name.is_empty()&&judgment_visual.alpha>0.0),
         (layout(s.combo.to_string(),combo_size,fg),fg,true),
         (layout("COMBO".into(),11.0,muted),muted,true),
-        (layout(timing.as_deref().unwrap_or("On time +0.0 ms").into(),11.0,muted),muted,timing.is_some()),
+        (layout(timing.as_deref().unwrap_or("On time +0.0 ms").into(),11.0,timing_color),timing_color,timing.is_some()&&judgment_visual.alpha>0.0),
     ];
-    let heights=rows.each_ref().map(|row|row.0.size().y);
+    let mut heights=rows.each_ref().map(|row|row.0.size().y);
+    if o.hud_animation {
+        // A fixed slot sized for both the peak and the upward release. Do not
+        // measure the animated font to position the remaining HUD rows.
+        let base=layout("Marvelous".into(),judge_size,fg).size().y;
+        let peak=layout("Marvelous".into(),judge_size*JudgmentVisual::PEAK_SCALE,fg).size().y;
+        heights[0]=heights[0].max(base).max(peak).max(base+2.0*JudgmentVisual::MAX_RISE);
+    }
+    // Reserve the peak height (including the milestone outline) once for this
+    // layout, not according to the current pulse. Keep neighboring rows still.
+    let peak=if o.hud_animation{Some(layout(s.combo.to_string(),combo_size*ComboAnimation::PEAK_SCALE,fg))}else{None};
+    if let Some(peak)=&peak {heights[1]=heights[1].max(peak.size().y+20.0);}
+    let combo_visual=if o.hud_animation&&running{j.feedback.combo.sample(now)}else{ComboVisual::REST};
     let offsets=feedback_row_offsets(heights);
     let count=if o.hud==Hud::Standard{4}else{3};
     let stack_height=offsets[count-1]+heights[count-1];
@@ -315,7 +336,26 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,ms
     let top_y=feedback_stack_top(receptor_y,receptor_gap,stack_height,o.reverse,top_limit,bottom_limit);
     for (i,(galley,color,visible)) in rows.into_iter().take(count).enumerate(){
         if visible {
-            let origin=Pos2::new(center.x-galley.size().x*0.5,top_y+offsets[i]);
+            let row_top=top_y+offsets[i];
+            let row_center=Pos2::new(center.x,row_top+heights[i]*0.5-if i==0{judgment_visual.rise}else{0.0});
+            let (galley,color)=if i==1&&(combo_visual.scale>1.0||combo_visual.milestone_tint>0.0) {
+                let gold=[255,222,153];
+                let tint=|v:u8,target:u8|(v as f32+(target as f32-v as f32)*combo_visual.milestone_tint).round() as u8;
+                let color=Color32::from_rgb(tint(fg.r(),gold[0]),tint(fg.g(),gold[1]),tint(fg.b(),gold[2]));
+                (layout(s.combo.to_string(),combo_size*combo_visual.scale,color),color)
+            }else if i==0&&judgment_visual.scale>1.0 {
+                (layout(name.into(),judge_size*judgment_visual.scale,color),color)
+            }else{(galley,color)};
+            if i==1&&combo_visual.milestone_outline>0.0 {
+                if let Some(peak)=&peak {
+                    let phase=1.0-combo_visual.milestone_outline;
+                    let size=Vec2::new(peak.size().x+18.0+20.0*phase,peak.size().y+8.0+8.0*phase);
+                    let outline=Rect::from_center_size(row_center,size);
+                    let alpha=(217.0*combo_visual.milestone_outline).round() as u8;
+                    p.rect_stroke(outline,0,egui::Stroke::new(2.2_f32,Color32::from_rgba_unmultiplied(245,219,160,alpha)),egui::StrokeKind::Inside);
+                }
+            }
+            let origin=Pos2::new(center.x-galley.size().x*0.5,row_center.y-galley.size().y*0.5);
             p.galley(Pos2::new(snap_pixel(origin.x,scale),snap_pixel(origin.y,scale)),galley,color);
         }
     }
@@ -407,6 +447,18 @@ preview = true").unwrap();assert_eq!(p.gameplay,Options::default());}
             assert!(!saved.contains("click")&&!saved.contains("digital"));
         }
     }
+    #[test] fn feedback_option_combinations_roundtrip_independently(){
+        for (style,_) in Style::CHOICES {for reverse in [false,true] {for intensity in [0.0,0.65,1.0] {
+            for dynamic in [false,true] {for hud in [false,true] {
+                let o=Options{style,reverse,visual_intensity:intensity,dynamic_feedback:dynamic,hud_animation:hud,..Options::default()};
+                let restored:Options=toml::from_str(&toml::to_string(&o).unwrap()).unwrap();
+                assert_eq!(o,restored);assert_eq!(restored.feedback_mode().dynamic(),dynamic);
+                let mut settings=Settings::default();restored.apply(&mut settings);
+                assert_eq!(settings.style,style);assert_eq!(settings.reverse,reverse);assert_eq!(settings.intensity,intensity);
+                assert_eq!(visual_gain(settings.intensity)==0.0,intensity==0.0);
+            }}
+        }}}
+    }
     #[test] fn feedback_settings_defaults_and_bounds(){let mut o=Options::default();assert_eq!(o.feedback_mode(),Mode::H3);assert_eq!(o.hit_sound,Sound::Percussive);assert_eq!(o.hit_volume,0.65);assert_eq!(o.visual_intensity,0.65);o.dynamic_feedback=false;assert_eq!(o.feedback_mode(),Mode::H2);o.hit_volume=5.0;o.visual_intensity=-1.0;o.normalize();assert_eq!(o.hit_volume,1.0);assert_eq!(o.visual_intensity,0.0);}
     #[test] fn multimedia_defaults_preserve_saved_values(){
         let defaults=Options::default();
@@ -422,6 +474,12 @@ preview = true").unwrap();assert_eq!(p.gameplay,Options::default());}
         assert_eq!(saved.opacity,0.55);
         assert_eq!(saved.background_brightness,0.35);
         assert!(!saved.background_video);
+    }
+    #[test] fn hud_animation_defaults_and_persistence(){
+        assert!(toml::from_str::<Options>("dynamic_feedback = false").unwrap().hud_animation);
+        let mut o:Options=toml::from_str("hud_animation = false").unwrap();assert!(!o.hud_animation);
+        assert!(!toml::from_str::<Options>(&toml::to_string(&o).unwrap()).unwrap().hud_animation);
+        o.reset_gameplay();assert!(o.hud_animation);
     }
     #[test] fn settings_roundtrip(){let o=Options::default();let s=toml::to_string(&o).unwrap();assert_eq!(toml::from_str::<Options>(&s).unwrap(),o);}
 }

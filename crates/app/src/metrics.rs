@@ -6,6 +6,7 @@ pub struct Frame {
     pub interval_ms: f64,
     pub work_ms: f64,
     pub present_ms: f64,
+    pub note_render_ms: Option<f64>,
 }
 
 #[derive(Debug, Default)]
@@ -65,8 +66,12 @@ impl Metrics {
     pub fn write(&self, dir: &Path) -> io::Result<()> {
         std::fs::create_dir_all(dir)?;
         let mut f = BufWriter::new(File::create(dir.join("frames.csv"))?);
-        writeln!(f, "elapsed_ms,interval_ms,work_ms,present_ms")?;
-        for x in &self.captured { writeln!(f, "{:.6},{:.6},{:.6},{:.6}", x.elapsed_ms, x.interval_ms, x.work_ms, x.present_ms)?; }
+        writeln!(f, "elapsed_ms,interval_ms,work_ms,present_ms,note_render_ms")?;
+        for x in &self.captured {
+            write!(f, "{:.6},{:.6},{:.6},{:.6},", x.elapsed_ms, x.interval_ms, x.work_ms, x.present_ms)?;
+            if let Some(ms)=x.note_render_ms {write!(f,"{ms:.6}")?;}
+            writeln!(f)?;
+        }
         f.flush()?;
         let mut f = BufWriter::new(File::create(dir.join("inputs.csv"))?);
         writeln!(f, "event_ns,received_ns,lane,down")?;

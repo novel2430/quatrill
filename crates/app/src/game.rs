@@ -62,15 +62,23 @@ impl<'a> Game<'a> {
     // produced during input(). The cursor prevents a second sound on the next frame.
     fn collect_feedback(&mut self,now:u64,audible:bool,mut emit:impl FnMut(Command)){
         for e in &self.engine.events[self.feedback_cursor..] {
+            if audible {self.feedback.combo.observe(e.kind,now);}
             if e.kind==Judgment::MineAvoided{continue;}
-            self.last=Some(e.kind);self.last_offset=e.offset_us;self.feedback.judgment_at=Some(now);
-            if e.kind.is_hit()||e.kind==Judgment::MineHit {
+            self.last=Some(e.kind);self.last_offset=e.offset_us;self.feedback.judgment_at=audible.then_some(now);
+            if audible&&(e.kind.is_hit()||e.kind==Judgment::MineHit) {
                 let n=&self.chart.notes()[e.note];let lane=n.lane as usize;
                 let gain=self.feedback.trigger(lane,n.row,now,e.kind,false);
-                if audible&&self.sound_enabled&&self.feedback.mode.audio(){emit(Command::FeedbackHit{event_ns:now,lane,gain,mine:e.kind==Judgment::MineHit});}
+                if self.sound_enabled&&self.feedback.mode.audio(){emit(Command::FeedbackHit{event_ns:now,lane,gain,mine:e.kind==Judgment::MineHit});}
             }
         }
         self.feedback_cursor=self.engine.events.len();
+        if !audible {
+            // Paused audio can still settle engine events. Consume them without
+            // generating transient flashes, roll refreshes or density history.
+            self.clear_feedback();self.roll_seen=self.engine.roll_refreshes;
+            return;
+        }
+        self.feedback.combo.reconcile(self.engine.score.combo);
         for lane in 0..4 {
             let n=self.engine.roll_refreshes[lane];
             if n!=self.roll_seen[lane] {
@@ -94,12 +102,14 @@ impl<'a> Game<'a> {
     }
     pub fn clear(&mut self,a:&Audio,ns:u64) {
         if !self.assisted(){if let Some((s,e,_))=a.position_at(ns) {if self.sync(e)&&!self.complete {let target=us(self.chart_seconds(s));self.engine.clear_keys(target);self.collect_feedback(ns,false,|cmd|a.send(cmd));}}}
-        self.feedback.clear();
+        self.clear_feedback();
     }
-    pub fn update(&mut self,a:&Audio,now:u64) {
+    /// Presentation only; retain the engine score, journal and static HUD.
+    pub fn clear_feedback(&mut self){self.feedback.clear();self.feedback.combo.reset(self.engine.score.combo);}
+    pub fn update(&mut self,a:&Audio,now:u64,feedback_active:bool) {
         // Leave 30ms of dispatch slack for late SDL events; hits themselves are immediate.
         if let Some((s,e,playing))=a.position_at(if self.assisted(){now}else{now.saturating_sub(30_000_000)}) {
-            self.update_position(s,e,playing,now,|cmd|a.send(cmd));
+            self.update_position(s,e,playing&&feedback_active,now,|cmd|a.send(cmd));
         }
     }
     fn update_position(&mut self,s:f64,e:u64,playing:bool,now:u64,emit:impl FnMut(Command)) {
@@ -118,7 +128,7 @@ impl<'a> Game<'a> {
             // emit historical hit sounds or flashes, including roll refreshes.
             self.suppress_history_feedback();
         }else{
-            if self.assisted(){for edge in &self.engine.edges[before_edges..]{if edge.down{self.feedback.auto_press[edge.lane]=Some(now);}}}
+            if playing&&self.assisted(){for edge in &self.engine.edges[before_edges..]{if edge.down{self.feedback.auto_press[edge.lane]=Some(now);}}}
             self.collect_feedback(now,playing,emit);
         }
         if (self.replaying()||self.engine.finished()) && s+0.000001>=self.end {
@@ -128,7 +138,7 @@ impl<'a> Game<'a> {
         }
     }
     fn suppress_history_feedback(&mut self){
-        self.feedback.clear();self.feedback_cursor=self.engine.events.len();self.roll_seen=self.engine.roll_refreshes;
+        self.clear_feedback();self.feedback_cursor=self.engine.events.len();self.roll_seen=self.engine.roll_refreshes;
         self.last=None;self.last_offset=None;
     }
     pub fn seek_from(&mut self,epoch:u64){self.restart_from(epoch);self.seek_pending=true;}
@@ -212,6 +222,75 @@ mod tests {
         assert!(matches!(cmds[1],Command::FeedbackHit{mine:true,lane:1,..}));
         g.collect_feedback(5,true,|c|cmds.push(c));assert_eq!(cmds.len(),2);
     }
+    #[test] fn combo_feedback_tracks_real_engine_across_batches_and_pause(){
+        use crate::feedback::ComboVisual;
+        let chart=CompiledChart::new((0..103).map(|i|note(i*100_000,(i%4) as u8,NoteKind::Tap,None)).collect());
+        let mut g=Game::new(&chart,1.0,false,0.0,Mode::H0,false);
+        for i in 0..98 {g.engine.input(Edge{source_us:i*100_000,lane:(i%4) as usize,down:true});g.engine.input(Edge{source_us:i*100_000+1_000,lane:(i%4) as usize,down:false});}
+        g.collect_feedback(1,true,|_|{});assert_eq!(g.engine.score.combo,98);
+        for i in 98..101 {g.engine.input(Edge{source_us:i*100_000,lane:(i%4) as usize,down:true});g.engine.input(Edge{source_us:i*100_000+1_000,lane:(i%4) as usize,down:false});}
+        g.collect_feedback(2,true,|_|{});assert_eq!(g.engine.score.combo,101);assert_eq!(g.feedback.combo.sample(2).milestone_tint,1.0);
+        g.collect_feedback(3,false,|_|{});assert_eq!(g.feedback.combo.sample(3),ComboVisual::REST);
+        g.engine.input(Edge{source_us:10_100_000,lane:1,down:true});g.collect_feedback(4,true,|_|{});
+        assert_eq!(g.engine.score.combo,102);assert_eq!(g.feedback.combo.sample(4).milestone_tint,0.0);assert!(g.feedback.combo.sample(4).scale>1.0);
+        g.engine.advance(10_400_000);g.collect_feedback(5,true,|_|{});assert_eq!(g.engine.score.combo,0);assert_eq!(g.feedback.combo.sample(5),ComboVisual::REST);
+    }
+    #[test] fn judgment_feedback_retriggers_only_for_live_judgments(){
+        use crate::feedback::JudgmentVisual;
+        let chart=CompiledChart::new(vec![note(0,0,NoteKind::Tap,None),note(500_000,1,NoteKind::Tap,None),note(1_000_000,2,NoteKind::Mine,None),note(1_500_000,3,NoteKind::Tap,None)]);
+        let mut g=Game::new(&chart,1.0,false,0.0,Mode::H0,false);
+        g.engine.input(Edge{source_us:0,lane:0,down:true});g.collect_feedback(1,true,|_|{});
+        assert_eq!(g.last,Some(Judgment::W1));assert_eq!(g.last_offset,Some(0));assert_eq!(g.feedback.judgment_at,Some(1));
+        g.collect_feedback(2,true,|_|{});assert_eq!(g.feedback.judgment_at,Some(1));
+        g.engine.input(Edge{source_us:530_000,lane:1,down:true});g.collect_feedback(3,true,|_|{});
+        assert_eq!(g.last,Some(Judgment::W2));assert_eq!(g.last_offset,Some(30_000));assert_eq!(g.feedback.judgment_at,Some(3));
+        g.engine.advance(1_000_001);g.collect_feedback(4,true,|_|{});
+        assert_eq!(g.last,Some(Judgment::W2));assert_eq!(g.feedback.judgment_at,Some(3));
+        g.collect_feedback(5,false,|_|{});assert_eq!(g.feedback.judgment_at,None);
+        assert_eq!(JudgmentVisual::sample(5,g.feedback.judgment_at,g.last),JudgmentVisual::HIDDEN);
+        g.engine.advance(1_800_000);g.collect_feedback(6,true,|_|{});
+        assert_eq!(g.last,Some(Judgment::Miss));assert_eq!(g.last_offset,None);assert_eq!(g.feedback.judgment_at,Some(6));
+        g.restart();assert_eq!(g.feedback.judgment_at,None);
+    }
+    #[test] fn paused_catchup_clears_all_transients_without_losing_score(){
+        use crate::feedback::{ComboVisual,JudgmentVisual};
+        let chart=CompiledChart::new(vec![note(0,0,NoteKind::Roll,Some(900_000)),note(100_000,1,NoteKind::Tap,None),note(200_000,2,NoteKind::Tap,None)]);
+        let mut g=Game::new(&chart,1.0,false,0.0,Mode::H3,true);
+        assert!(g.sync(1));
+        g.engine.input(Edge{source_us:0,lane:0,down:true});g.collect_feedback(1,true,|_|{});
+        g.feedback.auto_press[0]=Some(1);
+        assert!(g.feedback.bursts[0].is_some());
+        // A late judgment and roll refresh reach the engine during pause.
+        g.engine.input(Edge{source_us:100_000,lane:1,down:true});
+        g.engine.input(Edge{source_us:110_000,lane:0,down:false});
+        g.engine.input(Edge{source_us:150_000,lane:0,down:true});
+        assert_eq!(g.engine.roll_refreshes[0],1);
+        let score=g.engine.score.clone();let events=g.engine.events.clone();
+        g.collect_feedback(2,false,|_|panic!("paused feedback sound"));
+        assert_eq!(g.engine.score,score);assert_eq!(g.engine.events,events);
+        assert_eq!(g.last,Some(Judgment::W1));assert_eq!(g.last_offset,Some(0));
+        assert_eq!(g.feedback_cursor,g.engine.events.len());assert_eq!(g.roll_seen,g.engine.roll_refreshes);
+        assert!(g.feedback.bursts.iter().all(Option::is_none));assert!(g.feedback.auto_press.iter().all(Option::is_none));
+        assert_eq!(g.feedback.combo.sample(2),ComboVisual::REST);
+        assert_eq!(JudgmentVisual::sample(2,g.feedback.judgment_at,g.last),JudgmentVisual::HIDDEN);
+        g.collect_feedback(3,true,|_|panic!("old event replayed"));
+        assert!(g.feedback.bursts.iter().all(Option::is_none));
+        g.engine.input(Edge{source_us:200_000,lane:2,down:true});g.collect_feedback(4,true,|_|{});
+        assert_eq!(g.engine.score.combo,3);let b=g.feedback.bursts[2].unwrap();
+        assert_eq!(b.duration_ms,185.0);assert_eq!(b.weight,1.0);assert_eq!(g.feedback.judgment_at,Some(4));
+    }
+    #[test] fn paused_assisted_catchup_does_not_leave_press_pulses(){
+        let chart=CompiledChart::new(vec![note(0,0,NoteKind::Tap,None),note(500_000,1,NoteKind::Tap,None)]);
+        let mut g=Game::new(&chart,1.0,true,0.0,Mode::H3,true);
+        g.update_position(0.1,1,false,100,|_|panic!("paused autoplay sound"));
+        assert_eq!(g.engine.score.combo,1);
+        assert!(g.feedback.auto_press.iter().all(Option::is_none));assert!(g.feedback.bursts.iter().all(Option::is_none));
+        g.update_position(0.1,1,true,101,|_|panic!("historical autoplay sound"));
+        assert!(g.feedback.auto_press.iter().all(Option::is_none));
+        g.update_position(0.6,1,true,102,|_|{});
+        assert_eq!(g.engine.score.combo,2);assert_eq!(g.feedback.auto_press[1],Some(102));assert!(g.feedback.bursts[1].is_some());
+        g.restart_from(1);assert!(g.feedback.auto_press.iter().all(Option::is_none));assert!(g.feedback.bursts.iter().all(Option::is_none));
+    }
     #[test] fn preview_is_complete_unranked_and_has_varied_timing(){
         let chart=CompiledChart::new((0..4).map(|lane|note(500_000,lane,NoteKind::Tap,None)).collect());
         let mut g=Game::new(&chart,1.0,true,0.0,Mode::H0,false);
@@ -246,10 +325,12 @@ mod tests {
         g.update_position(0.5,1,false,3,|_|panic!("seek hit sound"));
         assert!(!g.restart_pending);assert!(g.engine.key_down(0));assert_eq!(g.engine.score.combo,2);
         assert!(g.feedback.bursts.iter().all(Option::is_none));assert_eq!(g.feedback_cursor,g.engine.events.len());assert!(g.last.is_none());
+        assert_eq!(g.feedback.combo.sample(3),crate::feedback::ComboVisual::REST);assert_eq!(g.feedback.judgment_at,None);
         g.update_position(0.5,1,false,4,|_|panic!("repeated paused feedback"));
         g.seek_from(1);g.update_position(0.1,2,false,5,|_|panic!("backward seek feedback"));
         assert_eq!(g.engine.score.combo,1);assert!(g.engine.key_down(0));
         g.update_position(0.45,2,true,6,|_|{});
+        assert!(g.feedback.combo.sample(6).scale>1.0);assert_eq!(g.feedback.judgment_at,Some(6));
         g.seek_from(2);g.update_position(1.1,3,false,7,|_|panic!("forward seek feedback"));
         assert!(!g.engine.key_down(0));assert_eq!(g.engine.score.held,1);
         g.update_position(g.end,3,true,8,|_|{});

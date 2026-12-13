@@ -77,6 +77,20 @@ fn full_disc<E>(center:[f32;2],r:f32,half_aa:f32,step:usize,opacity:f32,emit:&mu
     for i in (0..SEGMENTS).step_by(step){sector(center,dirs[i],dirs[i+step],1.0,1.0,&profile,emit)?;}
     Ok(())
 }
+// Same cached directions and adaptive AA tessellation as the note discs.
+// The ring and its low-alpha interior are a single radial coverage profile.
+pub(super) fn hit_effect<E>(center:[f32;2],r:f32,fill:f32,stroke:f32,mut emit:impl FnMut([Vertex;3])->Result<(),E>)->Result<(),E>{
+    if r<=0.0||!r.is_finite()||(fill<=0.0&&stroke<=0.0){return Ok(());}
+    let step=if r<=12.0{3}else if r<=36.0{2}else{1};
+    let width=1.6_f32.min(r*0.18);
+    let aa=0.8_f32.min(width*0.45);
+    let solid=[[0.0,0.0,fill],[r-aa,0.0,fill],[r,0.0,0.0]];
+    let ring=[[0.0,0.0,fill],[r-width-aa,0.0,fill],[r-width,0.0,stroke],[r-aa,0.0,stroke],[r,0.0,0.0]];
+    let profile:&[[f32;3]]=if stroke>0.0{&ring}else{&solid};
+    let dirs=directions();
+    for i in (0..SEGMENTS).step_by(step){sector(center,dirs[i],dirs[i+step],1.0,1.0,profile,&mut emit)?;}
+    Ok(())
+}
 fn disc_mesh<E>(p:DiscPart,origin:[f32;2],size:f32,aa:f32,emit:&mut impl FnMut([Vertex;3])->Result<(),E>)->Result<(),E>{
     let r=p.r*size;
     if r<=0.0||!r.is_finite(){return Ok(());}

@@ -1,4 +1,4 @@
-//! Visual and percussive hit feedback settings. No feedback engine changes.
+//! Visual, HUD animation and percussive hit feedback settings.
 use egui_sdl3::egui;
 use super::components as c;
 use super::super::{gameplay::Options,navigation::controller::NavFrame,settings_nav::{self as n,SettingsNav},theme::Theme};
@@ -12,6 +12,11 @@ pub fn draw(ui:&mut egui::Ui,t:&Theme,o:&mut Options,nav:&mut SettingsNav,frame:
     c::row(ui,t,"Dynamic hit feedback","Experimental",|ui|{
         let mut v=o.dynamic_feedback;let r=ui.checkbox(&mut v,"Enabled");
         if nav.button(frame,ui,t,n::FEEDBACK,n::id("dynamic-feedback"),r){o.dynamic_feedback=!o.dynamic_feedback;}
+    });
+    nav.row(n::FEEDBACK);
+    c::row(ui,t,"HUD animation","",|ui|{
+        let mut v=o.hud_animation;let r=ui.checkbox(&mut v,"Enabled");
+        if nav.button(frame,ui,t,n::FEEDBACK,n::id("hud-animation"),r){o.hud_animation=!o.hud_animation;}
     });
     ui.separator();ui.add_space(c::ROW_GAP);
     c::section(ui,t,"SOUND","");

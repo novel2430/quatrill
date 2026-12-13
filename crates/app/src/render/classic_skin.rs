@@ -68,6 +68,14 @@ fn solid<E,const N:usize>(p:[Point;N],kernel:Point,center:Point,size:f32,lane:us
 pub fn head<E>(lane:usize,center:Point,size:f32,aa:f32,mut emit:impl FnMut([Vertex;3])->Result<(),E>)->Result<(),E>{
     framed(HEAD,HEAD_CENTER,center,size,lane,aa,0.035,0.045,0.018,0.,&mut emit)
 }
+// Match Classic's rounded outline, but omit the skin's black/white frame
+// from the transient: feedback colour and opacity have their own meaning.
+pub(super) fn hit_effect<E>(lane:usize,center:Point,radius:f32,fill:f32,stroke:f32,mut emit:impl FnMut([Vertex;3])->Result<(),E>)->Result<(),E>{
+    super::arrow_skin::effect_contour(|d|{
+        let p=rounded(offset(HEAD,d),0.035);
+        std::array::from_fn::<_,36,_>(|i|p[i/4][i%4])
+    },HEAD_CENTER,center,radius*2.0,lane,fill,stroke,&mut emit)
+}
 fn gear()->&'static [Point;24]{
     static GEAR:OnceLock<[Point;24]>=OnceLock::new();
     GEAR.get_or_init(||std::array::from_fn(|i|{let (s,c)=(i as f32*std::f32::consts::TAU/24.).sin_cos();let r=if i%2==0{0.36}else{0.29};[r*c,r*s]}))

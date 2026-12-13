@@ -1,13 +1,14 @@
 use egui_sdl3::sdl3::{pixels::Color, rect::Rect, render::{BlendMode, Canvas, FRect}, video::Window};
 use quatrill_content::LoadedChart;
-use crate::feedback::{Feedback,VISUAL_REFERENCE,visual_gain};
+use crate::feedback::{Feedback,VISUAL_REFERENCE,visual_gain,receptor_input,receptor_scale};
 use crate::{scroll::ScrollIndex,ui::gameplay::{Coloring,DEFAULT_FIELD_WIDTH,DEFAULT_FIELD_OPACITY,beat_color_index}};
 use serde::{Deserialize,Serialize};
-use quatrill_core::{LaneState, note_y, pulse, chart::NoteKind, judgment::{Engine,State}};
+use quatrill_core::{LaneState, note_y, chart::NoteKind, judgment::{Engine,State}};
 
 pub mod circle_skin;
 pub mod arrow_skin;
 pub mod classic_skin;
+mod hit_effect;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all="snake_case")]
@@ -291,16 +292,18 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
     let size=if s.production{(lane_w*0.68).min(h*0.15)}else{lane_w*0.68}; let px_scale=h/720.0;
     let palette=s.lane_colors.map(|[r,g,b]|Color::RGB(r,g,b));
     let beat_palette=s.beat_colors.map(|[r,g,b]|Color::RGB(r,g,b));
+    let family=hit_effect::Family::of(s.style);
     let enhanced=feedback_active&&game.is_some_and(|(_,f)|f.mode.visual());
     let intensity=visual_gain(s.intensity);
+    let local_gain=family.local_gain();
     // Keep the original caps through the reference setting; allow extra
     // headroom above it, while still respecting the 8-bit alpha limit.
     let headroom=intensity.max(1.0);
     let alpha=|value:f32,cap:f32| value.min(cap*headroom).clamp(0.0,255.0) as u8;
     // Input pulse is independent of the judgment result and visual intensity.
-    let input_pulse=|lane:usize|if feedback_active{pulse(now,lanes.0[lane].last_press_ns.or_else(||game.and_then(|(_,f)|f.auto_press[lane])),95.0)}else{0.0};
-    let hit_feedback=|lane:usize|if enhanced{game.and_then(|(_,f)|f.bursts[lane]).filter(|b|!b.mine).map_or(0.0,|b|b.envelope(now)*b.weight*intensity)}else{0.0};
-    let receptor_scale=|p:f32,hit:f32|if enhanced{0.90+0.10*p+0.10*hit.min(headroom)}else{0.90+0.10*p};
+    let input_pulse=|lane:usize|if feedback_active{receptor_input(now,lanes.0[lane].last_press_ns.max(game.and_then(|(_,f)|f.auto_press[lane])))}else{0.0};
+    let hit_feedback=|lane:usize|if enhanced{game.and_then(|(_,f)|f.bursts[lane]).map_or(0.0,|b|b.receptor_envelope(now)*b.weight*intensity)}else{0.0};
+    let scale_for=|p:f32,hit:f32|receptor_scale(p,hit,headroom);
     let sustain=|lane:usize|feedback_active&&game.is_some_and(|(g,_)|match g.active_kind(lane){Some(NoteKind::Hold)=>g.key_down(lane),Some(NoteKind::Roll)=>true,_=>false});
     for lane in 0..4 {
         let x=left+lane_w*lane as f32;let state=lanes.0[lane];let cx=x+lane_w*0.5;
@@ -311,7 +314,13 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
             let a=(58.0*intensity) as u8;
             fill(c,x+2.0,top,2.0,bottom-top,Color::RGBA(136,218,222,a))?;
             fill(c,x+lane_w-4.0,top,2.0,bottom-top,Color::RGBA(136,218,222,a))?;
-            fill(c,cx-size*0.55,receptor-size*0.55,size*1.10,size*1.10,Color::RGBA(136,218,222,(40.0*intensity) as u8))?;
+            if family==hit_effect::Family::Block{
+                fill(c,cx-size*0.55,receptor-size*0.55,size*1.10,size*1.10,Color::RGBA(136,218,222,(40.0*intensity) as u8))?;
+            }else{
+                let radius=hit_effect::fit_radius(size*0.55,receptor,top,bottom);
+                let opacity=(40.0*intensity*local_gain).clamp(0.0,255.0) as u8 as f32/255.0;
+                paint_mesh(c,Color::RGB(136,218,222),|emit|family.silhouette(lane,[cx,receptor],radius,opacity,0.0,&mut *emit))?;
+            }
         }
         if let Some(b)=game.and_then(|(_,f)|f.bursts[lane]){
             let e=b.envelope(now)*b.weight*intensity;
@@ -321,23 +330,49 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
             // Low-alpha lane flash behind notes. Local afterglow is the same envelope.
             fill(c,x+1.0,top,lane_w-2.0,bottom-top,Color::RGBA(r,g,bl,alpha(e*38.0,48.0)))?;
             let radius=(size*(0.57+phase*0.20)).min(lane_w*0.47);
-            let yr=(receptor-radius).max(top);let yb=(receptor+radius).min(bottom);
-            fill(c,cx-radius,yr,radius*2.0,yb-yr,Color::RGBA(r,g,bl,alpha(e*84.0,108.0)))?;
-            outline(c,cx-radius,yr,radius*2.0,yb-yr,Color::RGBA(r,g,bl,alpha(e*220.0,255.0)))?;
-            // Compact bright core at the receptor, behind notes, rather than a stronger full-lane flash.
-            let core=(size*0.46).min(radius);
-            let core_top=(receptor-core*0.35).max(top);let core_bottom=(receptor+core*0.35).min(bottom);
-            fill(c,cx-core,core_top,core*2.0,core_bottom-core_top,Color::RGBA(r,g,bl,alpha(e*128.0,150.0)))?;
-            // At most four particles per lane, emitted away from incoming notes.
-            let away=if s.reverse{1.0}else{-1.0};
-            for i in 0..4 {
-                let dx=if i%2==0{-1.0}else{1.0};
-                let xx=cx+dx*size*(0.23+phase*(0.16+(i/2) as f32*0.07));
-                let yy=receptor+away*size*(0.20+(i/2) as f32*0.20+phase*0.36);
-                let d=(size*0.065).clamp(1.0,4.5);
-                if xx-d>=x&&xx+d<=x+lane_w&&yy-d>=top&&yy+d<=bottom{
-                    fill(c,xx-d*0.5,yy-d*0.5,d,d,Color::RGBA(r,g,bl,alpha(e*210.0,240.0)))?;
+            if family==hit_effect::Family::Block{
+                let yr=(receptor-radius).max(top);let yb=(receptor+radius).min(bottom);
+                fill(c,cx-radius,yr,radius*2.0,yb-yr,Color::RGBA(r,g,bl,alpha(e*84.0,108.0)))?;
+                outline(c,cx-radius,yr,radius*2.0,yb-yr,Color::RGBA(r,g,bl,alpha(e*220.0,255.0)))?;
+                // Compact bright core at the receptor, behind notes, rather than a stronger full-lane flash.
+                let core=(size*0.46).min(radius);
+                let core_top=(receptor-core*0.35).max(top);let core_bottom=(receptor+core*0.35).min(bottom);
+                fill(c,cx-core,core_top,core*2.0,core_bottom-core_top,Color::RGBA(r,g,bl,alpha(e*128.0,150.0)))?;
+                // At most four particles per lane, emitted away from incoming notes.
+                let away=if s.reverse{1.0}else{-1.0};
+                for i in 0..4 {
+                    let dx=if i%2==0{-1.0}else{1.0};
+                    let xx=cx+dx*size*(0.23+phase*(0.16+(i/2) as f32*0.07));
+                    let yy=receptor+away*size*(0.20+(i/2) as f32*0.20+phase*0.36);
+                    let d=(size*0.065).clamp(1.0,4.5);
+                    if xx-d>=x&&xx+d<=x+lane_w&&yy-d>=top&&yy+d<=bottom{
+                        fill(c,xx-d*0.5,yy-d*0.5,d,d,Color::RGBA(r,g,bl,alpha(e*210.0,240.0)))?;
+                    }
                 }
+            }else{
+                let radius=hit_effect::fit_radius(radius,receptor,top,bottom);
+                let core=(size*0.46).min(radius);
+                let opacity=|value,cap|alpha(value,cap) as f32/255.0;
+                let local=e*local_gain;
+                let (fill_alpha,stroke_alpha,core_alpha,particle_alpha)=(opacity(local*84.0,108.0),opacity(local*220.0,255.0),opacity(local*128.0,150.0),opacity(e*210.0,240.0));
+                // One bounded mesh stream per active lane. All shapes sit
+                // behind notes. Compensate local silhouettes only; keep the
+                // original particle and full-lane alpha rules.
+                paint_mesh(c,Color::RGB(r,g,bl),|emit|{
+                    family.silhouette(lane,[cx,receptor],radius,fill_alpha,stroke_alpha,&mut *emit)?;
+                    family.silhouette(lane,[cx,receptor],core,core_alpha,0.0,&mut *emit)?;
+                    let away=if s.reverse{1.0}else{-1.0};
+                    for i in 0..4{
+                        let dx=if i%2==0{-1.0}else{1.0};
+                        let xx=cx+dx*size*(0.23+phase*(0.16+(i/2) as f32*0.07));
+                        let yy=receptor+away*size*(0.20+(i/2) as f32*0.20+phase*0.36);
+                        let d=(size*0.065).clamp(1.0,4.5);
+                        if xx-d>=x&&xx+d<=x+lane_w&&yy-d>=top&&yy+d<=bottom{
+                            family.particle([xx,yy],d,particle_alpha,&mut *emit)?;
+                        }
+                    }
+                    Ok(())
+                })?;
             }
         }
     }
@@ -388,18 +423,18 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
                 let color=color_for(n.kind,lane,n.judgable,n.row);
                 let body=if state==State::Active {Color::RGBA(195,235,255,210)} else if !n.judgable {Color::RGBA(130,138,153,55)} else if n.kind==NoteKind::Roll {Color::RGBA(148,213,160,120)} else {let [r,g,b]=if s.coloring==Coloring::Beat{s.beat_colors[beat_color_index(n.row)]}else{s.lane_colors[lane]};Color::RGBA(r,g,b,120)};
                 if s.style==Style::Classic{
-                    let head_scale=if active_head{receptor_scale(input_pulse(lane),hit_feedback(lane))}else{1.0};
+                    let head_scale=if active_head{scale_for(input_pulse(lane),hit_feedback(lane))}else{1.0};
                     // Classic's solid body is more opaque; ignored notes keep their existing dim alpha.
                     let body=if n.judgable{Color::RGBA(body.r,body.g,body.b,210)}else{body};
                     let dir=if b>=a{1.0}else{-1.0};
                     paint_mesh(c,body,|emit|classic_skin::sustain(n.kind==NoteKind::Roll,x,y0,y1,a,b,size,head_scale,1.0,emit))?;
                     if b>=top&&b<=bottom{paint_mesh(c,color,|emit|classic_skin::tail([x,b],size,dir,1.0,Some([top,bottom]),emit))?;}
                 }else if s.style.custom_arrow(){
-                    let head_scale=if active_head{receptor_scale(input_pulse(lane),hit_feedback(lane))}else{1.0};
+                    let head_scale=if active_head{scale_for(input_pulse(lane),hit_feedback(lane))}else{1.0};
                     paint_mesh(c,body,|emit|arrow_skin::sustain(s.style,lane,n.kind==NoteKind::Roll,x,y0,y1,a,b,size,head_scale,1.0,emit))?;
                     if b>=top&&b<=bottom{paint_mesh(c,color,|emit|arrow_skin::tail(s.style,[x,b],size,1.0,Some([top,bottom]),emit))?;}
                 }else if s.style.custom_circle(){
-                    let head_scale=if active_head{receptor_scale(input_pulse(lane),hit_feedback(lane))}else{1.0};
+                    let head_scale=if active_head{scale_for(input_pulse(lane),hit_feedback(lane))}else{1.0};
                     paint_circle(c,0.0,0.0,1.0,body,Some([top,bottom]),|emit|circle_skin::sustain_parts(s.style,n.kind==NoteKind::Roll,x,y0,y1,a,b,size,head_scale,emit))?;
                     if b>=top&&b<=bottom{
                         paint_circle(c,x,b,size,color,Some([top,bottom]),|emit|circle_skin::tail_parts(s.style,emit))?;
@@ -454,7 +489,7 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
         let color=if feedback_active&&state.down||p>0.20 {Color::RGB(225,245,255)} else if enhanced&&intensity>0.0&&sustain(lane){Color::RGB(148,213,187)}else{Color::RGB(89,111,138)};
         // Immediate press/release pulse even on empty hits. No wait for chord detection.
         let hit=hit_feedback(lane);
-        let scale=receptor_scale(p,hit);
+        let scale=scale_for(p,hit);
         if s.style==Style::Classic{
             let rgb=[color.r,color.g,color.b];
             let base=if rgb==[89,111,138]{classic_skin::IDLE}else{rgb};
@@ -462,12 +497,15 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
             paint_mesh(c,Color::RGB(r,g,b),|emit|classic_skin::head(lane,[x,receptor],size*scale,1.0,emit))?;
         }else if s.style.custom_block()||s.style.custom_circle()||s.style.custom_arrow(){
             let held:f32=if feedback_active&&state.down{0.65}else if enhanced&&intensity>0.0&&sustain(lane){0.45}else{0.0};
-            let lit=held.max((p*0.65+hit*0.85).min(0.85));
+            let lit=held.max((p*0.65).max(hit*0.85).min(0.85));
             let [r,g,b]=block_tint([color.r,color.g,color.b],hit.clamp(0.0,0.65));
             if s.style.custom_arrow(){paint_mesh(c,Color::RGB(r,g,b),|emit|arrow_skin::head(s.style,lane,[x,receptor],size*scale,1.0,lit,emit))?;}
             else if s.style.custom_circle(){paint_circle(c,x,receptor,size*scale,Color::RGB(r,g,b),None,|emit|circle_skin::receptor_parts(s.style,lit,emit))?;}
             else{receptor_parts(s.style,lit,|part|paint_part(c,part,x,receptor,size*scale,Color::RGB(r,g,b)))?;}
-        }else{shape(c,s.style,lane,x,receptor,size*scale,color)?;}
+        }else{
+            let [r,g,b]=block_tint([color.r,color.g,color.b],hit.clamp(0.0,0.65));
+            shape(c,s.style,lane,x,receptor,size*scale,Color::RGB(r,g,b))?;
+        }
     }
     // Key legends are useful in the diagnostic lab, not during production play.
     if !s.production {

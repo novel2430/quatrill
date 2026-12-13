@@ -18,6 +18,7 @@ def main():
     ages=[(int(r['received_ns'])-int(r['event_ns']))/1e6 for r in inputs if int(r['received_ns'])>=int(r['event_ns']) and int(r['event_ns'])>0]
     summary={"frames_total":len(rows),"frames_after_warmup":len(warm),"fps_from_valid_intervals":1000/statistics.mean(vals) if vals else None,
              "interval_ms":describe(vals),"work_ms":describe([float(r['work_ms']) for r in warm]),"present_ms":describe([float(r['present_ms']) for r in warm]),
+             "note_render_ms":describe([float(r["note_render_ms"]) for r in warm if r.get("note_render_ms")]),
              "lane_events":len(inputs),"event_queue_age_ms":describe(ages),"invalid_event_timestamps":len(inputs)-len(ages),
              "note":"Idle samples are event-triggered and not a continuous FPS measurement. Queue age is not physical input latency."}
     (d/'summary.json').write_text(json.dumps(summary,indent=2)+'\n')
