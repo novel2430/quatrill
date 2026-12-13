@@ -77,7 +77,7 @@ Use the bundled default first. System SDL may be too old for the crate; if so, u
 ```bash
 cargo build --workspace --locked 2>&1 | tee build.log
 cargo test --workspace --locked 2>&1 | tee test.log
-cargo run --release -p quatrill-app -- --fps 0
+cargo run --release --locked -p quatrill-app
 ```
 
 Optional after build: `cargo fmt --all`, `cargo clippy --workspace --all-targets`. If the build fails, send the full first error block and `bash tools/check-env.sh` output; don't change several dependency versions simultaneously.
@@ -210,10 +210,11 @@ Settings and the HUD. F3 pauses, F2 retries. The overlay includes application FP
 frame interval P95/P99/max, recent history, long-frame count, work/Present times,
 SDL display refresh and renderer VSync state. It does not measure display scanout.
 
-Settings → Audio / timing / display offers VSync, Fixed FPS and Unlimited. For a
-60 Hz display, try Fixed 120 FPS and compare with VSync; the original VSync default
-is unchanged until local acceptance. Explicit FPS caps now use absolute-deadline
-pacing. See `reports/P2/R09/report.md` and `tools/phase2-r09-check.sh`.
+Settings → Audio / timing / display offers VSync, Fixed FPS and Unlimited.
+Fixed 120 FPS is now the default after local acceptance. Existing saved
+presentation settings are retained. Explicit FPS caps use absolute-deadline
+pacing. Use `--vsync --fps 0` to benchmark uncapped VSync. See
+`reports/P2/R09/report.md` and `tools/phase2-r09-check.sh`.
 
 
 ## P3-R04 — Navigation and Vim keymap

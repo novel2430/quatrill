@@ -134,43 +134,80 @@ fn calculate(score_db:PathBuf,library_db:PathBuf,stop:&AtomicBool)->Result<usize
     }
     Ok(count)
 }
-// One serial analytics worker (SSR, then patterns), only in the Library UI.
-// Stop/join on launch; outstanding work is bounded by one chart/score operation.
-// Missing charts are retried on the next refresh; SSR status ends before patterns.
-#[derive(Default)]pub struct Worker{dirty:bool,job:Option<(Arc<AtomicBool>,Arc<AtomicBool>,JoinHandle<Result<usize,String>>)>,rating_reported:bool,pub error:Option<String>}
+// One serial worker. Each stage reports its own result, including failures
+// preceding cancellation or a later-stage panic. Per-score rejection remains
+// coverage information rather than a global failure notification.
+#[derive(Clone,Copy,Debug,PartialEq,Eq)]pub enum Stage{Rating,Patterns,Timing,Worker}
+impl Stage{
+    fn index(self)->usize{match self{Self::Rating=>0,Self::Patterns=>1,Self::Timing=>2,Self::Worker=>3}}
+    pub fn message(self)->&'static str{match self{Self::Rating=>"Rating update failed.",Self::Patterns=>"Pattern analysis failed.",Self::Timing=>"Timing analysis failed.",Self::Worker=>"Player analytics could not run."}}
+}
+type StageResult=(Stage,Result<usize,String>);
+struct Job{stop:Arc<AtomicBool>,done:Arc<AtomicBool>,handle:JoinHandle<()>,results:std::sync::mpsc::Receiver<StageResult>}
+#[derive(Default)]pub struct Worker{dirty:bool,job:Option<Job>,rating_reported:bool,errors:[Option<String>;4],notifications:Vec<Stage>}
 impl Worker{
-    pub fn request(&mut self){self.dirty=true;self.error=None;}
-    pub fn analytics_running(&self)->bool{self.job.as_ref().is_some_and(|(_,_,job)|!job.is_finished())}
-    pub fn running(&self)->bool{self.job.as_ref().is_some_and(|(_,done,_)|!done.load(Ordering::Acquire))}
+    pub fn request(&mut self){self.dirty=true;}
+    pub fn request_user(&mut self){self.request();self.errors=Default::default();}
+    pub fn analytics_running(&self)->bool{self.job.as_ref().is_some_and(|j|!j.handle.is_finished())}
+    pub fn running(&self)->bool{self.job.as_ref().is_some_and(|j|!j.done.load(Ordering::Acquire))}
+    pub fn take_notifications(&mut self)->Vec<Stage>{std::mem::take(&mut self.notifications)}
+    fn record(&mut self,stage:Stage,result:Result<usize,String>){
+        let slot=&mut self.errors[stage.index()];
+        match result{
+            Ok(_)=>*slot=None,
+            Err(e)=>{if slot.as_ref()!=Some(&e){eprintln!("Analytics {stage:?}: {e}");}
+                if slot.is_none()&&!self.notifications.contains(&stage){self.notifications.push(stage);}*slot=Some(e);}
+        }
+    }
+    fn drain(&mut self)->bool{
+        let events=self.job.as_ref().map(|j|j.results.try_iter().collect::<Vec<_>>()).unwrap_or_default();
+        let changed=!events.is_empty();for (stage,result) in events{self.record(stage,result);}changed
+    }
     pub fn poll(&mut self,library_db:&std::path::Path,enabled:bool)->bool{
-        let mut changed=false;
-        if self.job.as_ref().is_some_and(|(_,_,j)|j.is_finished()){
-            let (_,_,job)=self.job.take().unwrap();self.finish(job);changed=true;
-        }else if !self.rating_reported&&self.job.as_ref().is_some_and(|(_,done,_)|done.load(Ordering::Acquire)){
+        let mut changed=self.drain();
+        if self.job.as_ref().is_some_and(|j|j.handle.is_finished()){
+            let job=self.job.take().unwrap();self.finish(job);changed=true;
+        }else if !self.rating_reported&&self.job.as_ref().is_some_and(|j|j.done.load(Ordering::Acquire)){
             self.rating_reported=true;changed=true;
         }
         if enabled&&self.dirty&&self.job.is_none()&&library_db.is_file(){
             self.dirty=false;self.rating_reported=false;
             match crate::scores::path().and_then(|path|{
                 let library_db=library_db.to_owned();let stop=Arc::new(AtomicBool::new(false));let flag=stop.clone();let done=Arc::new(AtomicBool::new(false));let rating_done=done.clone();
-                let job=thread::Builder::new().name("quatrill-analytics".into()).spawn(move||{
-                    let ratings=calculate(path.clone(),library_db.clone(),&flag);
+                let (tx,results)=std::sync::mpsc::channel();
+                let handle=thread::Builder::new().name("quatrill-analytics".into()).spawn(move||{
+                    let report=|stage,result:Result<usize,String>|{if result.is_err()||!flag.load(Ordering::Relaxed){let _=tx.send((stage,result));}};
+                    if !flag.load(Ordering::Relaxed){report(Stage::Rating,calculate(path.clone(),library_db.clone(),&flag));}
                     rating_done.store(true,Ordering::Release);
-                    if !flag.load(Ordering::Relaxed){if let Err(e)=super::patterns::calculate(&path,&library_db,&flag){eprintln!("Pattern analytics: {e}");}}
-                    if !flag.load(Ordering::Relaxed){if let Err(e)=super::patterns::calculate_timing(&path,&library_db,&flag){eprintln!("Timing analytics: {e}");}}
-                    ratings
-                }).map_err(err)?;Ok((stop,done,job))
-            }){Ok(job)=>self.job=Some(job),Err(e)=>{self.error=Some(e);changed=true;}}
+                    if !flag.load(Ordering::Relaxed){report(Stage::Patterns,super::patterns::calculate(&path,&library_db,&flag));}
+                    if !flag.load(Ordering::Relaxed){report(Stage::Timing,super::patterns::calculate_timing(&path,&library_db,&flag));}
+                }).map_err(err)?;Ok(Job{stop,done,handle,results})
+            }){Ok(job)=>{self.job=Some(job);},Err(e)=>{self.record(Stage::Worker,Err(e));changed=true;}}
         }
         changed
     }
-    fn finish(&mut self,job:JoinHandle<Result<usize,String>>){match job.join(){Ok(Ok(_))=>{},Ok(Err(e))=>{eprintln!("SSR: {e}");self.error=Some(e);},Err(_)=>self.error=Some("SSR worker panicked".into())}}
-    pub fn stop(&mut self){if let Some((stop,_,job))=self.job.take(){stop.store(true,Ordering::Relaxed);self.finish(job);self.dirty=true;}}
+    fn finish(&mut self,job:Job){
+        let Job{handle,results,..}=job;let joined=handle.join();
+        for (stage,result) in results.try_iter(){self.record(stage,result);}
+        if joined.is_err(){self.record(Stage::Worker,Err("Analytics worker panicked".into()));}else{self.record(Stage::Worker,Ok(0));}
+    }
+    pub fn stop(&mut self){if let Some(job)=self.job.take(){job.stop.store(true,Ordering::Relaxed);self.finish(job);self.dirty=true;}}
 }
 impl Drop for Worker{fn drop(&mut self){self.stop();}}
 
 #[cfg(test)]mod tests{
     use super::*;
+    #[test]fn worker_reports_independent_failures_once_until_recovery(){
+        let mut w=Worker::default();w.record(Stage::Rating,Ok(1));w.record(Stage::Patterns,Err("p".into()));w.record(Stage::Timing,Err("t".into()));
+        assert_eq!(w.take_notifications(),vec![Stage::Patterns,Stage::Timing]);w.request();w.record(Stage::Patterns,Err("p".into()));assert!(w.take_notifications().is_empty());
+        w.record(Stage::Patterns,Ok(2));w.record(Stage::Patterns,Err("p".into()));assert_eq!(w.take_notifications(),vec![Stage::Patterns]);
+        w.request_user();w.record(Stage::Timing,Err("t".into()));assert_eq!(w.take_notifications(),vec![Stage::Timing]);
+    }
+    #[test]fn join_preserves_stage_failure_before_panic(){
+        let (tx,results)=std::sync::mpsc::channel();let handle=std::thread::spawn(move||{tx.send((Stage::Patterns,Err("fixture".into()))).unwrap();panic!("fixture");});
+        let mut w=Worker::default();w.finish(Job{stop:Arc::new(AtomicBool::new(false)),done:Arc::new(AtomicBool::new(true)),handle,results});
+        assert_eq!(w.take_notifications(),vec![Stage::Patterns,Stage::Worker]);
+    }
     fn record(id:i64,chart:&str,rate_key:i64,accuracy:f64,overall:f32)->Rated{Rated{id,chart_id:chart.into(),rate_key,rate:rate_key as f64/1000.0,accuracy,combo:100,title:chart.into(),artist:String::new(),msd:None,values:[overall;8]}}
     #[test]fn upstream_aggregate_grid(){
         for line in include_str!("../../tests/fixtures/etterna-aggregate-v527.tsv").lines(){

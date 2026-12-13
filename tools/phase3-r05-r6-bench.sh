@@ -35,7 +35,7 @@ TOML
     case "$pace" in
         fixed60) flags=(--no-vsync --fps 60);;
         unlimited) flags=(--no-vsync --fps 0);;
-        vsync) flags=(--fps 0);;
+        vsync) flags=(--vsync --fps 0);;
         *) return 2;;
     esac
     printf '\n=== %s ===\n' "$name"

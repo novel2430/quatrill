@@ -14,10 +14,11 @@ struct Hit { event_ns: u64, lane: usize, callback_ns: u64, playback_ns: u64, obs
 struct Shared {
     commands: ArrayQueue<Command>, blocks: ArrayQueue<Block>, hits: ArrayQueue<Hit>,
     command_drops: AtomicU64, block_drops: AtomicU64, hit_drops: AtomicU64, errors: AtomicU64,
+    last_callback_ns: AtomicU64,
 }
 impl Shared {
     fn new() -> Self { Self { commands: ArrayQueue::new(256), blocks: ArrayQueue::new(8192), hits: ArrayQueue::new(4096),
-        command_drops: AtomicU64::new(0), block_drops: AtomicU64::new(0), hit_drops: AtomicU64::new(0), errors: AtomicU64::new(0) } }
+        command_drops: AtomicU64::new(0), block_drops: AtomicU64::new(0), hit_drops: AtomicU64::new(0), errors: AtomicU64::new(0), last_callback_ns: AtomicU64::new(0) } }
 }
 fn ns(t: StreamInstant) -> u64 {
     t.checked_duration_since(StreamInstant::ZERO).unwrap_or_default().as_nanos().min(u64::MAX as u128) as u64
@@ -103,9 +104,20 @@ fn buffer_candidates(requested:Option<u32>)->Vec<Option<u32>> {
     out.push(None);out
 }
 
+// A healthy CPAL stream keeps delivering buffers even when the mixer is paused,
+// seeking, or silent. Do not use song position as a liveness signal.
+const CALLBACK_TIMEOUT_NS:u64=5_000_000_000;
+fn stream_health(errors:u64,started_ns:u64,last_callback_ns:u64,now_ns:u64)->Result<(),String>{
+    if errors>0{return Err(format!("Audio stream error ({errors} reported by CPAL)."));}
+    if now_ns.saturating_sub(started_ns.max(last_callback_ns))>=CALLBACK_TIMEOUT_NS{
+        return Err("Audio output stopped responding (no callback for 5 seconds).".into());
+    }
+    Ok(())
+}
+
 pub struct Audio {
     stream: Option<Stream>, shared: Arc<Shared>, clock: Clock, capture: Option<Capture>,
-    snapshot: Snapshot, pub description: String, pub duration: Option<f64>,
+    snapshot: Snapshot, started_ns:u64, pub description: String, pub duration: Option<f64>,
 }
 impl Audio {
     pub fn open(source: Source, buffer: Option<u32>, rate: f64, ticks_ns: fn() -> u64, capture: Option<&Path>) -> Result<Self, String> {
@@ -143,7 +155,7 @@ impl Audio {
                 Ok(stream) => {
                     // Do not truncate capture files for failed candidates.
                     let capture = capture.map(Capture::new).transpose()?;
-                    return Ok(Self { stream: Some(stream), shared, clock: Clock::new(sample_rate), capture, snapshot: Snapshot::default(), description, duration });
+                    return Ok(Self { stream: Some(stream), shared, clock: Clock::new(sample_rate), capture, snapshot: Snapshot::default(), started_ns:ticks_ns(), description, duration });
                 }
                 Err(e) => { eprintln!("CPAL buffer {candidate:?} failed: {e}"); failures.push(format!("{candidate:?}: {e}")); }
             }
@@ -151,6 +163,12 @@ impl Audio {
         Err(format!("no CPAL buffer configuration started: {}",failures.join("; ")))
     }
 
+    /// Independent of queue draining and song transport. Call on the main thread
+    /// before advancing a live game, never from the real-time callback.
+    pub fn check_health(&self,now_ns:u64)->Result<(),String>{
+        stream_health(self.shared.errors.load(Ordering::Relaxed),self.started_ns,
+            self.shared.last_callback_ns.load(Ordering::Relaxed),now_ns)
+    }
     pub fn send(&self, command: Command) {
         let _=self.try_send(command);
     }
@@ -235,12 +253,33 @@ fn build<T: cpal::SizedSample + 'static>(device: &cpal::Device, config: StreamCo
         }
         let block = Block { callback_ns,playback_ns,observed_ns,frames:(data.len()/channels) as u32,source_start,source_end:mixer.cursor,rate,playing,epoch,stolen:mixer.stolen,clipped:mixer.clipped };
         if shared.blocks.push(block).is_err() { shared.block_drops.fetch_add(1,Ordering::Relaxed); }
+        // Publish liveness even if the bounded clock queue was full. Use the
+        // existing callback timestamp; no extra clock read or allocation.
+        shared.last_callback_ns.store(observed_ns,Ordering::Relaxed);
     }, move |_err| { errors.errors.fetch_add(1,Ordering::Relaxed); }, Some(Duration::from_secs(5))).map_err(|e|e.to_string())
 }
 #[cfg(test)]
 mod tests {
     use super::*;
     fn block(t:u64, start:f64, end:f64, epoch:u64) -> Block { Block {callback_ns:t,playback_ns:t+10_000_000,observed_ns:t+1_000_000_000,frames:480,source_start:start,source_end:end,rate:1.0,playing:true,epoch,stolen:0,clipped:0} }
+    #[test] fn stream_health_startup_timeout_and_error_priority(){
+        let start=10_000_000_000;
+        assert!(stream_health(0,start,0,start).is_ok());
+        assert!(stream_health(0,start,0,start+CALLBACK_TIMEOUT_NS-1).is_ok());
+        assert!(stream_health(0,start,0,start+CALLBACK_TIMEOUT_NS).unwrap_err().contains("no callback"));
+        assert!(stream_health(1,start,start,start).unwrap_err().contains("CPAL"));
+        assert!(stream_health(2,start,0,start+CALLBACK_TIMEOUT_NS).unwrap_err().contains("CPAL"));
+    }
+    #[test] fn stream_health_follows_callbacks_not_song_position(){
+        let start=10_000_000_000;
+        // Long pause or silence: a fresh callback is sufficient; no song
+        // position, epoch or playing flag is needed.
+        for second in 1..=60{let now=start+second*1_000_000_000;assert!(stream_health(0,start,now-1_000_000,now).is_ok());}
+        let last=start+60_000_000_000;
+        assert!(stream_health(0,start,last,last+CALLBACK_TIMEOUT_NS-1).is_ok());
+        assert!(stream_health(0,start,last,last+CALLBACK_TIMEOUT_NS).is_err());
+        assert!(stream_health(0,start,last,last-1).is_ok()); // concurrent newer timestamp
+    }
     #[test] fn fallback_order() {
         assert_eq!(buffer_candidates(Some(128)),vec![Some(128),Some(256),Some(512),None]);
         assert_eq!(buffer_candidates(Some(256)),vec![Some(256),Some(512),None]);

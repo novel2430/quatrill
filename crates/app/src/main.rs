@@ -26,12 +26,12 @@ use ui::gameplay::{Options,Transport};
 use std::{path::PathBuf, time::{Duration, Instant}};
 
 #[derive(Debug, Default)]
-struct Args { analytics_summary:bool, progression_summary:bool, pattern_summary:bool, pattern_backfill:bool, timing_summary:bool, timing_backfill:bool, capture: Option<PathBuf>, capture_options: Option<PathBuf>, seconds: Option<f64>, fps: Option<u32>, vsync_off: bool, idle: bool, audio: bool, music: Option<PathBuf>, buffer: Option<u32>, rate: Option<f64>, simfile: Option<PathBuf>, chart: usize, list_charts: bool, autoplay:bool, offset_ms:f64, song_offset_ms:f64, xmod:Option<f32>, exit_on_complete:bool, songs:Vec<PathBuf>, library_db:Option<PathBuf>, lab:bool }
+struct Args { analytics_summary:bool, progression_summary:bool, pattern_summary:bool, pattern_backfill:bool, timing_summary:bool, timing_backfill:bool, capture: Option<PathBuf>, capture_options: Option<PathBuf>, seconds: Option<f64>, fps: Option<u32>, vsync_off: bool, vsync_on: bool, idle: bool, audio: bool, music: Option<PathBuf>, buffer: Option<u32>, rate: Option<f64>, simfile: Option<PathBuf>, chart: usize, list_charts: bool, autoplay:bool, offset_ms:f64, song_offset_ms:f64, xmod:Option<f32>, exit_on_complete:bool, songs:Vec<PathBuf>, library_db:Option<PathBuf>, lab:bool }
 fn parse_args() -> Result<Option<Args>, String> {
     let mut a=Args::default(); let mut it=std::env::args().skip(1);
     while let Some(arg)=it.next() {
         match arg.as_str() {
-            "--help" | "-h" => { println!("quatrill [--analytics-summary | --pattern-summary | --pattern-backfill | --timing-summary | --timing-backfill | --progression-summary] [--songs DIR (repeatable)] [--library-db FILE] [--lab] [--capture DIR] [--capture-options FILE (direct autoplay capture only)] [--seconds N] [--fps N] [--no-vsync] [--idle] [--audio | --music FILE] [--buffer FRAMES] [--rate N] [--simfile FILE --chart N | --simfile FILE --list-charts] [--autoplay] [--offset-ms N] [--xmod N] [--exit-on-complete]\nDefault: Library. j/k browse, h/l charts, / search, Enter play. Gameplay: configured lane keys (default DFJK), F2 retry, F3 pause/resume, F4 performance (first unused F4–F8), Esc back (direct CLI: quit). --lab retains debug controls; --capture writes timing/score logs."); return Ok(None); }
+            "--help" | "-h" => { println!("quatrill [--analytics-summary | --pattern-summary | --pattern-backfill | --timing-summary | --timing-backfill | --progression-summary] [--songs DIR (repeatable)] [--library-db FILE] [--lab] [--capture DIR] [--capture-options FILE (direct autoplay capture only)] [--seconds N] [--fps N] [--vsync | --no-vsync] [--idle] [--audio | --music FILE] [--buffer FRAMES] [--rate N] [--simfile FILE --chart N | --simfile FILE --list-charts] [--autoplay] [--offset-ms N] [--xmod N] [--exit-on-complete]\nDefault: Library. j/k browse, h/l charts, / search, Enter play. Gameplay: configured lane keys (default DFJK), F2 retry, F3 pause/resume, F4 performance (first unused F4–F8), Esc back (direct CLI: quit). --lab retains debug controls; --capture writes timing/score logs."); return Ok(None); }
             "--analytics-summary" => a.analytics_summary=true,
             "--progression-summary" => a.progression_summary=true,
             "--pattern-summary" => a.pattern_summary=true,
@@ -46,6 +46,7 @@ fn parse_args() -> Result<Option<Args>, String> {
             "--seconds" => { let v=it.next().ok_or("missing seconds")?.parse::<f64>().map_err(|_|"invalid seconds")?; if !v.is_finite() || v<=0.0 || v>3600.0 {return Err("seconds must be in (0, 3600]".into());} a.seconds=Some(v); }
             "--fps" => { let v=it.next().ok_or("missing fps")?.parse::<u32>().map_err(|_|"invalid fps")?; if v>1000 {return Err("fps must be 0 (unlimited) or 1–1000".into());} a.fps=Some(v); }
             "--no-vsync" => a.vsync_off=true,
+            "--vsync" => a.vsync_on=true,
             "--idle" => a.idle=true,
             "--simfile" => a.simfile=Some(it.next().ok_or("missing simfile path")?.into()),
             "--chart" => a.chart=it.next().ok_or("missing chart index")?.parse().map_err(|_|"invalid chart index")?,
@@ -62,10 +63,20 @@ fn parse_args() -> Result<Option<Args>, String> {
             _ => return Err(format!("unknown argument: {arg}")),
         }
     }
+    if a.vsync_on&&a.vsync_off{return Err("--vsync and --no-vsync are mutually exclusive".into());}
     if a.capture_options.is_some()&&(a.capture.is_none()||a.simfile.is_none()||!a.autoplay||a.lab||a.list_charts){
         return Err("--capture-options requires --capture, --simfile and --autoplay (not --lab or --list-charts)".into());
     }
     Ok(Some(a))
+}
+
+impl Args {
+    fn vsync_override(&self)->Option<bool>{if self.vsync_on{Some(true)}else if self.vsync_off{Some(false)}else{None}}
+    fn presentation(&self,options:&Options)->(bool,u32){
+        let vsync=self.vsync_override().unwrap_or(options.vsync);
+        let fps=self.fps.unwrap_or(if self.vsync_on{0}else{options.fps_limit});
+        (vsync,fps)
+    }
 }
 
 fn ticks_ns() -> u64 {
@@ -161,26 +172,26 @@ fn run(args: Args) -> Result<(),String> {
             let db=args.library_db.clone().map(Ok).unwrap_or_else(quatrill_content::library::default_db_path)?;
             let mut screen=ui::library::Screen::new(db,args.songs.clone())?;
             let _=set_vsync(&mut g,!args.vsync_off);
-            while let Some(launch)=screen.run(&mut g,&mut events,args.vsync_off,args.fps){
+            while let Some(launch)=screen.run(&mut g,&mut events,args.vsync_override(),args.fps){
                 let chart=launch.chart;
                 // Keep all former CLI/debug behavior in the shared gameplay session.
-                let replay=if let Some(id)=launch.replay_id{match screen.scores.as_ref().ok_or("Score database unavailable".to_string()).and_then(|db|db.replay(id,&chart.chart_id)){Ok(record)=>Some(record),Err(e)=>{screen.error(e);screen.resume();continue;}}}else{None};
-                let session=Args{offset_ms:replay.as_ref().map_or(launch.options.offset_ms,|r|r.offset_ms),song_offset_ms:launch.song_offset_ms,rate:Some(replay.as_ref().map_or(launch.rate,|r|r.rate)),music:chart.music.clone(),simfile:Some(chart.simfile.clone()),chart:chart.chart_index,autoplay:launch.autoplay&&replay.is_none(),fps:args.fps,vsync_off:args.vsync_off,..Args::default()};
+                let replay=if let Some(id)=launch.replay_id{match screen.scores.as_ref().ok_or("Score database unavailable".to_string()).and_then(|db|db.replay(id,&chart.chart_id)){Ok(record)=>Some(record),Err(e)=>{screen.error("Unable to open replay.",e);screen.resume();continue;}}}else{None};
+                let session=Args{offset_ms:replay.as_ref().map_or(launch.options.offset_ms,|r|r.offset_ms),song_offset_ms:launch.song_offset_ms,rate:Some(replay.as_ref().map_or(launch.rate,|r|r.rate)),music:chart.music.clone(),simfile:Some(chart.simfile.clone()),chart:chart.chart_index,autoplay:launch.autoplay&&replay.is_none(),fps:args.fps,vsync_off:args.vsync_off,vsync_on:args.vsync_on,..Args::default()};
                 let theme=screen.theme().clone();
-                match run_session(session,&mut g,&mut events,&driver,Some((&chart,&launch.options,&theme)),screen.scores.as_mut(),Some(launch.artwork),replay,launch.navigation) {
+                match run_session(session,&mut g,&mut events,&driver,Some((&chart,&launch.options,&theme)),screen.scores.as_mut(),Some(launch.artwork),replay,launch.navigation,&mut screen.toasts) {
                     Ok((back,_,history))=>{if !back{break;}if let Some(id)=history{screen.completed_history(id);}},
-                    Err(e)=>screen.error(format!("Cannot play: {e}")),
+                    Err(e)=>screen.error("Playback failed. Check the song and audio device, then retry.",e),
                 }
                 let _=set_vsync(&mut g,!args.vsync_off);
                 screen.resume();
             }
             Ok(())
-        } else {run_session(args,&mut g,&mut events,&driver,None,None,None,None,Default::default()).map(|_|())}
+        } else {run_session(args,&mut g,&mut events,&driver,None,None,None,None,Default::default(),&mut ui::toast::Toasts::default()).map(|_|())}
     })();
     g.destroy();result
 }
 
-fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driver:&str,entry:Option<(&quatrill_content::library::ChartEntry,&Options,&ui::theme::Theme)>,mut score_store:Option<&mut scores::Store>,mut result_art:Option<ui::preview::ResultArt>,replay_record:Option<replay::Record>,navigation:ui::navigation::preferences::Preferences) -> Result<(bool,bool,Option<i64>),String> {
+fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driver:&str,entry:Option<(&quatrill_content::library::ChartEntry,&Options,&ui::theme::Theme)>,mut score_store:Option<&mut scores::Store>,mut result_art:Option<ui::preview::ResultArt>,replay_record:Option<replay::Record>,navigation:ui::navigation::preferences::Preferences,toasts:&mut ui::toast::Toasts) -> Result<(bool,bool,Option<i64>),String> {
     let loaded=if let Some((c,_,_))=entry{Some(c.load()?)}else{args.simfile.as_deref().map(Simfile::open).transpose()?.as_ref().map(|f|f.compile(args.chart)).transpose()?};
     if loaded.is_none() && (args.autoplay || args.offset_ms!=0.0 || args.xmod.is_some() || args.exit_on_complete) {return Err("--autoplay, --offset-ms, --xmod and --exit-on-complete require --simfile".into());}
     let scroll_index=loaded.as_ref().map(scroll::ScrollIndex::new);
@@ -219,9 +230,7 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
         Err(e)=>return Err(e.to_string()),
     };
     options.apply(&mut settings);settings.production=production;
-    if let Some(fps)=args.fps {settings.fps_limit=fps;}
-    settings.vsync=options.vsync&&!args.vsync_off;
-    if args.fps.is_none(){settings.fps_limit=options.fps_limit;}
+    (settings.vsync,settings.fps_limit)=args.presentation(&options);
     settings.animate=!args.idle;
     let mut vsync_status=match set_vsync(g,settings.vsync) {Ok(())=>format!("requested {}: accepted",settings.vsync),Err(e)=>format!("request failed: {e}")};
     let renderer=g.painter.canvas.renderer_name.clone();
@@ -238,7 +247,8 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
     let mut game=loaded.as_ref().map(|c|game::Game::with_timing(&c.chart,args.rate.unwrap_or(1.0),args.autoplay||preview_results,timing,feedback_mode,options.hit_sound.enabled()));
     if let Some(record)=replay_record{
         let chart=&loaded.as_ref().ok_or("Replay requires a chart")?.chart;
-        game.as_mut().ok_or("Replay requires a game")?.set_replay(record.prepare(chart)?)?;
+        let prepared=record.prepare(chart).and_then(|r|game.as_mut().ok_or_else(||"Replay requires a game".to_string())?.set_replay(r));
+        if let Err(e)=prepared{if entry.is_some(){toasts.session_error("Unable to open replay.",&e);return Ok((true,false,None));}return Err(e);}
     }
     if preview_results{if let Some(j)=game.as_mut(){j.preview_results()?;}}
     // Resolve the song-level background only when entering real gameplay. Start
@@ -286,10 +296,11 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
     let mut stats=(0.0,0.0,0.0,0.0);
     let mut last_stats=Instant::now();
     let mut result=Ok(());
+    let mut audio_failed=false;
     let mut theme_pending=production;
     let mut saved_result:Option<scores::SaveStatus>=None;
     let mut open_history=None;
-    let mut replay_error:Option<String>=None;
+    toasts.hide_active();
     let mut replay_controls=ui::gameplay::ReplayControls::new();
     let mut was_results=false;
     let mut result_epoch=None;
@@ -315,7 +326,15 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
         if args.seconds.is_some_and(|s|started.elapsed().as_secs_f64()>=s) {break;}
         let frame_start=Instant::now();
         if let Some(a)=audio.as_mut() {
-            match a.poll(ticks_ns()) { Ok(s)=>audio_snapshot=s, Err(e)=>{result=Err(e);break;} }
+            let polled=a.poll(ticks_ns());
+            match polled { Ok(s)=>audio_snapshot=s, Err(e)=>{audio_failed=true;result=Err(e);break;} }
+            // Results already saved are not invalidated by a later device loss.
+            // Retry/seek returns to the active-session check on the next frame.
+            if game.as_ref().is_some_and(|j|!j.complete||j.restart_pending){
+                if let Err(e)=a.check_health(ticks_ns()){
+                    audio_failed=true;result=Err(format!("{e} Play interrupted; check the audio device and retry."));break;
+                }
+            }
         }
         track!();
         if production {if let (Some(a),Some(j))=(audio.as_ref(),game.as_mut()){
@@ -347,8 +366,17 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
             if let Some(a)=audio.as_ref(){playing=!playing;if let Some(j)=game.as_mut(){j.clear(a,ticks_ns());input.lanes.clear();}a.send(Command::Playing(playing));}
         }
         if let (Some(a),Some(j))=(audio.as_ref(),game.as_mut()){
+            let active=!j.complete||j.restart_pending;
+            // A backend failure may arrive during event dispatch. Check again
+            // before engine advancement and before accepting a new result.
+            if active{if let Err(e)=a.check_health(ticks_ns()){
+                audio_failed=true;result=Err(format!("{e} Play interrupted; check the audio device and retry."));break;
+            }}
             let feedback_active=!production||input.transport.accepts_input();
             j.update(a,ticks_ns(),feedback_active);
+            if active&&j.complete{if let Err(e)=a.check_health(ticks_ns()){
+                j.complete=false;audio_failed=true;result=Err(format!("{e} Play interrupted; check the audio device and retry."));break;
+            }}
             if let (Some(t),Some(store))=(tracker.as_mut(),score_store.as_deref_mut()){t.poll(j,a,input.transport,input.focused&&!input.quit,ticks_ns(),store);}
             // Also clear while the clock is unavailable or awaiting a new epoch.
             if !feedback_active{j.clear_feedback();}
@@ -365,6 +393,12 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
                     }else if entry.is_some(){scores::SaveStatus::Failed("Score database unavailable".into())}else{scores::SaveStatus::Unranked};
                     result_bins=ui::results::timing_bins(j);
                     result_history=entry.map(|(c,_,_)|score_store.as_deref().ok_or_else(||"Score database unavailable".to_string()).and_then(|store|store.top_five(&c.chart_id,audio_rate)));
+                    if let Some(Err(e))=&result_history{toasts.error("Unable to load score history.",e);}
+                    match &status{
+                        scores::SaveStatus::Failed(e)=>toasts.session_error("Score could not be saved.",e),
+                        scores::SaveStatus::Replay{verified:false,..}=>toasts.session_error("Replay verification failed.","Recorded result does not match playback"),
+                        _=>{},
+                    }
                     result_epoch=j.attempt_epoch();
                     saved_result=Some(status);
                 }
@@ -374,6 +408,7 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
         let showing_results=production&&game.as_ref().is_some_and(|j|j.complete&&!j.restart_pending);
         if showing_results!=was_results {
             pacer.reset();metrics.clear_recent();overlay_stats=Default::default();
+            if !showing_results{toasts.hide_active();}
             last_stats=Instant::now();was_results=showing_results;
         }
         let interval=last_frame.map(|t|frame_start.duration_since(t).as_secs_f64()*1000.0).unwrap_or(0.0);
@@ -408,7 +443,7 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
                     input.nav.sync(true,Some(j),input.transport);
                     let actions=if j.complete&&!j.restart_pending {
                         if let Some(art)=result_art.as_mut(){art.poll(ctx);}
-                        ui::results::draw(ctx,entry.map(|(_,_,t)|t).unwrap_or(&fallback_theme),c,j,audio_rate,rating,saved_result.as_ref().unwrap_or(&scores::SaveStatus::Unranked),&result_bins,input.library_session,entry.map(|(c,_,_)|c),result_art.as_ref(),result_history.as_ref(),replay_error.as_deref(),&mut input.nav)
+                        ui::results::draw(ctx,entry.map(|(_,_,t)|t).unwrap_or(&fallback_theme),c,j,audio_rate,rating,saved_result.as_ref().unwrap_or(&scores::SaveStatus::Unranked),&result_bins,input.library_session,entry.map(|(c,_,_)|c),result_art.as_ref(),result_history.as_ref(),&mut input.nav)
                     }else{ui::gameplay::draw(ctx,c,j,&options,audio_rate,rating,sim_seconds,input.transport,input.library_session,overlay_key,entry.map(|(_,_,t)|t).unwrap_or(&fallback_theme),&mut replay_controls,&mut input.nav)};
                     if actions.exit{input.back=input.library_session;input.quit=true;}
                     if actions.view_history{if let Some(scores::SaveStatus::Saved{id,..})=saved_result.as_ref(){open_history=Some(*id);input.back=true;input.quit=true;}}
@@ -421,9 +456,9 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
                                 let record=score_store.as_deref().ok_or("Score database unavailable")?.replay(id,chart_id)?;
                                 record.prepare(&c.chart).and_then(|r|j.set_replay(r))
                             })();
-                            match prepared{Ok(())=>{replay_error=None;input.transport.retry(a,j,ticks_ns());input.lanes.clear();},Err(e)=>replay_error=Some(e)}
+                            match prepared{Ok(())=>{input.transport.retry(a,j,ticks_ns());input.lanes.clear();},Err(e)=>toasts.session_error("Unable to open replay.",&e)}
                         }
-                        if actions.retry{replay_controls.clear_draft();replay_error=None;input.transport.retry(a,j,ticks_ns());input.lanes.clear();}
+                        if actions.retry{replay_controls.clear_draft();input.transport.retry(a,j,ticks_ns());input.lanes.clear();}
                         if actions.toggle{input.transport.toggle(a,j,ticks_ns());input.lanes.clear();}
                         if let Some(target)=actions.seek.filter(|_|input.focused){input.transport.seek(a,j,ticks_ns(),target);input.lanes.clear();}
                         if let Some(speed)=actions.replay_speed{if j.replaying()&&input.focused&&input.transport.can_seek(){
@@ -431,6 +466,7 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
                         }}
                     }
                 }
+                if showing_results&&game.as_ref().is_some_and(|j|j.complete&&!j.restart_pending){toasts.draw(ctx,entry.map(|(_,_,t)|t).unwrap_or(&fallback_theme));}
                 if input.performance && !game.as_ref().is_some_and(|j|j.complete&&!j.restart_pending) {
                     performance::draw(ctx,entry.map(|(_,_,t)|t).unwrap_or(&fallback_theme),&overlay_stats,display,settings.vsync,settings.fps_limit,&renderer,overlay_key,settings.width);
                 }
@@ -567,7 +603,10 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
             pacer.wait(frame_start,settings.fps_limit);
         }else{pacer.reset();}
     }
-    track!();
+    // Do not advance accounting against a stale audio anchor after failure.
+    // An already-open manual attempt is finalized as Interrupted below; no
+    // new attempt or score/replay may be created on this failure path.
+    if !audio_failed{track!();}
     if let (Some(mut t),Some(store))=(tracker.take(),score_store.as_deref_mut()){
         t.end(if result.is_err(){analytics::Outcome::Interrupted}else{analytics::Outcome::Abandoned},store);
     }
@@ -591,6 +630,20 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
         println!("Capture: {} ({} frames, {} lane events)",dir.display(),metrics.captured.len(),metrics.input_events.len());
     }
     result.map(|_|(input.back,game.is_some(),open_history))
+}
+#[cfg(test)]
+mod presentation_tests{
+    use super::*;
+    #[test]fn default_and_cli_overrides(){
+        let o=Options::default();
+        assert_eq!(Args::default().presentation(&o),(false,120));
+        assert_eq!(Args{vsync_on:true,..Args::default()}.presentation(&o),(true,0));
+        assert_eq!(Args{vsync_on:true,fps:Some(144),..Args::default()}.presentation(&o),(true,144));
+        assert_eq!(Args{vsync_off:true,fps:Some(0),..Args::default()}.presentation(&o),(false,0));
+        let saved=Options{vsync:true,fps_limit:0,..Options::default()};
+        assert_eq!(Args::default().presentation(&saved),(true,0));
+        assert_eq!(Args{vsync_off:true,..Args::default()}.presentation(&saved),(false,0));
+    }
 }
 struct StderrLogger;
 impl log::Log for StderrLogger {

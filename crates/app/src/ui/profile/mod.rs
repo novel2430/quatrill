@@ -15,6 +15,7 @@ use quatrill_content::library::ChartEntry;
 use egui_sdl3::egui::{self,Align2,FontId,RichText,Rect,Sense,Stroke,Ui,Vec2,pos2};
 use super::{theme::Theme,icons::Icon,widgets as qw,header,navigation::{controller::*,menu::{self as nm,Menu}}};
 use charts::{heading,note,legend,Bar,bars};
+use super::toast::Toasts;
 const FILTER_HEIGHT:f32=32.0;
 const AVATAR:GroupId=GroupId("profile.avatar");
 const AVATAR_FILES:GroupId=GroupId("profile.avatar-files");
@@ -33,24 +34,41 @@ const PATTERN_COMPARE:GroupId=GroupId("profile.pattern-compare");
 impl Tab{fn label(self)->&'static str{match self{Self::Overview=>"Overview",Self::Activity=>"Activity",Self::Skills=>"Skills",Self::Patterns=>"Patterns",Self::Timing=>"Timing",Self::Progression=>"Progression"}}}
 #[derive(Clone,Copy)]enum Action{Back,Reload,Tab(Tab),Range(Range),Period(Period),Day(i64),Skill(usize),Pattern(usize),PatternMetric(bool,patterns::Metric),PatternCompare(usize),TimingLane(timing::Lane),TimingMetric(timing::Metric),Progression(progression::Control),Avatar(avatar::Control),Recorded(i64)}
 impl Action{fn id(self)->NavId{match self{Self::Back=>NavId::fixed("profile.back"),Self::Reload=>NavId::fixed("profile.reload"),Self::Tab(v)=>NavId::dynamic("profile.tab",[v.label().into()]),Self::Range(v)=>NavId::dynamic("profile.range",[v.label().into()]),Self::Period(v)=>NavId::dynamic("profile.period",[v.label().into()]),Self::Day(d)=>NavId::dynamic("profile.day",[d.to_string().into()]),Self::Skill(k)=>NavId::dynamic("profile.skill",[k.to_string().into()]),Self::Pattern(k)=>NavId::dynamic("profile.pattern",[k.to_string().into()]),Self::PatternMetric(compare,m)=>NavId::dynamic("profile.pattern-metric",[compare.to_string().into(),m.label().into()]),Self::PatternCompare(k)=>NavId::dynamic("profile.pattern-compare",[k.to_string().into()]),Self::TimingLane(v)=>NavId::dynamic("profile.timing-lane",[v.label().into()]),Self::TimingMetric(v)=>NavId::dynamic("profile.timing-metric",[v.label().into()]),Self::Progression(v)=>NavId::dynamic("profile.progression",[format!("{v:?}").into()]),Self::Avatar(v)=>NavId::dynamic("profile.avatar",[format!("{v:?}").into()]),Self::Recorded(id)=>NavId::dynamic("profile.rated-score",[id.to_string().into()])}}}
-#[derive(Default)]pub struct Screen{tab:Tab,range:Range,period:Period,selected_day:Option<i64>,snapshot:Option<Result<Profile,String>>,menu:Menu<Action>,scroll:[f32;6],ratings:Option<Result<Ratings,String>>,skill:usize,pattern_summary:Option<Result<PatternSummary,String>>,patterns:patterns::State,timing_summary:Option<Result<timing::View,String>>,timing:timing::State,progression_view:Option<Result<progression::View,String>>,progression:progression::State,avatar:avatar::State}
+#[derive(Default)]pub struct Screen{tab:Tab,range:Range,period:Period,selected_day:Option<i64>,snapshot:Option<Result<Profile,String>>,menu:Menu<Action>,scroll:[f32;6],ratings:Option<Result<Ratings,String>>,skill:usize,pattern_summary:Option<Result<PatternSummary,String>>,patterns:patterns::State,timing_summary:Option<Result<timing::View,String>>,timing:timing::State,progression_view:Option<Result<progression::View,String>>,progression:progression::State,avatar:avatar::State,stale:[bool;5],explicit_reload:bool}
 pub enum Outcome{Back,Recorded(i64),Reload}
+// Only refresh the visible slot. Keep the last successful value for the same
+// range, never a value belonging to a different range. Failed queries are
+// attempted once per invalidation, not once per frame.
+fn refresh_slot<T>(slot:&mut Option<Result<T,String>>,stale:&mut bool,load:impl FnOnce()->Result<T,String>,name:&str)->bool{
+    if slot.is_some()&&!*stale{return false;}
+    *stale=false;
+    match load(){Ok(value)=>{*slot=Some(Ok(value));false},Err(e)=>{
+        eprintln!("Profile {name}: {e}");
+        if !matches!(slot,Some(Ok(_))){*slot=Some(Err(e));}true
+    }}
+}
 impl Screen{
-    pub fn invalidate(&mut self){self.snapshot=None;self.invalidate_ratings();}
-    pub fn invalidate_ratings(&mut self){self.ratings=None;self.pattern_summary=None;self.timing_summary=None;self.progression_view=None;}
-    pub fn enter(&mut self){self.invalidate();self.avatar.close_picker();self.menu.reset();}
+    pub fn invalidate(&mut self){self.stale=[true;5];}
+    pub fn invalidate_ratings(&mut self){self.stale[1..].fill(true);}
+    fn change_range(&mut self,range:Range){self.range=range;self.selected_day=None;self.snapshot=None;self.ratings=None;self.pattern_summary=None;self.timing_summary=None;self.stale[..4].fill(true);}
+    pub(super) fn avatar_feedback(&mut self,ctx:&egui::Context,toasts:&mut Toasts,visible:bool){
+        if self.avatar.loaded()||(visible&&self.tab==Tab::Overview){self.avatar.poll(ctx);}if let Some(message)=self.avatar.take_success(){toasts.success(message);}if let Some((e,interactive))=self.avatar.take_error(){if interactive{toasts.error("Avatar operation failed.",&e);}else{eprintln!("Profile avatar: {e}");}}
+    }
+    pub fn enter(&mut self){self.explicit_reload=false;self.invalidate();self.avatar.close_picker();self.menu.reset();}
     pub fn begin(&mut self){self.menu.begin();}
     pub fn command(&mut self,c:NavCommand){self.menu.commands.push_back(c);}
     pub fn cancel(&mut self){self.menu.commands.clear();}
     pub fn header(&mut self,ui:&mut Ui,t:&Theme,frame:&NavFrame){self.menu.row(nm::TOOLBAR);let r=header::back(ui,t,true,false);track(&mut self.menu,frame,ui,t,nm::TOOLBAR,Action::Back,&r);header::title(ui,t,"Profile");ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{let r=qw::icon_button(ui,t,Icon::Refresh,"Reload profile",true);track(&mut self.menu,frame,ui,t,nm::TOOLBAR,Action::Reload,&r);});}
     /// PageStack retains the originating Profile frame when opening a score.
-    pub fn draw(&mut self,root:&mut Ui,t:&Theme,store:Option<&Store>,library:&[ChartEntry],frame:&mut NavFrame,rating_running:bool,rating_error:Option<&str>,analytics_running:bool)->Option<Outcome>{
-        if self.snapshot.is_none()&&!matches!(self.tab,Tab::Patterns|Tab::Timing|Tab::Progression){self.snapshot=Some(store.ok_or_else(||"Score database unavailable".to_string()).and_then(|s|s.profile(library,self.range)));}
-        if self.ratings.is_none()&&matches!(self.tab,Tab::Overview|Tab::Skills){self.ratings=Some(store.ok_or_else(||"Score database unavailable".to_string()).and_then(|s|s.ratings(self.range)));}
-        if self.pattern_summary.is_none()&&self.tab==Tab::Patterns{self.pattern_summary=Some(store.ok_or_else(||"Score database unavailable".to_string()).and_then(|s|s.pattern_summary(self.range)));}
-        if self.timing_summary.is_none()&&self.tab==Tab::Timing{self.timing_summary=Some(store.ok_or_else(||"Score database unavailable".to_string()).and_then(|s|s.timing_summary(self.range)).map(timing::View::new));}
-        if self.progression_view.is_none()&&self.tab==Tab::Progression{self.progression_view=Some(store.ok_or_else(||"Score database unavailable".to_string()).and_then(Store::progression).map(progression::View::new));}
-        if self.tab==Tab::Overview{self.avatar.poll(root.ctx());}
+    pub(super) fn draw(&mut self,root:&mut Ui,t:&Theme,store:Option<&Store>,library:&[ChartEntry],frame:&mut NavFrame,rating_running:bool,analytics_running:bool,toasts:&mut Toasts)->Option<Outcome>{
+        let range=self.range;let db=||store.ok_or_else(||"Score database unavailable".to_string());
+        let mut failed=false;
+        if matches!(self.tab,Tab::Overview|Tab::Activity){failed|=refresh_slot(&mut self.snapshot,&mut self.stale[0],||db()?.profile(library,range),"activity");}
+        if matches!(self.tab,Tab::Overview|Tab::Skills){failed|=refresh_slot(&mut self.ratings,&mut self.stale[1],||db()?.ratings(range),"ratings");}
+        if self.tab==Tab::Patterns{failed|=refresh_slot(&mut self.pattern_summary,&mut self.stale[2],||db()?.pattern_summary(range),"patterns");}
+        if self.tab==Tab::Timing{failed|=refresh_slot(&mut self.timing_summary,&mut self.stale[3],||db()?.timing_summary(range).map(timing::View::new),"timing");}
+        if self.tab==Tab::Progression{failed|=refresh_slot(&mut self.progression_view,&mut self.stale[4],||db()?.progression().map(progression::View::new),"progression");}
+        if std::mem::take(&mut self.explicit_reload){if failed{toasts.push("Could not reload profile data.");}else{toasts.success("Profile refreshed.");}}
         let mut opened_score=None;
         let width=root.available_rect_before_wrap().width();
         if width>=540.0{let sidebar=(width*0.22).clamp(132.0,190.0);egui::Panel::left("profile-sidebar").resizable(false).default_size(sidebar).size_range(sidebar..=sidebar).show_separator_line(true).frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(12))).show_inside(root,|ui|{self.tabs(ui,t,frame,true);});}
@@ -69,7 +87,6 @@ impl Screen{
             });
             if tab==Tab::Overview{
                 if !same_row{self.avatar.controls(ui,t,&mut self.menu,frame);}
-                self.avatar.status(ui,t);
             }
             ui.add_space(8.0);ui.separator();ui.add_space(6.0);
             self.menu.scroll.offset=self.scroll[scroll_index];let requested=if self.avatar.picker_open(){None}else{self.menu.result_scroll().requested(ui.available_height().max(1.0))};
@@ -85,12 +102,12 @@ impl Screen{
                 }else if tab==Tab::Progression{
                     opened_score=progression::draw(ui,t,self.progression_view.as_mut(),self.range,&mut self.progression,analytics_running,&mut self.menu,frame);
                 }else{match self.snapshot.as_ref().expect("loaded"){
-                    Err(e)=>{ui.colored_label(t.warning,format!("Profile unavailable: {e}"));note(ui,t,"Use Reload to try again.");},
+                    Err(_)=>{ui.label("—");},
                     Ok(p)=>{note(ui,t,format!("{} – {} · Local dates",data::date_label(p.first),data::date_label(p.today)));if p.total.attempts()==0{note(ui,t,"No plays in this range. Completed scores and new manual attempts will appear here.");}
                         match tab{
                             Tab::Overview=>{let height=(viewport_height-(ui.available_rect_before_wrap().top()-content_top)).max(0.0);overview::draw(ui,t,p,self.ratings.as_ref().and_then(|r|r.as_ref().ok()),rating_running,&self.avatar,height);},
                             Tab::Activity=>activity(ui,t,p,self.period,self.selected_day,&mut self.menu,frame),
-                            Tab::Skills=>skills::draw(ui,t,self.ratings.as_ref(),self.skill,rating_running,rating_error,&mut self.menu,frame),
+                            Tab::Skills=>skills::draw(ui,t,self.ratings.as_ref(),self.skill,rating_running,&mut self.menu,frame),
                             Tab::Patterns|Tab::Timing|Tab::Progression=>unreachable!("handled separately"),
                         }
                     }
@@ -113,8 +130,8 @@ impl Screen{
         }
         match self.menu.finish_ordered(frame,SIDEBAR,None,None,&[nm::TOOLBAR,SIDEBAR,nm::FILTERS,AVATAR,CALENDAR,PATTERNS,PATTERN_DETAIL,PATTERN_COMPARE,TIMING_DISTRIBUTION,TIMING_PHASE,PROGRESSION_PERFORMANCE,PROGRESSION_SKILLS,PROGRESSION_EVOLUTION,PROGRESSION_PATTERN,nm::ACTIONS,nm::LIST]){
             Intent::Back|Intent::Activate(Action::Back)=>{self.avatar.close_picker();return Some(Outcome::Back);},
-            Intent::Activate(Action::Reload)=>{self.invalidate();return Some(Outcome::Reload);},Intent::Activate(Action::Tab(v))=>{self.tab=v;self.avatar.close_picker();},
-            Intent::Activate(Action::Range(v))=>{if v!=self.range{self.range=v;self.selected_day=None;let history=self.progression_view.take();self.invalidate();self.progression_view=history;}},
+            Intent::Activate(Action::Reload)=>{self.invalidate();self.explicit_reload=true;root.ctx().request_repaint();return Some(Outcome::Reload);},Intent::Activate(Action::Tab(v))=>{self.tab=v;self.avatar.close_picker();},
+            Intent::Activate(Action::Range(v))=>{if v!=self.range{self.change_range(v);}},
             Intent::Activate(Action::Period(v))=>self.period=v,Intent::Activate(Action::Day(v))=>self.selected_day=Some(v),Intent::Activate(Action::Skill(k))=>self.skill=k,Intent::Activate(Action::Pattern(k))=>self.patterns.selected=k,Intent::Activate(Action::PatternMetric(compare,m))=>{if compare{self.patterns.compare_metric=m;}else{self.patterns.metric=m;}},Intent::Activate(Action::PatternCompare(k))=>self.patterns.compare[k]=!self.patterns.compare[k],Intent::Activate(Action::TimingLane(v))=>self.timing.lane=v,Intent::Activate(Action::TimingMetric(v))=>self.timing.metric=v,Intent::Activate(Action::Progression(v))=>self.progression.apply(v),Intent::Activate(Action::Avatar(v))=>{self.avatar.apply(v);if self.avatar.picker_open(){self.menu.transition=Some(FocusTransition::Item(Action::Avatar(avatar::Control::Home).id()));root.ctx().request_repaint();}},Intent::Activate(Action::Recorded(id))=>return Some(Outcome::Recorded(id)),_=>{},
         }opened_score.map(Outcome::Recorded)
     }
@@ -316,12 +333,20 @@ fn mix(a:egui::Color32,b:egui::Color32,f:f32)->egui::Color32{let v=|x:u8,y:u8|(x
     #[test]fn pattern_refresh_preserves_selection_and_scroll(){
         let mut s=Screen::default();s.tab=Tab::Patterns;s.range=Range::Days30;s.patterns.selected=7;s.patterns.metric=patterns::Metric::Deviation;s.patterns.compare[0]=false;s.scroll[3]=120.0;
         s.pattern_summary=Some(Ok(PatternSummary::default()));s.invalidate_ratings();
-        assert!(s.pattern_summary.is_none());assert_eq!(s.patterns.selected,7);assert_eq!(s.patterns.metric,patterns::Metric::Deviation);assert!(!s.patterns.compare[0]);assert_eq!(s.scroll[3],120.0);assert!(s.tab==Tab::Patterns&&s.range==Range::Days30);
+        assert!(s.pattern_summary.as_ref().is_some_and(Result::is_ok)&&s.stale[2]);assert_eq!(s.patterns.selected,7);assert_eq!(s.patterns.metric,patterns::Metric::Deviation);assert!(!s.patterns.compare[0]);assert_eq!(s.scroll[3],120.0);assert!(s.tab==Tab::Patterns&&s.range==Range::Days30);
     }
     #[test]fn timing_refresh_preserves_controls(){
         let mut s=Screen::default();s.tab=Tab::Timing;s.range=Range::Days30;s.timing.lane=timing::Lane::Left;s.timing.metric=timing::Metric::Mean;s.scroll[4]=90.0;
         s.timing_summary=Some(Ok(timing::View::new(TimingSummary::default())));s.invalidate_ratings();
-        assert!(s.timing_summary.is_none());assert_eq!(s.timing.lane,timing::Lane::Left);assert_eq!(s.timing.metric,timing::Metric::Mean);assert_eq!(s.scroll[4],90.0);assert!(s.tab==Tab::Timing&&s.range==Range::Days30);
+        assert!(s.timing_summary.as_ref().is_some_and(Result::is_ok)&&s.stale[3]);assert_eq!(s.timing.lane,timing::Lane::Left);assert_eq!(s.timing.metric,timing::Metric::Mean);assert_eq!(s.scroll[4],90.0);assert!(s.tab==Tab::Timing&&s.range==Range::Days30);
     }
-    #[test]fn reload_keeps_tab_range_and_scroll(){let mut s=Screen::default();s.tab=Tab::Activity;s.range=Range::Days90;s.scroll=[15.0,70.0,0.0,0.0,0.0,0.0];s.selected_day=Some(42);s.snapshot=Some(Err("fixture".into()));s.enter();assert!(s.snapshot.is_none());assert!(s.tab==Tab::Activity&&s.range==Range::Days90);assert_eq!(s.scroll,[15.0,70.0,0.0,0.0,0.0,0.0]);assert_eq!(s.selected_day,Some(42));}
+    #[test]fn failed_refresh_preserves_valid_data_and_does_not_retry_each_frame(){
+        let mut slot=Some(Ok(42));let mut stale=true;
+        assert!(refresh_slot(&mut slot,&mut stale,||Err("fixture".into()),"test"));assert_eq!(slot,Some(Ok(42)));assert!(!stale);
+        assert!(!refresh_slot(&mut slot,&mut stale,||panic!("unexpected retry"),"test"));stale=true;
+        assert!(!refresh_slot(&mut slot,&mut stale,||Ok(43),"test"));assert_eq!(slot,Some(Ok(43)));
+        let mut empty:Option<Result<i32,String>>=None;assert!(refresh_slot(&mut empty,&mut stale,||Err("fixture".into()),"test"));assert!(matches!(empty,Some(Err(_))));
+    }
+    #[test]fn changing_range_discards_range_specific_cache(){let mut s=Screen::default();s.pattern_summary=Some(Ok(PatternSummary::default()));s.ratings=Some(Ok(Ratings::default()));s.change_range(Range::Days7);assert!(s.pattern_summary.is_none()&&s.ratings.is_none());assert!(s.stale[..4].iter().all(|v|*v));}
+    #[test]fn reload_keeps_tab_range_and_scroll(){let mut s=Screen::default();s.tab=Tab::Activity;s.range=Range::Days90;s.scroll=[15.0,70.0,0.0,0.0,0.0,0.0];s.selected_day=Some(42);s.snapshot=Some(Err("fixture".into()));s.enter();assert!(s.stale[0]);assert!(s.tab==Tab::Activity&&s.range==Range::Days90);assert_eq!(s.scroll,[15.0,70.0,0.0,0.0,0.0,0.0]);assert_eq!(s.selected_day,Some(42));}
 }

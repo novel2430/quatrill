@@ -13,7 +13,7 @@ mkdir -p "$out"
 # Feature flags can be set by building separately; default is bundled SDL.
 cargo build --release -p quatrill-app
 args=(--fps "$fps" --seconds "$seconds" --capture "$out")
-[[ $mode != no-vsync ]] || args+=(--no-vsync)
+if [[ $mode == no-vsync ]]; then args+=(--no-vsync); else args+=(--vsync); fi
 [[ $mode != idle ]] || args+=(--idle)
 { uname -a; rustc -Vv; cargo -V; printf 'SDL_VIDEODRIVER=%s\n' "$backend"; ldd target/release/quatrill; } > "$out/build-environment.txt"
 if [[ $backend != auto ]]; then export SDL_VIDEO_DRIVER="$backend" SDL_VIDEODRIVER="$backend"; fi

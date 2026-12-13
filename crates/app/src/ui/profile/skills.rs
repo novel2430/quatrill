@@ -8,7 +8,7 @@ pub(super) fn coverage(r:Option<&Ratings>,running:bool,all:bool)->String{
     let scope=if all{"All-time Player Rating (Etterna-style aggregation)"}else{"Peak SSR in selected date range"};
     if let Some(r)=r{let (done,total)=if all{(r.all_rated,r.all_eligible)}else{(r.rated,r.eligible)};
         format!("{scope}\n{done}/{total} eligible scores rated\n{}\nMinaCalc v527 · Quatrill J4 Wife3",if running{"Calculating missing ratings"}else if done==total{"Rating cache up to date"}else{"Some ratings unavailable; original chart or calculation missing"})
-    }else{format!("{scope}\nRating unavailable")}
+    }else{format!("{scope}\n—")}
 }
 pub(super) fn tile(ui:&mut Ui,t:&Theme,label:&str,value:&str,tip:String){
     egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(12)).show(ui,|ui|{
@@ -196,11 +196,11 @@ fn skill_charts(ui:&mut Ui,t:&Theme,r:Option<[f32;8]>){
         centered_chart(ui,BARS_WIDTH*factor,|ui|skill_bars(ui,t,r,factor));
     }
 }
-pub(super) fn draw(ui:&mut Ui,t:&Theme,ratings:Option<&Result<Ratings,String>>,skill:usize,running:bool,error:Option<&str>,menu:&mut Menu<Action>,frame:&NavFrame){
-    let Some(Ok(r))=ratings else{ui.label("Ratings unavailable").on_hover_text(ratings.and_then(|r|r.as_ref().err()).map(String::as_str).unwrap_or("No score database"));return;};
+pub(super) fn draw(ui:&mut Ui,t:&Theme,ratings:Option<&Result<Ratings,String>>,skill:usize,running:bool,menu:&mut Menu<Action>,frame:&NavFrame){
+    let Some(Ok(r))=ratings else{ui.label("—");return;};
     let metrics=[("Player Rating",value(r.player.map(|v|v[0])),coverage(Some(r),running,true)),("Peak SSR",value(r.peak),coverage(Some(r),running,false)),("Rated Charts",r.charts.to_string(),format!("{} / {} eligible scores rated in selected range",r.rated,r.eligible))];
     let n=if ui.available_width()>=560.0{3}else if ui.available_width()>=360.0{2}else{1};for chunk in metrics.chunks(n){ui.columns(n,|cols|{for (col,(label,val,tip)) in cols.iter_mut().zip(chunk){tile(col,t,label,val,tip.clone());}});}
-    if running{ui.horizontal(|ui|{ui.spinner();ui.label("Calculating ratings…");});}else if let Some(error)=error{ui.colored_label(t.warning,"Rating calculation incomplete").on_hover_text(error);}
+    if running{ui.horizontal(|ui|{ui.spinner();ui.label("Calculating ratings…");});}
     skill_charts(ui,t,r.player);
     heading(ui,t,"Top Performances");menu.row(nm::ACTIONS);ui.horizontal_wrapped(|ui|{for (k,name) in SKILLSETS.iter().enumerate(){let res=ui.add(egui::Button::new(*name).selected(skill==k).corner_radius(0));track(menu,frame,ui,t,nm::ACTIONS,Action::Skill(k),&res);}});
     performances(ui,t,&r.top[skill],skill,menu,frame);

@@ -174,7 +174,7 @@ fn pattern_plot(ui:&mut Ui,t:&Theme,v:&PatternView,s:&State){let k=metric_index(
     plot(ui,t,rect,v.span,&[(&v.series[k],t.accent,Style::Line)],unit,true,hover.map(|p|p.day));if let Some(p)=hover{r.on_hover_text(format!("{} · {}\n{}: {}\n{} notes",data::date_label(p.day),s.period.label(),s.metric.label(),fmt(pattern_value(&p.metrics,k),unit),p.metrics.notes()));}
 }
 pub(super) fn draw(ui:&mut Ui,t:&Theme,view:Option<&mut Result<View,String>>,range:Range,s:&mut State,running:bool,menu:&mut Menu<Action>,frame:&NavFrame)->Option<i64>{
-    let v=match view{Some(Ok(v))=>v,Some(Err(e))=>{ui.colored_label(t.warning,"Progression unavailable").on_hover_text(e.as_str());return None;},None=>{ui.label("Progression unavailable");return None;}};v.ensure(range,s);
+    let v=match view{Some(Ok(v))=>v,_=>{ui.label("—");return None;}};v.ensure(range,s);
     tiles(ui,t,v,range);if running{ui.horizontal(|ui|{ui.spinner();ui.label("Calculating analytics…");});}
     rating_plot(ui,t,&v.history,v.range.as_ref().unwrap());ui.add_space(SECTION_GAP);
     let opened=performance(ui,t,&v.history,v.range.as_ref().unwrap(),s,menu,frame);ui.add_space(SECTION_GAP);

@@ -48,8 +48,9 @@ impl Screen {
         let rates=rows.iter().map(|r|r.rate_key).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>();
         Self{id,rows,rate:Some(rate_key(rate)),rates,error,art,scroll:0.0,viewport:1}
     }
+    pub fn error(&self)->Option<&str>{self.error.as_deref()}
     pub fn reload(&mut self,db:Option<&Store>){
-        let rate=self.rate;let art=self.art.take();let mut fresh=Self::new(self.id.clone(),1.0,db,art);fresh.rate=rate;fresh.scroll=self.scroll;fresh.viewport=self.viewport;*self=fresh;
+        let rate=self.rate;let art=self.art.take();let mut fresh=Self::new(self.id.clone(),1.0,db,art);if fresh.error.is_some(){self.error=fresh.error;self.art=fresh.art;return;}fresh.rate=rate;fresh.scroll=self.scroll;fresh.viewport=self.viewport;*self=fresh;
     }
     pub fn draw(&mut self,root:&mut egui::Ui,t:&Theme,available:&HashSet<String>,nav:&mut hn::HistoryMenu,frame:&mut NavFrame)->Option<Action>{
         let mut action=None;
@@ -104,7 +105,6 @@ impl Screen {
                 ui.horizontal_wrapped(header);
                 if texture.is_some()||loading{ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),draw_art);}
             }
-            if let Some(e)=&self.error{ui.colored_label(t.danger,e);}
             ui.add_space(6.0);
             ui.horizontal_wrapped(|ui|{
                 nav.row(nm::FILTERS);

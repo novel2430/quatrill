@@ -19,6 +19,8 @@ pub enum Hud { Standard, Minimal }
 pub const DEFAULT_FIELD_WIDTH: f32 = 0.30;
 pub const DEFAULT_FIELD_OPACITY: f32 = 0.65;
 pub const DEFAULT_BACKGROUND_BRIGHTNESS: f32 = 0.20;
+/// Default gameplay presentation: fixed 120 FPS, independent of VSync.
+pub const DEFAULT_FPS_LIMIT: u32 = 120;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Options {
@@ -35,7 +37,7 @@ impl Default for Options {
         reverse:false, speed:550.0, xmod:false, x_multiplier:2.0, width:DEFAULT_FIELD_WIDTH, opacity:DEFAULT_FIELD_OPACITY,
         visual_intensity:VISUAL_REFERENCE,hit_sound:Sound::Percussive,hit_volume:quatrill_media::DEFAULT_HIT_VOLUME,dynamic_feedback:true,hud_animation:true,
         background_brightness:DEFAULT_BACKGROUND_BRIGHTNESS,background_video:true,
-        music_volume:0.75,offset_ms:0.0,visual_offset_ms:0.0,vsync:true,fps_limit:0,
+        music_volume:0.75,offset_ms:0.0,visual_offset_ms:0.0,vsync:false,fps_limit:DEFAULT_FPS_LIMIT,
         keys:["D","F","J","K"].map(str::to_owned),
         lane_colors:[[112,190,235],[173,151,232],[112,190,235],[231,151,167]],
         beat_colors:[[232,119,119],[117,167,235],[170,214,126],[228,199,111],[188,155,232]],
@@ -426,6 +428,17 @@ mod tests {
     #[test] fn key_validation(){let mut o=Options::default();assert_eq!(o.bindings().unwrap(),[Scancode::D,Scancode::F,Scancode::J,Scancode::K]);o.keys[0]="F".into();assert!(o.bindings().is_err());o.keys[0]="Escape".into();assert!(o.bindings().is_err());o.keys[0]="not a key".into();assert!(o.bindings().is_err());o.normalize();assert_eq!(o.keys,Options::default().keys);}
     #[test] fn old_preferences_default_gameplay(){let p:super::super::model::Preferences=toml::from_str("theme = \"fog\"
 preview = true").unwrap();assert_eq!(p.gameplay,Options::default());}
+    #[test] fn fixed_fps_defaults_preserve_explicit_settings(){
+        let mut o:Options=toml::from_str("").unwrap();
+        assert_eq!((o.vsync,o.fps_limit),(false,120));
+        let r=Settings::default();assert_eq!((r.vsync,r.fps_limit),(false,120));
+        for (vsync,cap) in [(true,0),(false,0),(false,60),(true,144)]{
+            let mut saved:Options=toml::from_str(&format!("vsync = {vsync}\nfps_limit = {cap}\n")).unwrap();
+            saved.normalize();assert_eq!((saved.vsync,saved.fps_limit),(vsync,cap));
+        }
+        o.vsync=true;o.fps_limit=0;o.offset_ms=12.0;o.visual_offset_ms=-7.0;
+        o.reset_gameplay();assert_eq!((o.vsync,o.fps_limit),(false,120));assert_eq!((o.offset_ms,o.visual_offset_ms),(12.0,-7.0));
+    }
     #[test] fn narrower_field_default_preserves_explicit_widths(){
         assert_eq!(Options::default().width,0.30);
         let default:Options=toml::from_str("").unwrap();
@@ -489,7 +502,7 @@ mod r07_settings_tests {
     use super::*;
     #[test]fn r07_defaults_and_roundtrip(){
         let old:Options=toml::from_str("width = 0.30\nopacity = 0.65").unwrap();
-        assert_eq!(old.music_volume,0.75);assert_eq!(old.offset_ms,0.0);assert_eq!(old.visual_offset_ms,0.0);assert!(old.vsync);assert_eq!(old.fps_limit,0);
+        assert_eq!(old.music_volume,0.75);assert_eq!(old.offset_ms,0.0);assert_eq!(old.visual_offset_ms,0.0);assert!(!old.vsync);assert_eq!(old.fps_limit,120);
         let mut o=old;o.music_volume=0.4;o.offset_ms=-17.0;o.visual_offset_ms=12.3;o.vsync=false;o.fps_limit=240;
         assert_eq!(toml::from_str::<Options>(&toml::to_string(&o).unwrap()).unwrap(),o);
         o.offset_ms=f64::NAN;o.music_volume=2.0;o.fps_limit=2000;o.normalize();assert_eq!(o.offset_ms,0.0);assert_eq!(o.music_volume,1.0);assert_eq!(o.fps_limit,1000);

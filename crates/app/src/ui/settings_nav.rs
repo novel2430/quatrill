@@ -1,7 +1,7 @@
 //! Structured settings bridge. Native mouse controls remain usable; keyboard
 //! edits use an explicit draft, committed only by Apply/Enter.
 use super::{icons::Icon, widgets as qw,settings::{Category,SIDEBAR}};
-use super::{navigation::{controller::*,keymap::{Keymap,InputRouter,Route,Stroke,Key},menu::{Menu,TOOLBAR,NOTICE}},theme::Theme};
+use super::{navigation::{controller::*,keymap::{Keymap,InputRouter,Route,Stroke,Key},menu::{Menu,TOOLBAR}},theme::Theme};
 use egui_sdl3::egui;
 use std::time::Instant;
 
@@ -107,7 +107,7 @@ impl SettingsNav{
         }
     }
     fn track(&mut self,frame:&NavFrame,ui:&egui::Ui,t:&Theme,g:GroupId,key:NavId,kind:TargetKind,r:&egui::Response){
-        if self.menu.reveal&&frame.is_active(&key)&&g!=TOOLBAR&&g!=NOTICE{r.scroll_to_me(None);}
+        if self.menu.reveal&&frame.is_active(&key)&&g!=TOOLBAR{r.scroll_to_me(None);}
         self.menu.track(frame,ui,t,g,key.clone(),kind,key,r,false);
     }
     fn activated(&mut self,key:&NavId)->bool{if self.activation.as_ref()==Some(key){self.activation=None;true}else{false}}
@@ -211,7 +211,7 @@ impl SettingsNav{
         if self.native.is_some(){frame.begin_edit(EditKind::Text);self.menu.commands.clear();}else{self.native_origin=None;if matches!(frame.mode(),InputMode::Edit(_)){frame.reset_input();}}
         self.activation=None;self.commit=None;
         let content=self.category.group();
-        let intent=self.menu.finish_ordered(frame,content,None,None,&[TOOLBAR,SIDEBAR,content,NOTICE]);
+        let intent=self.menu.finish_ordered(frame,content,None,None,&[TOOLBAR,SIDEBAR,content]);
         // Sidebar motion follows the category, like the Library pack list.
         // Read the final focus, not only FocusChanged: the last command of a
         // batch can be Activate or a no-op at a boundary.
@@ -333,18 +333,18 @@ mod category_tests{
             let t=super::super::theme::builtins().remove(0);
             let mut n=SettingsNav::default();let f=NavFrame::default();
             let mut o=Options::default();o.music_volume=0.31;o.offset_ms=17.;o.visual_offset_ms=-23.;
-            let before=o.clone();let mut keys=o.keys.clone();let mut notice=String::new();
+            let before=o.clone();let mut keys=o.keys.clone();let mut feedback=None;
             n.begin();n.activation=Some(id("reset-gameplay"));
-            ui.push_id("open",|ui|controls::draw(ui,&t,&mut o,&mut keys,&mut notice,&mut n,&f));
+            ui.push_id("open",|ui|controls::draw(ui,&t,&mut o,&mut keys,&mut feedback,&mut n,&f));
             assert!(n.confirm_gameplay_reset);assert_eq!(o,before);
             n.begin();n.activation=Some(id("cancel-gameplay-reset"));
-            ui.push_id("cancel",|ui|controls::draw(ui,&t,&mut o,&mut keys,&mut notice,&mut n,&f));
+            ui.push_id("cancel",|ui|controls::draw(ui,&t,&mut o,&mut keys,&mut feedback,&mut n,&f));
             assert!(!n.confirm_gameplay_reset);assert_eq!(o,before);
             n.begin();n.activation=Some(id("reset-gameplay"));
-            ui.push_id("reopen",|ui|controls::draw(ui,&t,&mut o,&mut keys,&mut notice,&mut n,&f));
+            ui.push_id("reopen",|ui|controls::draw(ui,&t,&mut o,&mut keys,&mut feedback,&mut n,&f));
             n.begin();n.activation=Some(id("confirm-gameplay-reset"));
-            ui.push_id("confirm",|ui|controls::draw(ui,&t,&mut o,&mut keys,&mut notice,&mut n,&f));
-            assert!(!n.confirm_gameplay_reset);assert_eq!(o.music_volume,Options::default().music_volume);
+            ui.push_id("confirm",|ui|controls::draw(ui,&t,&mut o,&mut keys,&mut feedback,&mut n,&f));
+            assert!(!n.confirm_gameplay_reset);assert!(matches!(feedback,Some(controls::Feedback::Reset)));assert_eq!(o.music_volume,Options::default().music_volume);
             assert_eq!((o.offset_ms,o.visual_offset_ms),(17.,-23.));assert_eq!(keys,o.keys);
         });
     }

@@ -2,12 +2,12 @@
 //! the user explicitly chooses a different present mode.
 use egui_sdl3::{egui,sdl3::keyboard::Scancode};
 use super::components as c;
-use super::super::{gameplay::Options,navigation::controller::NavFrame,settings_nav::{self as n,SettingsNav},theme::Theme};
+use super::super::{gameplay::{Options,DEFAULT_FPS_LIMIT},navigation::controller::NavFrame,settings_nav::{self as n,SettingsNav},theme::Theme};
 #[derive(Clone,Copy,PartialEq,Eq)]
 enum Present { Vsync,Fixed,Unlimited }
 fn set_mode(o:&mut Options,mode:Present){match mode{
     Present::Vsync=>{o.vsync=true;o.fps_limit=0;},
-    Present::Fixed=>{o.vsync=false;if o.fps_limit==0{o.fps_limit=120;}},
+    Present::Fixed=>{o.vsync=false;if o.fps_limit==0{o.fps_limit=DEFAULT_FPS_LIMIT;}},
     Present::Unlimited=>{o.vsync=false;o.fps_limit=0;},
 }}
 pub fn draw(ui:&mut egui::Ui,t:&Theme,o:&mut Options,nav:&mut SettingsNav,frame:&NavFrame){

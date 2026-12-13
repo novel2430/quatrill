@@ -9,12 +9,11 @@ pub const FILTERS:GroupId=GroupId("library.filters");
 pub const PACKS:GroupId=GroupId("library.packs");
 pub const SONGS:GroupId=GroupId("library.songs");
 pub const DETAILS:GroupId=GroupId("library.details");
-pub const NOTICE:GroupId=GroupId("library.notice");
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub enum Action {
     Settings,Scores,Profile,Refresh,Search,Clear,Sort,Limit,Min,Max,Rate,Random,
     Pack(usize),Song(usize),Play,History,Replay,Chart(String),Cmod,Xmod,Speed,
-    Offset,ResetOffset,Autoplay,Favorite,Preview,Dismiss,
+    Offset,ResetOffset,Autoplay,Favorite,Preview,
 }
 impl Action {
     pub fn fixed(&self)->NavId {NavId::fixed(match self {
@@ -23,7 +22,7 @@ impl Action {
         Self::Min=>"lib.min",Self::Max=>"lib.max",Self::Rate=>"lib.rate",Self::Random=>"lib.random",
         Self::Play=>"lib.play",Self::History=>"lib.history",Self::Replay=>"lib.replay",Self::Cmod=>"lib.cmod",
         Self::Xmod=>"lib.xmod",Self::Speed=>"lib.speed",Self::Offset=>"lib.offset",Self::ResetOffset=>"lib.reset-offset",
-        Self::Autoplay=>"lib.autoplay",Self::Favorite=>"lib.favorite",Self::Preview=>"lib.preview",Self::Dismiss=>"lib.dismiss",
+        Self::Autoplay=>"lib.autoplay",Self::Favorite=>"lib.favorite",Self::Preview=>"lib.preview",
         Self::Pack(_)|Self::Song(_)|Self::Chart(_)=>unreachable!("dynamic target requires stable identity"),
     })}
 }
@@ -66,30 +65,30 @@ pub enum Edit {
 }
 #[derive(Default)]
 pub struct UiState {
-    toolbar:NavRows<Action>,filters:NavRows<Action>,details:NavRows<Action>,notice:NavRows<Action>,
+    toolbar:NavRows<Action>,filters:NavRows<Action>,details:NavRows<Action>,
     pub mouse:Option<NavId>,pub reveal:bool,pub edit:Option<Edit>,pub native_focus:Option<egui::Id>,pub release_focus:Option<egui::Id>,
     pub pack_scroll:Option<f32>,pub pack_viewport:usize,pub song_viewport:usize,
     pub suppress_text:Option<String>,pub ime_active:bool,
 }
 impl UiState {
-    pub fn begin_draw(&mut self){self.toolbar.clear();self.filters.clear();self.details.clear();self.notice.clear();self.mouse=None;}
+    pub fn begin_draw(&mut self){self.toolbar.clear();self.filters.clear();self.details.clear();self.mouse=None;}
     pub fn registry<'a>(&self,packs:&'a Packs<'a>,songs:&'a Songs<'a>,p:&Preferences,cursor:usize)->Registry<'a,Action>{
         let mut r=Registry::new(Some(SONGS));
         for (id,v) in [(TOOLBAR,&self.toolbar),(FILTERS,&self.filters)]{r.register(Group{id,default:None,items:GroupItems::Rows(v.clone())});}
         r.register(Group{id:PACKS,default:pack_id(packs.rows,selected_pack(packs.rows,p)),items:GroupItems::Logical(packs)});
         r.register(Group{id:SONGS,default:songs.rows.get(cursor).map(song_id),items:GroupItems::Logical(songs)});
         r.register(Group{id:DETAILS,default:Some(Action::Play.fixed()),items:GroupItems::Rows(self.details.clone())});
-        r.register(Group{id:NOTICE,default:None,items:GroupItems::Rows(self.notice.clone())});r
+        r
     }
     /// Start a logical row independently of egui wrapping and target geometry.
     pub fn start_row(&mut self,group:GroupId){
-        match group{TOOLBAR=>self.toolbar.start_row(),FILTERS=>self.filters.start_row(),DETAILS=>self.details.start_row(),NOTICE=>self.notice.start_row(),_=>{}}
+        match group{TOOLBAR=>self.toolbar.start_row(),FILTERS=>self.filters.start_row(),DETAILS=>self.details.start_row(),_=>{}}
     }
     /// Same response registers focus, paints cursor and reports mouse intent.
     /// Native sliders/text editors keep their usual mouse behavior.
     pub fn track(&mut self,frame:&mut NavFrame,ui:&egui::Ui,t:&Theme,group:GroupId,id:NavId,action:Action,kind:TargetKind,response:&egui::Response){
         let target=widgets::response_target(id.clone(),kind,action,response,response.enabled());
-        match group{TOOLBAR=>self.toolbar.push_front(target),FILTERS=>self.filters.push(target),DETAILS=>self.details.push(target),NOTICE=>self.notice.push(target),_=>{}}
+        match group{TOOLBAR=>self.toolbar.push_front(target),FILTERS=>self.filters.push(target),DETAILS=>self.details.push(target),_=>{}}
         self.row(frame,ui,t,&id,response);
         if group==DETAILS&&self.reveal&&frame.is_active(&id){response.scroll_to_me(None);}
     }

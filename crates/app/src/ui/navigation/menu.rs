@@ -9,7 +9,6 @@ pub const TOOLBAR:GroupId=GroupId("toolbar");
 pub const FILTERS:GroupId=GroupId("filters");
 pub const LIST:GroupId=GroupId("list");
 pub const ACTIONS:GroupId=GroupId("actions");
-pub const NOTICE:GroupId=GroupId("notice");
 
 pub struct Menu<A>{
     groups:Vec<(GroupId,NavRows<A>)>,
@@ -47,7 +46,7 @@ impl<A:Clone> Menu<A>{
     /// Dragging an existing native slider moves focus, not its business action.
     pub fn focus_mouse(&mut self,id:NavId){self.mouse=Some(id);self.clicked=None;}
     pub fn finish(&mut self,frame:&mut NavFrame,default:GroupId,default_item:Option<NavId>,logical:Option<&dyn LogicalProvider<A>>)->Intent<A>{
-        self.finish_ordered(frame,default,default_item,logical,&[TOOLBAR,FILTERS,LIST,ACTIONS,NOTICE])
+        self.finish_ordered(frame,default,default_item,logical,&[TOOLBAR,FILTERS,LIST,ACTIONS])
     }
     pub fn finish_ordered(&mut self,frame:&mut NavFrame,default:GroupId,default_item:Option<NavId>,logical:Option<&dyn LogicalProvider<A>>,order:&[GroupId])->Intent<A>{
         let mut registry=Registry::new(Some(default));

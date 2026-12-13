@@ -5,7 +5,7 @@ use super::theme::Theme;
 use super::{history_nav as hn,navigation::{controller::*,menu as nm}};
 use std::collections::HashSet;
 #[derive(Clone,Debug)]
-pub enum Action { Back, Settings, Dismiss, Reload, Tab(bool), Search, Clear, Rate(Option<i64>), Chart(String,f64), Details(i64), Replay(i64,String,f64), Play(String,f64), GoToSong(String,f64) }
+pub enum Action { Back, Settings, Reload, Tab(bool), Search, Clear, Rate(Option<i64>), Chart(String,f64), Details(i64), Replay(i64,String,f64), Play(String,f64), GoToSong(String,f64) }
 pub fn playable(r:&HistoryRecord,available:&HashSet<String>)->bool{
     available.contains(&r.chart_id) && r.engine_version==crate::scores::ENGINE_VERSION && (0.5..=2.0).contains(&r.rate)
 }
@@ -33,6 +33,7 @@ pub struct Screen {
     songs:View,
     tab:Tab,
     loaded:bool,
+    has_snapshot:bool,
     error:Option<String>,
     pub search_focus:bool,
     pub search_request:bool,pub search_finish:Option<bool>,
@@ -132,24 +133,23 @@ fn row(ui:&mut egui::Ui,t:&Theme,r:&HistoryRecord,best:Option<&HistoryRecord>,at
 }
 impl Screen {
     pub fn invalidate(&mut self){self.loaded=false;}
-    fn reload(&mut self,db:Option<&Store>){
+    fn reload(&mut self,db:Option<&Store>,toasts:&mut super::toast::Toasts){
         self.loaded=true;
         match db.ok_or_else(||"Score database unavailable".to_string()).and_then(Store::history){
-            Ok(snapshot)=>{self.snapshot=snapshot;self.error=None;},
-            Err(e)=>{self.error=Some(e);self.snapshot=HistorySnapshot::default();},
+            Ok(snapshot)=>{self.snapshot=snapshot;self.has_snapshot=true;self.error=None;},
+            Err(e)=>{toasts.error("Unable to load scores.",&e);self.error=Some(e);},
         }
         self.records.visible=filter(&self.snapshot,Tab::Records,&self.records.query);
         self.songs.visible=filter(&self.snapshot,Tab::Songs,&self.songs.query);
     }
-    pub fn draw(&mut self,root:&mut egui::Ui,t:&Theme,db:Option<&Store>,available:&HashSet<String>,nav:&mut hn::HistoryMenu,frame:&mut NavFrame)->Option<Action>{
+    pub fn draw(&mut self,root:&mut egui::Ui,t:&Theme,db:Option<&Store>,available:&HashSet<String>,nav:&mut hn::HistoryMenu,frame:&mut NavFrame,toasts:&mut super::toast::Toasts)->Option<Action>{
         let mut action=None;
-        if !self.loaded{self.reload(db);}
+        if !self.loaded{self.reload(db,toasts);}
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.background).inner_margin(egui::Margin::same(20))).show_inside(root,|ui|{
             ui.horizontal_wrapped(|ui|{
-                theme_metric(ui,t,"TOTAL RECORDS",self.snapshot.records.len());
-                theme_metric(ui,t,"CHARTS PLAYED",self.snapshot.songs.len());
+                theme_metric(ui,t,"TOTAL RECORDS",if self.has_snapshot{self.snapshot.records.len().to_string()}else{"—".into()});
+                theme_metric(ui,t,"CHARTS PLAYED",if self.has_snapshot{self.snapshot.songs.len().to_string()}else{"—".into()});
             });
-            if let Some(e)=&self.error{ui.label(RichText::new(e).color(t.warning));}
             ui.add_space(6.0);
             let tab=self.tab;
             let view=match tab{Tab::Records=>&mut self.records,Tab::Songs=>&mut self.songs};
@@ -165,7 +165,7 @@ impl Screen {
                 else{self.search_focus=edit.has_focus();}
                 let clear=qw::icon_button(ui,t,Icon::Close,"Clear search",true);nav.track(frame,ui,t,nm::FILTERS,NavId::fixed("scores.clear"),TargetKind::Button,Action::Clear,&clear,false);
                 if changed{view.visible=filter(&self.snapshot,tab,&view.query);view.reset_scroll=true;}
-                ui.label(RichText::new(format!("{} shown",view.visible.len())).color(t.muted).size(12.0));
+                ui.label(RichText::new(if self.has_snapshot{format!("{} shown",view.visible.len())}else{"—".into()}).color(t.muted).size(12.0));
             });
             ui.horizontal_wrapped(|ui|{
                 nav.row(nm::FILTERS);
@@ -173,7 +173,7 @@ impl Screen {
                 ui.label(RichText::new(if tab==Tab::Records{"Newest first"}else{"Last played"}).color(t.muted).size(12.0));
             });
             let (header_rect,_)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(1.0),26.0),egui::Sense::hover());
-            if view.visible.is_empty(){header(ui,t,header_rect,columns(body_rect(header_rect,tab),tab),tab);ui.add_space(18.0);ui.label(if self.error.is_some(){"Unable to load scores."}else if view.query.trim().is_empty(){"No saved scores yet."}else{"No matching scores."});return;}
+            if view.visible.is_empty(){header(ui,t,header_rect,columns(body_rect(header_rect,tab),tab),tab);ui.add_space(18.0);ui.label(if self.error.is_some(){"—"}else if view.query.trim().is_empty(){"No saved scores yet."}else{"No matching scores."});return;}
             let mut area=egui::ScrollArea::vertical().id_salt(("scores-rows",tab==Tab::Songs)).auto_shrink([false,false]).content_margin(egui::Margin::ZERO);
             let viewport=ui.available_height().max(1.0);view.viewport=(viewport/58.0).floor().max(1.0) as usize;
             if view.reset_scroll{area=area.vertical_scroll_offset(0.0);view.reset_scroll=false;}
@@ -209,7 +209,7 @@ impl Screen {
         let selected=hn::action(intent);drop(records);
         let changed=selected.is_some();
         match selected{
-            Some(Action::Reload)=>self.reload(db),
+            Some(Action::Reload)=>self.reload(db,toasts),
             Some(Action::Tab(songs))=>{
                 self.tab=if songs{Tab::Songs}else{Tab::Records};
                 let v=if songs{&self.songs}else{&self.records};

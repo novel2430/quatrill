@@ -15,7 +15,7 @@ printf 'simfile=%s\nchart=%s\nrate=%s\nseconds=%s\n' "$simfile" "$chart" "$rate"
 args=(--simfile "$simfile" --chart "$chart" --rate "$rate" --autoplay --seconds "$seconds" --exit-on-complete)
 for mode in vsync fixed60 fixed120 fixed144; do
     case "$mode" in
-        vsync) flags=(--fps 0);;
+        vsync) flags=(--vsync --fps 0);;
         fixed60) flags=(--no-vsync --fps 60);;
         fixed120) flags=(--no-vsync --fps 120);;
         fixed144) flags=(--no-vsync --fps 144);;

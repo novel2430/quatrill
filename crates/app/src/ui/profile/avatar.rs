@@ -10,7 +10,7 @@ struct Entry{path:PathBuf,dir:bool}
 struct Picker{dir:PathBuf,entries:Vec<Entry>}
 #[derive(Default)]pub(super) struct State{
     loaded:bool,texture:Option<egui::TextureHandle>,custom:bool,
-    job:Option<Receiver<Result<Option<Artwork>,String>>>,picker:Option<Picker>,error:Option<String>,
+    job:Option<Receiver<Result<Option<Artwork>,String>>>,picker:Option<Picker>,error:Option<String>,interactive:bool,success:Option<&'static str>,
 }
 fn path()->Result<PathBuf,String>{Ok(crate::scores::path()?.with_file_name("profile-avatar.pam"))}
 fn home()->PathBuf{std::env::var_os("HOME").map(PathBuf::from).filter(|p|p.is_dir()).unwrap_or_else(||PathBuf::from("/"))}
@@ -50,16 +50,19 @@ impl State{
         if self.job.is_some(){return;}self.error=None;let(tx,rx)=mpsc::channel();
         match std::thread::Builder::new().name("quatrill-avatar".into()).spawn(move||{let _=tx.send(work());}){Ok(_)=>self.job=Some(rx),Err(e)=>self.error=Some(error(e))}
     }
+    pub(super) fn loaded(&self)->bool{self.loaded}
+    pub(super) fn take_success(&mut self)->Option<&'static str>{self.success.take()}
+    pub(super) fn take_error(&mut self)->Option<(String,bool)>{self.error.take().map(|e|(e,self.interactive))}
     pub(super) fn poll(&mut self,ctx:&egui::Context){
         if !self.loaded{self.loaded=true;self.custom=path().is_ok_and(|p|p.exists());self.start(||load(&path()?));}
         let result=match self.job.as_ref().map(|r|r.try_recv()){Some(Ok(r))=>r,Some(Err(TryRecvError::Disconnected))=>Err("Avatar worker stopped".into()),_=>return};
-        self.job=None;match result{Ok(art)=>{self.custom=art.is_some();self.texture=art.map(|a|ctx.load_texture("profile-avatar",egui::ColorImage::from_rgba_unmultiplied(a.size,&a.rgba),egui::TextureOptions::LINEAR));self.error=None;},Err(e)=>self.error=Some(e)}
+        self.job=None;match result{Ok(art)=>{if self.interactive{self.success=Some(if art.is_some(){"Avatar updated."}else{"Avatar reset."});}self.custom=art.is_some();self.texture=art.map(|a|ctx.load_texture("profile-avatar",egui::ColorImage::from_rgba_unmultiplied(a.size,&a.rgba),egui::TextureOptions::LINEAR));self.error=None;},Err(e)=>self.error=Some(e)}
     }
     pub(super) fn picker_open(&self)->bool{self.picker.is_some()}
     pub(super) fn close_picker(&mut self){self.picker=None;}
     fn browse(&mut self,dir:PathBuf){match entries(&dir){Ok(p)=>{self.picker=Some(p);self.error=None;},Err(e)=>self.error=Some(e)}}
     pub(super) fn apply(&mut self,c:Control){
-        if self.job.is_some(){return;}
+        if self.job.is_some(){return;}self.interactive=true;
         match c{
             Control::Choose|Control::Home=>self.browse(home()),Control::Cancel=>self.close_picker(),
             Control::Reset=>{self.close_picker();self.start(||reset(&path()?));},
@@ -98,9 +101,6 @@ impl State{
             ui.allocate_ui_with_layout(Vec2::new(width,FILTER_HEIGHT),egui::Layout::right_to_left(egui::Align::Center),|ui|button(ui,menu,Control::Reset,72.0,"Reset",self.job.is_none()&&self.custom,false));
         }
     }
-    pub(super) fn status(&self,ui:&mut Ui,t:&Theme){
-        if !self.picker_open(){if let Some(e)=&self.error{ui.colored_label(t.warning,"Avatar operation failed").on_hover_text(e);}}
-    }
     // An actual modal, independent of the Overview scroll area. Its backdrop
     // blocks pointer interaction with the page while file navigation is active.
     pub(super) fn modal(&self,ctx:&egui::Context,t:&Theme,menu:&mut Menu<Action>,frame:&NavFrame)->bool{
@@ -115,7 +115,6 @@ impl State{
         modal.should_close()
     }
     fn picker(&self,ui:&mut Ui,t:&Theme,menu:&mut Menu<Action>,frame:&NavFrame,height:f32){
-        if let Some(e)=&self.error{ui.colored_label(t.warning,"Avatar operation failed").on_hover_text(e);}
         let Some(p)=&self.picker else{return;};
         heading(ui,t,"Choose Avatar");ui.add(egui::Label::new(p.dir.to_string_lossy().as_ref()).wrap());menu.row(AVATAR_FILES);
         ui.horizontal_wrapped(|ui|for (label,c,enabled) in [("Home",Control::Home,true),("Up",Control::Parent,p.dir.parent().is_some()),("Cancel",Control::Cancel,true)]{

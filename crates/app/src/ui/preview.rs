@@ -230,9 +230,9 @@ impl ResultArt {
         match rx.try_recv(){
             Ok(result)=>{self.job=None;match result{
                 Ok(Some(ArtFrame::Fresh(_,art)))=>{self.texture=Some(ctx.load_texture("result-art",egui::ColorImage::from_rgba_unmultiplied(art.size,&art.rgba),egui::TextureOptions::LINEAR));},
-                Err(e)=>cache::debug(format!("Result artwork: {e}")),_=>{},
+                Err(e)=>eprintln!("Result artwork: {e}"),_=>{},
             }},
-            Err(TryRecvError::Disconnected)=>self.job=None,
+            Err(TryRecvError::Disconnected)=>{self.job=None;eprintln!("Result artwork worker disconnected");},
             Err(TryRecvError::Empty)=>{},
         }
     }
@@ -262,16 +262,16 @@ impl Preview {
     pub fn stop(&mut self){self.select(None,false);}
     pub fn tick(&mut self){
         if let Some(rx)=&self.job{match rx.try_recv(){
-            Ok(d)=>{self.job=None;if self.generation==d.generation{self.settled=self.desired.clone();self.status.clear();match d.art{Ok(v)=>self.pending_art=v,Err(e)=>self.status=format!("Artwork: {e}")};match d.audio{Ok(Some(s))=>match Audio::open(s.looped(),Some(256),1.0,crate::ticks_ns,None){Ok(a)=>{a.send(Command::MusicVolume(0.55));self.audio=Some(a);},Err(e)=>self.status=e},Ok(None)=>{},Err(e)=>self.status=e}}},
-            Err(TryRecvError::Disconnected)=>{self.job=None;self.settled=self.desired.clone();self.status="Preview worker disconnected".into();},Err(TryRecvError::Empty)=>{}
+            Ok(d)=>{self.job=None;if self.generation==d.generation{self.settled=self.desired.clone();self.status.clear();match d.art{Ok(v)=>self.pending_art=v,Err(e)=>eprintln!("Preview artwork: {e}")};match d.audio{Ok(Some(s))=>match Audio::open(s.looped(),Some(256),1.0,crate::ticks_ns,None){Ok(a)=>{a.send(Command::MusicVolume(0.55));self.audio=Some(a);},Err(e)=>{eprintln!("Preview audio: {e}");self.status.clear();}},Ok(None)=>{},Err(e)=>{eprintln!("Preview audio: {e}");self.status.clear();}}}},
+            Err(TryRecvError::Disconnected)=>{self.job=None;self.settled=self.desired.clone();eprintln!("Preview worker disconnected");self.status.clear();},Err(TryRecvError::Empty)=>{}
         }}
-        if let Some(a)=self.audio.as_mut(){match a.poll(crate::ticks_ns()){Ok(s)=>{if s.stream_errors>0{self.audio=None;self.status="Preview audio stream error".into();}},Err(e)=>{self.audio=None;self.status=e;}}}
+        if let Some(a)=self.audio.as_mut(){match a.poll(crate::ticks_ns()){Ok(s)=>{if s.stream_errors>0{self.audio=None;eprintln!("Preview audio stream error");self.status.clear();}},Err(e)=>{self.audio=None;eprintln!("Preview audio: {e}");self.status.clear();}}}
         if self.job.is_none() && self.desired!=self.settled && self.changed.elapsed()>=Duration::from_millis(220){if let Some(key)=self.desired.clone(){
             let (tx,rx)=mpsc::channel();self.status="Loading preview".into();
             let generation=self.generation;let textures=self.textures.keys();let pcm=Arc::clone(&self.pcm);let db_path=self.db_path.clone();
             match std::thread::Builder::new().name("quatrill-preview".into()).spawn(move||{
                 let audio=cached_audio(&key,&pcm);let art=cached_artwork(&key.art,&db_path,&textures);let _=tx.send(Decoded{generation,audio,art});
-            }){Ok(_)=>self.job=Some(rx),Err(e)=>{self.settled=self.desired.clone();self.status=e.to_string();}}
+            }){Ok(_)=>self.job=Some(rx),Err(e)=>{self.settled=self.desired.clone();eprintln!("Preview worker: {e}");self.status.clear();}}
         }}
     }
     pub fn upload(&mut self,ctx:&egui::Context){

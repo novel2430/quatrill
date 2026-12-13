@@ -39,7 +39,7 @@ fn player(ui:&mut egui::Ui,t:&Theme,s:PlayerStats<'_>,status:Option<&SaveStatus>
         SaveStatus::Preview=>{ui.label(RichText::new("DEBUG PREVIEW · NOT SAVED").color(t.warning));},
         SaveStatus::Autoplay=>{ui.label(RichText::new("AUTOPLAY · UNRANKED").color(t.warning));},
         SaveStatus::Unranked=>{ui.label(RichText::new("Unranked · not saved").color(t.muted));},
-        SaveStatus::Failed(e)=>{ui.label(RichText::new(format!("Score not saved: {e}")).color(t.danger));},
+        SaveStatus::Failed(_)=>{ui.label(RichText::new("Not saved").color(t.danger));},
         SaveStatus::Saved{new_best,..}=>{
             ui.label(RichText::new(if *new_best{"NEW PERSONAL BEST"}else{"Score saved"}).color(if *new_best{t.success}else{t.muted}));
         },
@@ -134,11 +134,11 @@ fn song(ui:&mut egui::Ui,t:&Theme,title:&str,artist:&str,difficulty:&str,rate:f6
             history_table(ui,t,rows,current);
             if rows.iter().any(|row|Some(row.id)==current){ui.small(RichText::new(highlight).color(t.accent));}
         },
-        Some(Err(e))=>{ui.label(RichText::new(format!("Scores unavailable: {e}")).color(t.danger));},
+        Some(Err(_))=>{ui.label("—");},
         None=>{ui.label(RichText::new("Local scores unavailable for this session.").color(t.muted));},
     }
 }
-pub fn draw(ctx:&egui::Context,t:&Theme,c:&LoadedChart,j:&Game<'_>,rate:f64,msd:Option<f32>,status:&SaveStatus,bins:&[usize;19],library:bool,entry:Option<&ChartEntry>,art:Option<&ResultArt>,history:Option<&Result<Vec<Ranked>,String>>,replay_error:Option<&str>,nav:&mut super::session_nav::SessionNav)->Actions{
+pub fn draw(ctx:&egui::Context,t:&Theme,c:&LoadedChart,j:&Game<'_>,rate:f64,msd:Option<f32>,status:&SaveStatus,bins:&[usize;19],library:bool,entry:Option<&ChartEntry>,art:Option<&ResultArt>,history:Option<&Result<Vec<Ranked>,String>>,nav:&mut super::session_nav::SessionNav)->Actions{
     use super::{session_nav::Action as SA,navigation::controller::TargetKind};
     let mut actions=Actions::default();nav.begin();
     let mut root=egui::Ui::new(ctx.clone(),egui::Id::new("quatrill-results-root"),egui::UiBuilder::new().layer_id(egui::LayerId::background()).max_rect(ctx.content_rect()));
@@ -163,7 +163,6 @@ pub fn draw(ctx:&egui::Context,t:&Theme,c:&LoadedChart,j:&Game<'_>,rate:f64,msd:
             }
         });
         ui.horizontal_wrapped(|ui|nav.indicator(ui));
-        if let Some(e)=replay_error{ui.colored_label(t.danger,e);}
     });
     let score=&j.engine.score;
     let current=match status{SaveStatus::Saved{id,..}|SaveStatus::Replay{id,..}=>Some(*id),_=>None};

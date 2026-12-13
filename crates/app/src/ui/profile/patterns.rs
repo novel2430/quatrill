@@ -252,9 +252,8 @@ fn specials(ui:&mut Ui,t:&Theme,s:&PatternSummary){
     ui.spacing_mut().item_spacing.y=spacing;
 }
 pub(super) fn draw(ui:&mut Ui,t:&Theme,summary:Option<&Result<PatternSummary,String>>,state:&mut State,running:bool,menu:&mut Menu<Action>,frame:&NavFrame){
-    let Some(Ok(s))=summary else{ui.label("Pattern analysis unavailable").on_hover_text(summary.and_then(|r|r.as_ref().err()).map(String::as_str).unwrap_or("No score database"));return;};
+    let Some(Ok(s))=summary else{ui.label("—");return;};
     if s.pending>0 && running {ui.horizontal(|ui|{ui.spinner();ui.label("Analyzing patterns…").on_hover_text(coverage(s));});}
-    else if s.pending>0 || s.rejected>0 {ui.colored_label(t.warning,"Pattern data incomplete").on_hover_text(coverage(s));}
     let width=ui.available_width();
     if let Some((left,right))=split_width(width,state.split){
         ui.horizontal_top(|ui|{

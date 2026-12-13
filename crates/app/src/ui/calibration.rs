@@ -86,14 +86,14 @@ impl Run {
 }
 
 enum State { Ready, Running(Run), Results(Report) }
-pub struct Screen { state: State, notice: String, mode: Mode, menu:Menu<Action>, stage:u8 }
+pub struct Screen { state: State, feedback: Option<(&'static str,String,bool)>, mode: Mode, menu:Menu<Action>, stage:u8 }
 impl Default for Screen {
-    fn default() -> Self { Self { state: State::Ready, notice: String::new(), mode: Mode::Audio,menu:Menu::default(),stage:0 } }
+    fn default() -> Self { Self { state: State::Ready, feedback: None, mode: Mode::Audio,menu:Menu::default(),stage:0 } }
 }
 #[derive(Clone, Copy)]
-enum Action { Start, Cancel, Retry, Discard, Apply(f64), Select(Mode), Back, Dismiss }
-impl Action{fn id(self)->NavId{NavId::fixed(match self{Self::Start=>"cal.start",Self::Cancel=>"cal.cancel",Self::Retry=>"cal.retry",Self::Discard=>"cal.discard",Self::Apply(_)=>"cal.apply",Self::Select(Mode::Audio)=>"cal.audio",Self::Select(Mode::Visual)=>"cal.visual",Self::Back=>"cal.back",Self::Dismiss=>"cal.dismiss"})}}
-pub enum Outcome{None,Apply(Mode,f64),Back,Dismiss}
+enum Action { Start, Cancel, Retry, Discard, Apply(f64), Select(Mode), Back }
+impl Action{fn id(self)->NavId{NavId::fixed(match self{Self::Start=>"cal.start",Self::Cancel=>"cal.cancel",Self::Retry=>"cal.retry",Self::Discard=>"cal.discard",Self::Apply(_)=>"cal.apply",Self::Select(Mode::Audio)=>"cal.audio",Self::Select(Mode::Visual)=>"cal.visual",Self::Back=>"cal.back"})}}
+pub enum Outcome{None,Apply(Mode,f64),Back}
 const MODE_GROUP:GroupId=GroupId("calibration.mode_selection");
 
 impl Screen {
@@ -105,10 +105,9 @@ impl Screen {
         self.menu.begin();
     }
     pub fn toolbar(&mut self,frame:&NavFrame,ui:&egui::Ui,t:&Theme,r:&egui::Response)->bool{if self.running(){return r.clicked();}self.menu.track(frame,ui,t,nm::TOOLBAR,Action::Back.id(),TargetKind::Button,Action::Back,r,false);false}
-    pub fn notice(&mut self,frame:&NavFrame,ui:&egui::Ui,t:&Theme,r:&egui::Response)->bool{if self.running(){return r.clicked();}self.menu.track(frame,ui,t,nm::NOTICE,Action::Dismiss.id(),TargetKind::Button,Action::Dismiss,r,false);false}
     pub fn running(&self) -> bool { matches!(self.state, State::Running(_)) }
     pub fn reset(&mut self) { *self = Self::default(); } // drops stream synchronously
-    fn ready(&mut self) { self.state = State::Ready; self.notice.clear(); }
+    fn ready(&mut self) { self.state = State::Ready; }
     pub fn visual_running(&self) -> bool { matches!(&self.state, State::Running(run) if run.mode == Mode::Visual) }
     /// Same native render path and late audio-clock sample as real gameplay.
     /// No engine or feedback: notes cross the receptor without score effects.
@@ -125,10 +124,11 @@ impl Screen {
         } else { Ok(()) };
         if let Err(e) = result { self.fail(format!("Visual calibration renderer: {e}")); }
     }
-    pub fn fail(&mut self, message: String) { self.state = State::Ready; self.notice = message; }
+    pub fn fail(&mut self, message: String) { self.state = State::Ready; self.feedback=Some(("Calibration interrupted.",message,false)); }
+    pub(super) fn feedback(&mut self,toasts:&mut super::toast::Toasts){if let Some((message,detail,warning))=self.feedback.take(){if warning{toasts.warn_detail(message,&detail);}else{toasts.error(message,&detail);}}}
     fn start(&mut self, options: &Options) {
         self.ready();
-        match Run::new(options, self.mode) { Ok(run) => self.state = State::Running(run), Err(e) => self.fail(e) }
+        match Run::new(options, self.mode) { Ok(run) => self.state = State::Running(run), Err(e) => {self.fail(e);if let Some((message,_,_))=&mut self.feedback{*message="Unable to start calibration.";}} }
     }
     pub fn tick(&mut self) {
         if let State::Running(run) = &mut self.state {
@@ -145,7 +145,7 @@ impl Screen {
         if !self.running() { return false; }
         match event {
             Event::Window { win_event: WindowEvent::FocusLost | WindowEvent::Minimized, .. } => {
-                self.fail("Test canceled because the window lost focus.".into()); false
+                self.ready();self.feedback=Some(("Calibration canceled.","Window lost focus".into(),true)); false
             }
             Event::KeyDown { scancode: Some(Scancode::Escape), repeat: false, .. } => { self.ready(); true }
             Event::KeyDown { scancode: Some(k), timestamp, repeat, .. } => {
@@ -200,10 +200,6 @@ impl Screen {
                 let measured = ui.vertical_centered(|ui| {
                     ui.allocate_ui_with_layout(egui::vec2(width, 0.0), egui::Layout::top_down(egui::Align::Center), |ui| {
                         ui.set_width(width);
-                        if !self.notice.is_empty() {
-                            ui.label(RichText::new(&self.notice).size(18.0).color(t.warning));
-                            ui.add_space(12.0);
-                        }
                         match &self.state {
                             State::Ready => {
                                 // No repeated Calibration/AUDIO heading. Compact mode selector.
@@ -319,7 +315,7 @@ impl Screen {
             });
         });
         if !self.running(){let default=match &self.state{State::Results(r) if r.suggestion_ms.is_some()=>Action::Apply(0.),State::Results(_)=>Action::Retry,_=>Action::Start};
-            let intent=self.menu.finish_ordered(frame,nm::ACTIONS,Some(default.id()),None,&[nm::TOOLBAR,MODE_GROUP,nm::ACTIONS,nm::NOTICE]);
+            let intent=self.menu.finish_ordered(frame,nm::ACTIONS,Some(default.id()),None,&[nm::TOOLBAR,MODE_GROUP,nm::ACTIONS]);
             action=match intent{Intent::Activate(a)=>Some(a),Intent::Back=>Some(Action::Back),_=>action};if self.menu.reveal{root.ctx().request_repaint();}
         }
         match action {
@@ -327,7 +323,7 @@ impl Screen {
             Some(Action::Cancel | Action::Discard) => self.ready(),
             Some(Action::Select(mode)) => { self.ready(); self.mode = mode;self.menu.transition=Some(FocusTransition::Item(Action::Start.id())); },
             Some(Action::Apply(value)) => { let mode = self.mode; self.ready(); return Outcome::Apply(mode,value); }
-            Some(Action::Back)=>return Outcome::Back,Some(Action::Dismiss)=>return Outcome::Dismiss,
+            Some(Action::Back)=>return Outcome::Back,
             None => {},
         }
         Outcome::None

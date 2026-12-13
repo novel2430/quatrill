@@ -82,7 +82,7 @@ pub struct Screen {
     charts:Vec<ChartEntry>,hay:Vec<String>,rows:Vec<SongRow>,packs:Vec<(PathBuf,String)>,
     filter:Filter,selected:Option<usize>,cursor:usize,scroll_to:bool,song_scroll_offset:Option<f32>,correction_key:Option<(usize,Result<String,String>)>,offset_focus:bool,search_focus:bool,search_request:bool,dirty:bool,
     themes:Vec<Theme>,theme_idx:usize,theme_dirty:bool,theme_dir:PathBuf,
-    refresh:Option<Receiver<ScanEvent>>,status:String,notice:String,preview:Preview,
+    refresh:Option<Receiver<ScanEvent>>,status:String,refresh_manual:bool,refresh_partial:bool,refresh_saved:bool,pub(crate) toasts:super::toast::Toasts,preview:Preview,
     fonts_installed:bool,pages:PageStack,nav_router:InputRouter,nav_ui:ln::UiState,history_nav:HistoryMenu,settings_nav:super::settings_nav::SettingsNav,help:bool,nav_actions:Vec<A>,calibration:super::calibration::Screen,score_page:super::scores::Screen,profile_page:super::profile::Screen,rating_worker:crate::analytics::rating::Worker,history_pages:Vec<super::chart_history::Screen>,recorded_pages:Vec<RecordedPage>,available:HashSet<String>,history_launch:Option<(String,f64,Option<i64>)>,key_draft:[String;4],autoplay:bool,launch:bool,quit:bool,
 }
 impl Screen {
@@ -94,27 +94,37 @@ impl Screen {
         let media_db=db.with_extension("media.db");
         let score_result=crate::scores::path().and_then(|p|crate::scores::Store::open(&p));
         let (scores,score_notice)=match score_result{Ok(db)=>(Some(db),String::new()),Err(e)=>(None,format!("Scores: {e}"))};
-        let mut s=Self{scores,pb_key:None,pb_label:String::new(),pb_count:0,pb_replays:Vec::new(),replay_id:None,db,pref_path,prefs,roots:vec![],root_input:String::new(),charts:vec![],hay:vec![],rows:vec![],packs:vec![],filter:Filter::default(),selected:None,cursor:0,scroll_to:true,song_scroll_offset:None,correction_key:None,offset_focus:false,search_focus:false,search_request:false,dirty:true,themes,theme_idx,theme_dirty:true,theme_dir,refresh:None,status:String::new(),notice:[notice,score_notice,errors.join("; ")].into_iter().filter(|x|!x.is_empty()).collect::<Vec<_>>().join("; "),preview:Preview::new(media_db),fonts_installed:false,pages:PageStack::default(),nav_router:InputRouter::default(),nav_ui:ln::UiState::default(),history_nav:HistoryMenu::default(),settings_nav:Default::default(),help:false,nav_actions:Vec::new(),calibration:super::calibration::Screen::default(),score_page:super::scores::Screen::default(),profile_page:Default::default(),rating_worker:Default::default(),history_pages:vec![],recorded_pages:vec![],available:HashSet::new(),history_launch:None,key_draft,autoplay:false,launch:false,quit:false};
-        if s.db.exists(){if let Err(e)=s.reload(){s.notice=e;}}
+        let mut s=Self{scores,pb_key:None,pb_label:String::new(),pb_count:0,pb_replays:Vec::new(),replay_id:None,db,pref_path,prefs,roots:vec![],root_input:String::new(),charts:vec![],hay:vec![],rows:vec![],packs:vec![],filter:Filter::default(),selected:None,cursor:0,scroll_to:true,song_scroll_offset:None,correction_key:None,offset_focus:false,search_focus:false,search_request:false,dirty:true,themes,theme_idx,theme_dirty:true,theme_dir,refresh:None,status:String::new(),refresh_manual:false,refresh_partial:false,refresh_saved:false,toasts:Default::default(),preview:Preview::new(media_db),fonts_installed:false,pages:PageStack::default(),nav_router:InputRouter::default(),nav_ui:ln::UiState::default(),history_nav:HistoryMenu::default(),settings_nav:Default::default(),help:false,nav_actions:Vec::new(),calibration:super::calibration::Screen::default(),score_page:super::scores::Screen::default(),profile_page:Default::default(),rating_worker:Default::default(),history_pages:vec![],recorded_pages:vec![],available:HashSet::new(),history_launch:None,key_draft,autoplay:false,launch:false,quit:false};
+        if !notice.is_empty(){s.toasts.error("Unable to load preferences.",&notice);}
+        if !errors.is_empty(){s.toasts.warn_detail("Some themes could not be loaded.",&errors.join("; "));}
+        if !score_notice.is_empty(){s.toasts.error("Unable to open local scores.",&score_notice);}
+        if s.db.exists(){if let Err(e)=s.reload(){s.toasts.error("Unable to load library.",&e);}}
         if !explicit.is_empty(){s.roots=explicit;}else if let Some(roots)=s.prefs.songs_dirs.clone(){s.roots=roots;}else if s.roots.is_empty(){if let Some(h)=std::env::var_os("HOME").map(PathBuf::from){s.roots=[h.join(".local/share/etterna/Songs"),h.join("Games/etterna/Songs")].into_iter().filter(|p|p.is_dir()).collect();}}
         s.refresh_recent();
-        if !s.roots.is_empty(){s.start_refresh();}else{s.pages.push(Page::Settings);s.status="Add a Songs directory to begin".into();}
+        if !s.roots.is_empty(){s.start_refresh(false);}else{s.pages.push(Page::Settings);s.status="Add a Songs directory to begin".into();}
         Ok(s)
     }
     pub fn theme(&self)->&Theme{&self.themes[self.theme_idx]}
-    pub fn resume(&mut self){self.nav_router.reset();self.history_nav.reset();self.history_nav.reveal=true;self.nav_ui.edit=None;self.nav_ui.suppress_text=None;self.nav_ui.ime_active=false;self.pages.nav().reset_input();self.correction_key=None;self.offset_focus=false;self.score_page.invalidate();self.profile_page.invalidate();for p in &mut self.history_pages{p.reload(self.scores.as_ref());}if let Some(db)=&self.scores{for p in &mut self.recorded_pages{let r=&p.score.record;p.history=db.top_five_version(&r.chart_id,r.rate,&r.engine_version);}}self.pb_key=None;self.refresh_recent();self.theme_dirty=true;self.search_focus=false;self.search_request=false;self.preview.stop();}
-    pub fn error(&mut self,e:String){self.notice=e;}
-    fn refresh_recent(&mut self){if let Some(db)=&self.scores{match db.recent(){Ok(ids)=>{self.prefs.recent=ids;self.dirty=true;},Err(e)=>self.notice=format!("Recent scores: {e}")}}}
-    fn save(&mut self){if let Err(e)=self.prefs.save(&self.pref_path){self.notice=format!("Save preferences: {e}");}}
+    pub fn resume(&mut self){self.nav_router.reset();self.history_nav.reset();self.history_nav.reveal=true;self.nav_ui.edit=None;self.nav_ui.suppress_text=None;self.nav_ui.ime_active=false;self.pages.nav().reset_input();self.correction_key=None;self.offset_focus=false;self.score_page.invalidate();self.profile_page.invalidate();for p in &mut self.history_pages{p.reload(self.scores.as_ref());if let Some(e)=p.error(){self.toasts.error("Unable to load chart history.",e);}}if let Some(db)=&self.scores{for p in &mut self.recorded_pages{let r=&p.score.record;match db.top_five_version(&r.chart_id,r.rate,&r.engine_version){Ok(history)=>p.history=Ok(history),Err(e)=>{self.toasts.error("Unable to load score history.",&e);if p.history.is_err(){p.history=Err(e);}}}}}self.pb_key=None;self.refresh_recent();self.theme_dirty=true;self.search_focus=false;self.search_request=false;self.preview.stop();}
+    pub fn error(&mut self,message:&'static str,e:String){self.toasts.session_error(message,&e);}
+    fn refresh_recent(&mut self){if let Some(db)=&self.scores{match db.recent(){Ok(ids)=>{self.prefs.recent=ids;self.dirty=true;},Err(e)=>eprintln!("Recent scores: {e}")}}}
+    fn save(&mut self)->bool{match self.prefs.save(&self.pref_path){Ok(())=>true,Err(e)=>{self.toasts.error("Unable to save preferences.",&e);false}}}
     fn reload(&mut self)->Result<(),String>{let db=Library::open_reader(&self.db)?;self.roots=db.roots()?;self.charts=db.charts()?;self.profile_page.invalidate();self.rating_worker.request();self.available=self.charts.iter().filter(|c|Self::can_play(c)).map(|c|c.chart_id.clone()).collect();self.hay=model::haystacks(&self.charts);self.packs=self.charts.iter().map(|c|(c.root.clone(),c.pack.clone())).collect::<std::collections::BTreeSet<_>>().into_iter().collect();self.selected=None;self.correction_key=None;self.offset_focus=false;self.dirty=true;Ok(())}
-    fn start_refresh(&mut self){if self.refresh.is_some(){return;}if self.roots.is_empty(){self.notice="At least one Songs directory is required".into();return;}match library::refresh_background(self.db.clone(),self.roots.clone()){Ok(rx)=>{self.prefs.songs_dirs=Some(self.roots.clone());self.save();self.refresh=Some(rx);self.status="Scanning library…".into();},Err(e)=>self.notice=e}}
+    fn start_refresh(&mut self,manual:bool){
+        if self.refresh.is_some(){return;}
+        if self.roots.is_empty(){self.toasts.warning("Add a Songs directory first.");return;}
+        match library::refresh_background(self.db.clone(),self.roots.clone()){
+            Ok(rx)=>{self.prefs.songs_dirs=Some(self.roots.clone());self.refresh_saved=self.save();self.refresh=Some(rx);self.refresh_manual=manual;self.refresh_partial=false;self.status="Scanning library…".into();},
+            Err(e)=>self.toasts.error("Unable to refresh library.",&e),
+        }
+    }
     fn poll_refresh(&mut self){let mut finished=false;let mut reload=false;if let Some(rx)=&self.refresh{loop{match rx.try_recv(){
         Ok(ScanEvent::RootStarted(p))=>self.status=format!("Scanning {}",p.display()),
         Ok(ScanEvent::File{done,total,..})=>self.status=format!("Scanning {done}/{total} files"),
-        Ok(ScanEvent::RootFailed{path,message})=>self.notice=format!("{}: {message}",path.display()),
-        Ok(ScanEvent::Finished(r))=>{finished=true;match r{Ok(r)=>{reload=true;self.status=format!("Scan: {} files · {} compiled · {} reused · {} diagnostics",r.files_seen,r.charts_compiled,r.files_reused,r.diagnostics_new);},Err(e)=>self.notice=e}break;},
-        Err(TryRecvError::Disconnected)=>{finished=true;self.notice="Scan worker disconnected".into();break;},Err(TryRecvError::Empty)=>break,
-    }}}if finished{self.refresh=None;}if reload{self.preview.stop();if let Err(e)=self.reload(){self.notice=e;}}}
+        Ok(ScanEvent::RootFailed{path,message})=>{eprintln!("Songs root {}: {message}",path.display());if !self.refresh_partial{self.toasts.warning("Some Songs directories are unavailable.");}self.refresh_partial=true;},
+        Ok(ScanEvent::Finished(r))=>{finished=true;match r{Ok(r)=>{reload=true;eprintln!("Scan: {} files · {} compiled · {} reused · {} diagnostics",r.files_seen,r.charts_compiled,r.files_reused,r.diagnostics_new);},Err(e)=>self.toasts.error("Unable to refresh library.",&e)}break;},
+        Err(TryRecvError::Disconnected)=>{finished=true;self.toasts.error("Unable to refresh library.","Scan worker disconnected");break;},Err(TryRecvError::Empty)=>break,
+    }}}if finished{self.refresh=None;self.status.clear();}if reload{self.preview.stop();match self.reload(){Ok(())=>{if self.refresh_manual&&!self.refresh_partial&&self.refresh_saved{self.toasts.success("Library refreshed.");}},Err(e)=>self.toasts.error("Unable to load refreshed library.",&e)}}}
     fn rebuild(&mut self){if !self.dirty{return;}self.dirty=false;let old=self.selected;let old_id=self.prefs.selected.clone();self.rows=model::query(&self.charts,&self.hay,&self.filter,&self.prefs);
         let found=self.rows.iter().enumerate().find_map(|(r,row)|row.charts.iter().copied().find(|i|Some(*i)==old).map(|i|(r,i))).or_else(||self.rows.iter().enumerate().find_map(|(r,row)|row.charts.iter().copied().find(|i|old_id.as_ref()==Some(&self.charts[*i].chart_id)).map(|i|(r,i))));
         let (cursor,selected)=found.map(|(r,i)|(r,Some(i))).unwrap_or_else(||(0,self.rows.first().and_then(|r|r.charts.first().copied())));self.cursor=cursor;self.selected=selected;self.scroll_to=true;
@@ -145,7 +155,7 @@ impl Screen {
     fn open_history(&mut self,id:String,rate:f64){
         if self.pages.current()==Page::ChartHistory{return;}
         let art=self.charts.iter().find(|c|c.chart_id==id&&c.root_available).map(|c|self.preview.result_art(c));
-        let page=super::chart_history::Screen::new(id,rate,self.scores.as_ref(),art);
+        let page=super::chart_history::Screen::new(id,rate,self.scores.as_ref(),art);if let Some(e)=page.error(){self.toasts.error("Unable to load chart history.",e);return;}
         self.history_pages.push(page);self.open_page(Page::ChartHistory);
     }
     fn open_recorded(&mut self,id:i64){
@@ -155,9 +165,10 @@ impl Screen {
             Ok(score)=>{
                 let r=&score.record;
                 let history=self.scores.as_ref().expect("record loaded").top_five_version(&r.chart_id,r.rate,&r.engine_version);
+                if let Err(e)=&history{self.toasts.error("Unable to load score history.",e);}
                 let art=self.charts.iter().find(|c|c.chart_id==r.chart_id&&c.root_available).map(|c|self.preview.result_art(c));
                 self.recorded_pages.push(RecordedPage{score,history,art});self.open_page(Page::RecordedResults);
-            },Err(e)=>self.notice=e,
+            },Err(e)=>self.toasts.error("Unable to open recorded results.",&e),
         }
     }
     // Session has released audio/video; represent the live saved result as its
@@ -167,13 +178,13 @@ impl Screen {
         match result{Ok(s)=>{
             if self.pages.current()!=Page::RecordedResults&&self.pages.current()!=Page::ChartHistory{self.open_recorded(id);}
             if self.pages.current()!=Page::ChartHistory{self.open_history(s.record.chart_id,s.record.rate);}
-            else if let Some(page)=self.history_pages.last_mut(){page.reload(self.scores.as_ref());}
-        },Err(e)=>self.notice=e}
+            else if let Some(page)=self.history_pages.last_mut(){page.reload(self.scores.as_ref());if let Some(e)=page.error(){self.toasts.error("Unable to load chart history.",e);}}
+        },Err(e)=>self.toasts.error("Unable to open recorded results.",&e)}
     }
     fn score_action(&mut self,action:super::scores::Action){
         use super::scores::Action;
         match action{
-            Action::Back=>self.back_page(),Action::Settings=>self.open_page(Page::Settings),Action::Dismiss=>self.notice.clear(),
+            Action::Back=>self.back_page(),Action::Settings=>self.open_page(Page::Settings),
             Action::Reload|Action::Tab(_)|Action::Search|Action::Clear|Action::Rate(_)=>{},
             Action::Chart(id,rate)=>self.open_history(id,rate),
             Action::Details(id)=>self.open_recorded(id),
@@ -183,7 +194,7 @@ impl Screen {
                 if let Some(i)=self.charts.iter().position(|c|c.chart_id==chart){
                     self.nav_router.reset();self.pages.reset();self.history_pages.clear();self.recorded_pages.clear();
                     self.filter=Filter{rate:(rate as f32).clamp(0.7,2.0),..Filter::default()};self.scope("",String::new(),None);self.select_chart(i);self.rebuild();if let Some(r)=self.rows.get(self.cursor){let id=ln::song_id(r);self.focus_item(id);self.nav_ui.reveal=true;}self.save();
-                }else{self.notice="Chart is no longer in the Library".into();}
+                }else{self.toasts.warning("Chart is no longer available.");}
             },
         }
     }
@@ -240,7 +251,7 @@ impl Screen {
             Edit::Search=>{self.search_focus=false;self.search_request=false;self.rebuild();if commit&&explicit{if self.rows.is_empty(){transition=FocusTransition::Item(A::Search.fixed());}else{self.select_row(0,true);transition=FocusTransition::Item(ln::song_id(&self.rows[0]));}}},
             Edit::Slider{action,old,other}=>{if !commit{self.set_slider(&action,old,Some(other));}else if action==A::Speed{self.save();}},
             Edit::Sort{old,draft}=>{self.filter.sort=if commit{draft}else{old};self.dirty=true;self.rebuild();},
-            Edit::Number{key,old,draft,request}=>{let _=request;self.offset_focus=false;if commit{match draft.trim().parse::<f64>().ok().filter(|n|n.is_finite()){Some(n)=>{self.prefs.set_song_correction(key,n);self.save();},None=>{self.notice="Enter a valid number in milliseconds".into();}}}else{self.prefs.set_song_correction(key,old);}},
+            Edit::Number{key,old,draft,request}=>{let _=request;self.offset_focus=false;if commit{match draft.trim().parse::<f64>().ok().filter(|n|n.is_finite()){Some(n)=>{self.prefs.set_song_correction(key,n);self.save();},None=>{self.toasts.warning("Enter a valid offset value.");}}}else{self.prefs.set_song_correction(key,old);}},
         }
         if let Some(id)=self.nav_ui.native_focus.take(){self.nav_ui.release_focus=Some(id);}self.nav_ui.ime_active=false;self.nav_router.reset();
         self.with_nav(|f,r|{
@@ -253,12 +264,12 @@ impl Screen {
     fn activate(&mut self,a:A)->ActionOutcome<PageTransition<Page,()>>{
         let mut focus=FocusTransition::Stay;let mut page=PageTransition::Stay;
         match a{
-            A::Settings=>page=PageTransition::Push(Page::Settings),A::Scores=>page=PageTransition::Push(Page::Scores),A::Profile=>page=PageTransition::Push(Page::Profile),A::Refresh=>self.start_refresh(),
+            A::Settings=>page=PageTransition::Push(Page::Settings),A::Scores=>page=PageTransition::Push(Page::Scores),A::Profile=>page=PageTransition::Push(Page::Profile),A::Refresh=>self.start_refresh(true),
             A::Search=>self.begin_edit(EditKind::Search,A::Search),A::Clear=>{self.filter.text.clear();self.dirty=true;},A::Sort=>self.begin_edit(EditKind::Popup,A::Sort),
             A::Limit=>{self.filter.limit=!self.filter.limit;self.dirty=true;},A::Random=>{self.random();if let Some(r)=self.rows.get(self.cursor){focus=FocusTransition::Item(ln::song_id(r));}},
             A::Pack(row)=>{self.choose_pack(row);if let Some(r)=self.rows.get(self.cursor){focus=FocusTransition::Item(ln::song_id(r));}},
             A::Song(row)=>{if row!=self.cursor{self.select_row(row,true);}if self.selected.is_some(){focus=if self.selected.is_some_and(|i|Self::can_play(&self.charts[i])){FocusTransition::Item(A::Play.fixed())}else{FocusTransition::Group(ln::DETAILS)};}},
-            A::Play=>{if self.selected.is_some_and(|i|Self::can_play(&self.charts[i])){self.launch=true;}else{self.notice="Song audio unavailable".into();}},
+            A::Play=>{if self.selected.is_some_and(|i|Self::can_play(&self.charts[i])){self.launch=true;}else{self.toasts.push("Song audio unavailable.");}},
             A::History=>{if self.current_pb()&&self.pb_count>0{if let Some(i)=self.selected{self.open_history(self.charts[i].chart_id.clone(),f64::from(self.filter.rate));}}},
             A::Replay=>{if self.current_pb()&&self.selected.is_some_and(|i|Self::can_play(&self.charts[i])){if let Some(row)=self.pb_replays.first(){self.replay_id=Some(row.id);self.launch=true;}}},
             A::Chart(id)=>{
@@ -268,7 +279,7 @@ impl Screen {
             },
             A::Cmod=>self.prefs.gameplay.xmod=false,A::Xmod=>self.prefs.gameplay.xmod=true,
             A::ResetOffset=>{if let Some((idx,Ok(key)))=&self.correction_key{if Some(*idx)==self.selected{self.prefs.set_song_correction(key.clone(),0.0);self.save();}}},
-            A::Autoplay=>self.autoplay=!self.autoplay,A::Favorite=>self.favorite(),A::Preview=>{self.prefs.preview=!self.prefs.preview;self.save();},A::Dismiss=>self.notice.clear(),
+            A::Autoplay=>self.autoplay=!self.autoplay,A::Favorite=>self.favorite(),A::Preview=>{self.prefs.preview=!self.prefs.preview;self.save();},
             A::Min|A::Max|A::Rate|A::Speed=>self.begin_edit(EditKind::Adjustment,a),A::Offset=>self.begin_edit(EditKind::Number,A::Offset),
         }
         self.rebuild();ActionOutcome{page,focus}
@@ -423,7 +434,7 @@ impl Screen {
     }
     fn settings(&mut self,root:&mut egui::Ui,t:&Theme){
         use super::settings::{self,Category};
-        let mut calibrate=false;let mut save=false;
+        let mut calibrate=false;let mut save=false;let mut feedback=None;let mut themes_reloaded=false;
         let category=self.settings_nav.category();
         settings::sidebar(root,t,&mut self.settings_nav,self.pages.nav());
         let old=self.prefs.gameplay.clone();
@@ -431,17 +442,17 @@ impl Screen {
             Category::Appearance=>{
             let (chosen,reload)=settings::appearance::draw(ui,t,&self.themes,self.theme_idx,&self.theme_dir,&mut self.settings_nav,self.pages.nav());
             if let Some(i)=chosen{self.theme_idx=i;self.theme_dirty=true;}
-            if reload{let (themes,errors)=theme::registry(&self.theme_dir);self.themes=themes;self.theme_idx=self.themes.iter().position(|t|t.id==self.prefs.theme).unwrap_or(0);self.theme_dirty=true;self.notice=errors.join("; ");}
+            if reload{let (themes,errors)=theme::registry(&self.theme_dir);self.themes=themes;self.theme_idx=self.themes.iter().position(|t|t.id==self.prefs.theme).unwrap_or(0);self.theme_dirty=true;if errors.is_empty(){themes_reloaded=true;}else{self.toasts.warn_detail("Some themes could not be loaded.",&errors.join("; "));}}
             if self.prefs.theme!=self.themes[self.theme_idx].id{self.prefs.theme=self.themes[self.theme_idx].id.clone();save=true;}
             },
             Category::Library=>{
-                let outcome=settings::library::draw(ui,t,&mut self.roots,&mut self.root_input,&mut self.prefs.preview,&mut self.notice,self.refresh.is_none(),&mut self.settings_nav,self.pages.nav());
-                save|=outcome.preview_changed;
-                if outcome.refresh{self.start_refresh();}
+                let outcome=settings::library::draw(ui,t,&mut self.roots,&mut self.root_input,&mut self.prefs.preview,self.refresh.is_none(),&mut self.settings_nav,self.pages.nav());
+                save|=outcome.preview_changed;if outcome.invalid_path{self.toasts.warning("Invalid or duplicate Songs directory.");}
+                if outcome.refresh{self.start_refresh(true);}
             },
             Category::NoteField=>settings::notefield::draw(ui,t,&mut self.prefs.gameplay,&mut self.settings_nav,self.pages.nav()),
             Category::HitFeedback=>settings::feedback::draw(ui,t,&mut self.prefs.gameplay,&mut self.settings_nav,self.pages.nav()),
-            Category::Controls=>settings::controls::draw(ui,t,&mut self.prefs.gameplay,&mut self.key_draft,&mut self.notice,&mut self.settings_nav,self.pages.nav()),
+            Category::Controls=>settings::controls::draw(ui,t,&mut self.prefs.gameplay,&mut self.key_draft,&mut feedback,&mut self.settings_nav,self.pages.nav()),
             Category::AudioDisplay=>settings::audio_display::draw(ui,t,&mut self.prefs.gameplay,&mut self.settings_nav,self.pages.nav()),
             Category::Timing=>{calibrate=settings::timing::draw(ui,t,&mut self.prefs.gameplay,&mut self.settings_nav,self.pages.nav());},
             Category::Navigation=>{
@@ -452,7 +463,13 @@ impl Screen {
             },
         }});
         save|=self.prefs.gameplay!=old;
-        if save{self.save();}
+        use super::settings::controls::Feedback;
+        match feedback{
+            Some(Feedback::Keys)=>{if self.save(){self.toasts.success("Lane keys updated.");}},
+            Some(Feedback::Reset)=>{if self.save(){self.toasts.success("Gameplay defaults restored.");}},
+            Some(Feedback::Invalid(e))=>{let msg=if e.starts_with("Reserved control:"){"This key is reserved."}else if e=="Each lane needs a different key"{"Each lane needs a different key."}else{"Invalid key name."};self.toasts.warn_detail(msg,&e);if save{self.save();}},
+            None=>{let saved=!save||self.save();if themes_reloaded&&saved{self.toasts.success("Themes reloaded.");}},
+        }
         self.settings_nav.finish(root.ctx(),self.pages.nav(),self.prefs.navigation);
         if self.settings_nav.back{self.back_page();}else if calibrate{self.open_page(Page::Calibration);}
     }
@@ -474,25 +491,23 @@ impl Screen {
         self.top(root,&t);
         if self.pages.current()==Page::Profile{
             if self.prefs.navigation.indicator{egui::Panel::bottom("profile-nav-indicator").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(8))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|super::navigation::preferences::indicator(ui,self.pages.nav(),self.prefs.navigation));});}
-            match self.profile_page.draw(root,&t,self.scores.as_ref(),&self.charts,self.pages.nav(),self.rating_worker.running(),self.rating_worker.error.as_deref(),self.rating_worker.analytics_running()){
+            match self.profile_page.draw(root,&t,self.scores.as_ref(),&self.charts,self.pages.nav(),self.rating_worker.running(),self.rating_worker.analytics_running(),&mut self.toasts){
                 Some(super::profile::Outcome::Back)=>self.back_page(),
                 Some(super::profile::Outcome::Recorded(id))=>self.open_recorded(id),
-                Some(super::profile::Outcome::Reload)=>self.rating_worker.request(),None=>{},
+                Some(super::profile::Outcome::Reload)=>self.rating_worker.request_user(),None=>{},
             }return;
         }
         if self.pages.current()==Page::Calibration{
             if !self.calibration.running()&&self.prefs.navigation.indicator{egui::Panel::bottom("calibration-nav-indicator").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(8))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|super::navigation::preferences::indicator(ui,self.pages.nav(),self.prefs.navigation));});}
-            if !self.notice.is_empty(){egui::Panel::bottom("calibration-notice").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(10))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|{ui.colored_label(t.warning,&self.notice);let r=qw::icon_button(ui,&t,Icon::Close,"Dismiss",true);if self.calibration.notice(self.pages.nav(),ui,&t,&r){self.notice.clear();}});});}
             match self.calibration.draw(root,&t,&self.prefs.gameplay,self.pages.nav()){
-                super::calibration::Outcome::Apply(mode,offset)=>{self.prefs.gameplay.apply_calibration(mode,offset);self.save();},super::calibration::Outcome::Back=>self.back_page(),super::calibration::Outcome::Dismiss=>self.notice.clear(),super::calibration::Outcome::None=>{},
+                super::calibration::Outcome::Apply(mode,offset)=>{self.prefs.gameplay.apply_calibration(mode,offset);if self.save(){self.toasts.success(match mode{crate::calibration::Mode::Audio=>"Audio calibration applied.",crate::calibration::Mode::Visual=>"Visual calibration applied."});}},super::calibration::Outcome::Back=>self.back_page(),super::calibration::Outcome::None=>{},
             }
             return;
         }
         if matches!(self.pages.current(),Page::Scores|Page::ChartHistory|Page::RecordedResults){
             if self.prefs.navigation.indicator{egui::Panel::bottom("history-nav-indicator").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(8))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|super::navigation::preferences::indicator(ui,self.pages.nav(),self.prefs.navigation));});}
-            if !self.notice.is_empty(){egui::Panel::bottom("history-notice").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(10))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|{ui.colored_label(t.warning,&self.notice);let response=qw::icon_button(ui,&t,Icon::Close,"Dismiss",true);self.history_nav.track(self.pages.nav(),ui,&t,nm::NOTICE,NavId::fixed("history.dismiss"),TargetKind::Button,HA::Dismiss,&response,false);});});}
             let action=match self.pages.current(){
-                Page::Scores=>self.score_page.draw(root,&t,self.scores.as_ref(),&self.available,&mut self.history_nav,self.pages.nav()),
+                Page::Scores=>self.score_page.draw(root,&t,self.scores.as_ref(),&self.available,&mut self.history_nav,self.pages.nav(),&mut self.toasts),
                 Page::ChartHistory=>if let Some(p)=self.history_pages.last_mut(){p.draw(root,&t,&self.available,&mut self.history_nav,self.pages.nav())}else{None},
                 Page::RecordedResults=>{
                     if let Some(p)=self.recorded_pages.last_mut(){
@@ -507,7 +522,7 @@ impl Screen {
             if let Some(a)=action{self.score_action(a);}return;
         }
         self.rebuild();
-        egui::Panel::bottom("library-footer").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(10))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|{ui.label(RichText::new(format!("{} songs · {} charts",self.rows.len(),self.charts.len())).color(t.muted).size(12.0));super::navigation::preferences::indicator(ui,self.pages.nav(),self.prefs.navigation);if !self.status.is_empty(){ui.small(&self.status);}});if !self.notice.is_empty(){ui.horizontal_wrapped(|ui|{ui.label(RichText::new(&self.notice).color(t.warning).size(12.0));if self.pages.current()==Page::Library{button!(self,ui,&t,ln::NOTICE,A::Dismiss,qw::icon_button(ui,&t,Icon::Close,"Dismiss",true));}else{let r=qw::icon_button(ui,&t,Icon::Close,"Dismiss",true);if self.settings_nav.button(self.pages.nav(),ui,&t,nm::NOTICE,super::settings_nav::id("settings-dismiss"),r){self.notice.clear();}}});}});
+        egui::Panel::bottom("library-footer").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(10))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|{ui.label(RichText::new(format!("{} songs · {} charts",self.rows.len(),self.charts.len())).color(t.muted).size(12.0));super::navigation::preferences::indicator(ui,self.pages.nav(),self.prefs.navigation);if !self.status.is_empty(){ui.small(&self.status);}});});
         if self.pages.current()==Page::Settings{
             self.settings(root,&t);
             return;
@@ -568,7 +583,7 @@ impl Screen {
             button!(self,ui,&t,ln::DETAILS,A::Play,qw::primary_button(ui,&t,Icon::Play,"Play",can_play,play_size));
             let key=(c.chart_id.clone(),crate::scores::rate_key(f64::from(self.filter.rate)));
             if self.pb_key.as_ref()!=Some(&key){
-                self.pb_label=match &self.scores{Some(db)=>match db.best(&key.0,f64::from(self.filter.rate)){Ok(Some(b))=>format!("Personal best · {} · {:.2}% · {} combo",b.grade,b.accuracy,b.combo),Ok(None)=>"Personal best —".into(),Err(e)=>format!("Personal best unavailable: {e}")},None=>"Personal best unavailable".into()};self.pb_replays=self.scores.as_ref().and_then(|db|db.top_five(&key.0,f64::from(self.filter.rate)).ok()).unwrap_or_default();self.pb_count=self.scores.as_ref().and_then(|db|db.chart_count(&key.0).ok()).unwrap_or(0);self.pb_key=Some(key);
+                self.pb_label=match &self.scores{Some(db)=>match db.best(&key.0,f64::from(self.filter.rate)){Ok(Some(b))=>format!("Personal best · {} · {:.2}% · {} combo",b.grade,b.accuracy,b.combo),Ok(None)=>"Personal best —".into(),Err(e)=>{eprintln!("Personal best: {e}");"Personal best —".into()}},None=>"Personal best unavailable".into()};self.pb_replays=self.scores.as_ref().and_then(|db|db.top_five(&key.0,f64::from(self.filter.rate)).ok()).unwrap_or_default();self.pb_count=self.scores.as_ref().and_then(|db|db.chart_count(&key.0).ok()).unwrap_or(0);self.pb_key=Some(key);
             }
             ui.label(RichText::new(&self.pb_label).size(12.0).color(t.muted));
             self.nav_ui.start_row(ln::DETAILS);
@@ -577,7 +592,7 @@ impl Screen {
                 button!(self,ui,&t,ln::DETAILS,A::Replay,qw::action_button(ui,&t,Icon::Play,"Replay PB",can_play&&!self.pb_replays.is_empty()));
             });
             if !c.root_available{ui.colored_label(t.warning,"Songs root unavailable");}
-            if c.root_available&&!can_play{ui.colored_label(t.warning,match &c.music{Some(p)=>format!("Missing music: {}",p.display()),None=>"No MUSIC file found".into()});}
+            if c.root_available&&!can_play{ui.colored_label(t.warning,"Song audio unavailable");}
             ui.add_space(10.0);
             // Responsive equal-width statistics. Chart extent follows playback rate;
             // BPM remains the original simfile BPM, as in R02.
@@ -675,7 +690,7 @@ impl Screen {
                 let r=track!(self,ui,&t,ln::DETAILS,A::Preview,TargetKind::Toggle,qw::toggle_button(ui,&t,if preview{Icon::Volume}else{Icon::Muted},if preview{"Disable song preview"}else{"Enable song preview"},preview,true));
                 if r.clicked(){self.nav_actions.push(A::Preview);}
             });
-            if !self.preview.status.is_empty(){ui.label(RichText::new(&self.preview.status).size(12.0).color(t.muted));}
+            if self.preview.status=="Loading preview"{ui.label(RichText::new(&self.preview.status).size(12.0).color(t.muted));}
         });});
         // Keep current widths in memory; existing preference saves on launch/exit
         // persist them without writing TOML on every drag frame.
@@ -745,14 +760,14 @@ impl Screen {
         }
     }
     /// Returns a validated locator. The session uses the same window and existing gameplay renderer.
-    pub fn run(&mut self,g:&mut EguiCanvas,events:&mut sdl3::EventPump,vsync_off:bool,fps_override:Option<u32>)->Option<Launch>{
+    pub fn run(&mut self,g:&mut EguiCanvas,events:&mut sdl3::EventPump,vsync_override:Option<bool>,fps_override:Option<u32>)->Option<Launch>{
         let mut visual_paced=false;let mut visual_pacer=crate::pacing::Pacer::default();
         let mut text=false;let mut focused=true;let mut pending:Option<Event>=None;let mut queued=VecDeque::new();
         let (ww,wh)=g.painter.canvas.window().size();
         eprintln!("Quatrill UI: window={ww}x{wh}, renderer output={:?}",g.painter.canvas.output_size());
         let mut dpi_logged=false;self.quit=false;self.launch=false;self.replay_id=None;self.history_launch=None;self.theme_dirty=true;
         self.rating_worker.request();
-        loop{let start=Instant::now();self.poll_refresh();if self.rating_worker.poll(&self.db,self.scores.is_some()&&self.refresh.is_none()&&self.pages.current()!=Page::Calibration){self.profile_page.invalidate_ratings();}self.rebuild();
+        loop{let start=Instant::now();self.poll_refresh();if self.rating_worker.poll(&self.db,self.scores.is_some()&&self.refresh.is_none()&&self.pages.current()!=Page::Calibration){self.profile_page.invalidate_ratings();}for stage in self.rating_worker.take_notifications(){self.toasts.push(stage.message());}self.rebuild();
             queued.extend(pending.take());queued.extend(events.poll_iter());
             while let Some(e)=queued.pop_front(){
                 if self.pages.current()==Page::Calibration&&self.calibration.event(&e){continue;}
@@ -790,19 +805,19 @@ impl Screen {
                 if boundary||self.quit{break;}
             }
             if self.quit{break;}if self.pages.current()==Page::Calibration{self.calibration.tick();}self.preview.select(if self.pages.current()!=Page::Library{None}else{self.selected.map(|i|&self.charts[i])},self.prefs.preview);self.preview.tick();
-            g.run(|ctx|{if !dpi_logged{eprintln!("Quatrill UI: egui pixels_per_point={}",ctx.pixels_per_point());dpi_logged=true;}self.draw(ctx);super::navigation::preferences::help(ctx,&mut self.help,self.prefs.navigation);});
+            g.run(|ctx|{if !dpi_logged{eprintln!("Quatrill UI: egui pixels_per_point={}",ctx.pixels_per_point());dpi_logged=true;}let profile=self.pages.current()==Page::Profile;self.profile_page.avatar_feedback(ctx,&mut self.toasts,profile);self.draw(ctx);super::navigation::preferences::help(ctx,&mut self.help,self.prefs.navigation);let profile=self.pages.current()==Page::Profile;self.profile_page.avatar_feedback(ctx,&mut self.toasts,profile);self.calibration.feedback(&mut self.toasts);if !self.calibration.running(){let t=self.theme().clone();self.toasts.draw(ctx,&t);}});
             let want_text=focused&&match self.pages.current(){Page::Library=>self.search_focus||self.offset_focus,Page::Scores=>self.score_page.search_focus,Page::Settings=>self.settings_nav.wants_text(),Page::ChartHistory|Page::RecordedResults|Page::Calibration|Page::Profile=>false};if text!=want_text{unsafe{if want_text{sdl3::sys::keyboard::SDL_StartTextInput(g.painter.canvas.window().raw());}else{sdl3::sys::keyboard::SDL_StopTextInput(g.painter.canvas.window().raw());}}text=want_text;}
             // The visual test shares the gameplay frame pacing, not the idle
             // Library's 30 Hz polling. Restore Library VSync on every exit.
             let visual=self.pages.current()==Page::Calibration&&self.calibration.visual_running();
             if visual!=visual_paced {
                 visual_pacer.reset();
-                let vsync=if visual{self.prefs.gameplay.vsync&&!vsync_off}else{!vsync_off};
+                let vsync=vsync_override.unwrap_or(if visual{self.prefs.gameplay.vsync}else{true});
                 match crate::set_vsync(g,vsync){
                     Ok(())=>visual_paced=visual,
                     Err(e) if visual=>{
                         self.calibration.fail(format!("Cannot use gameplay VSync for visual calibration: {e}"));
-                        let _=crate::set_vsync(g,!vsync_off);
+                        let _=crate::set_vsync(g,vsync_override.unwrap_or(true));
                         visual_paced=false;
                     },
                     Err(e)=>{eprintln!("Restore Library VSync: {e}");visual_paced=false;},
@@ -819,11 +834,11 @@ impl Screen {
                     unsafe{sdl3::sys::keyboard::SDL_StopTextInput(g.painter.canvas.window().raw());}
                     let song_offset_ms=self.launch_song_correction(&c,replay_id);
                     self.rating_worker.stop();return Some(Launch{navigation:self.prefs.navigation,chart:c,rate,song_offset_ms,options:self.prefs.gameplay.clone(),autoplay:false,artwork,replay_id});
-                }else{self.notice="Chart or song audio unavailable; refresh the Library".into();}
+                }else{self.toasts.warning("Chart or song audio unavailable.");}
             }
-            if self.launch&&self.pages.current()==Page::Library{self.launch=false;let replay_id=self.replay_id.take();if let Some(i)=self.selected{let c=self.charts[i].clone();if !c.root_available||!c.music.as_ref().is_some_and(|p|p.is_file()){self.notice="Song audio is missing or root is offline".into();}else{let artwork=self.preview.result_art(&c);self.preview.stop();self.prefs.selected=Some(c.chart_id.clone());self.save();unsafe{sdl3::sys::keyboard::SDL_StopTextInput(g.painter.canvas.window().raw());}let song_offset_ms=self.launch_song_correction(&c,replay_id);self.rating_worker.stop();return Some(Launch{navigation:self.prefs.navigation,chart:c,rate:f64::from(self.filter.rate),song_offset_ms,options:self.prefs.gameplay.clone(),autoplay:self.autoplay,artwork,replay_id});}}}
+            if self.launch&&self.pages.current()==Page::Library{self.launch=false;let replay_id=self.replay_id.take();if let Some(i)=self.selected{let c=self.charts[i].clone();if !c.root_available||!c.music.as_ref().is_some_and(|p|p.is_file()){self.toasts.push("Song audio unavailable.");}else{let artwork=self.preview.result_art(&c);self.preview.stop();self.prefs.selected=Some(c.chart_id.clone());self.save();unsafe{sdl3::sys::keyboard::SDL_StopTextInput(g.painter.canvas.window().raw());}let song_offset_ms=self.launch_song_correction(&c,replay_id);self.rating_worker.stop();return Some(Launch{navigation:self.prefs.navigation,chart:c,rate:f64::from(self.filter.rate),song_offset_ms,options:self.prefs.gameplay.clone(),autoplay:self.autoplay,artwork,replay_id});}}}
             if visual_paced {
-                visual_pacer.wait(start,fps_override.unwrap_or(self.prefs.gameplay.fps_limit));
+                visual_pacer.wait(start,fps_override.unwrap_or(if vsync_override==Some(true){0}else{self.prefs.gameplay.fps_limit}));
                 continue;
             }
             // Event-driven wakeup, with bounded polling for worker results and audio.
@@ -831,7 +846,7 @@ impl Screen {
             let wait=g.repaint_delay().min(poll).max(Duration::from_millis(16)).saturating_sub(start.elapsed());
             if queued.is_empty()&&!wait.is_zero(){pending=events.wait_event_timeout(wait.max(Duration::from_millis(1)));}
         }
-        if visual_paced{let _=crate::set_vsync(g,!vsync_off);}
+        if visual_paced{let _=crate::set_vsync(g,vsync_override.unwrap_or(true));}
         self.rating_worker.stop();self.calibration.reset();self.preview.stop();if let Some(i)=self.selected{self.prefs.selected=Some(self.charts[i].chart_id.clone());}self.save();unsafe{sdl3::sys::keyboard::SDL_StopTextInput(g.painter.canvas.window().raw());}None
     }
 }

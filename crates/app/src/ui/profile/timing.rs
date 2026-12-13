@@ -159,9 +159,9 @@ fn table(ui:&mut Ui,t:&Theme,ds:&[Distribution;7]){
     }ui.spacing_mut().item_spacing.y=spacing;
 }
 pub(super) fn draw(ui:&mut Ui,t:&Theme,summary:Option<&Result<View,String>>,state:&State,running:bool,menu:&mut Menu<Action>,frame:&NavFrame){
-    let Some(Ok(view))=summary else{ui.label("Timing analysis unavailable").on_hover_text(summary.and_then(|r|r.as_ref().err()).map(String::as_str).unwrap_or("No score database"));return;};
+    let Some(Ok(view))=summary else{ui.label("—");return;};
     let s=&view.summary;let ds=&view.groups;
-    if s.pending>0&&running{ui.horizontal(|ui|{ui.spinner();ui.label("Analyzing timing…").on_hover_text(coverage(s));});}else if s.pending>0||s.rejected>0{ui.colored_label(t.warning,"Timing data incomplete").on_hover_text(coverage(s));}
+    if s.pending>0&&running{ui.horizontal(|ui|{ui.spinner();ui.label("Analyzing timing…").on_hover_text(coverage(s));});}
     tiles(ui,t,s);ui.add_space(SECTION_GAP);
     heading(ui,t,"Timing Offset Distribution");lane_controls(ui,t,state.lane,ds,menu,frame);histogram(ui,t,&ds[state.lane.index()]);ui.add_space(SECTION_GAP);
     if let Some(w)=pair_width(ui.available_width()){

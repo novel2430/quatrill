@@ -29,7 +29,8 @@ fn lane_row(ui:&mut egui::Ui,t:&Theme,start:usize,chunk:&mut [String],width:f32,
 fn apply_keys(o:&mut Options,draft:&[String;4])->Result<(),String>{
     let mut next=o.clone();next.keys=draft.clone();next.bindings()?;o.keys=next.keys;Ok(())
 }
-pub fn draw(ui:&mut egui::Ui,t:&Theme,o:&mut Options,draft:&mut [String;4],notice:&mut String,nav:&mut SettingsNav,frame:&NavFrame){
+pub enum Feedback{Keys,Reset,Invalid(String)}
+pub fn draw(ui:&mut egui::Ui,t:&Theme,o:&mut Options,draft:&mut [String;4],feedback:&mut Option<Feedback>,nav:&mut SettingsNav,frame:&NavFrame){
     c::section(ui,t,"LANE BINDINGS","SDL physical key names, such as D, F, J, K, Left or Space.");
     let available=ui.available_width();
     let cols=key_columns(available);
@@ -44,7 +45,7 @@ pub fn draw(ui:&mut egui::Ui,t:&Theme,o:&mut Options,draft:&mut [String;4],notic
     nav.row(n::KEYS);
     c::row(ui,t,"Apply bindings","Esc, F1, F2 and F3 are reserved for session controls.",|ui|{
         let r=qw::action_button(ui,t,Icon::Check,"Apply keys",true);
-        if nav.button(frame,ui,t,n::KEYS,n::id("apply-keys"),r){*notice=match apply_keys(o,draft){Ok(())=>"Lane keys updated".into(),Err(e)=>e};}
+        if nav.button(frame,ui,t,n::KEYS,n::id("apply-keys"),r){*feedback=Some(match apply_keys(o,draft){Ok(())=>Feedback::Keys,Err(e)=>Feedback::Invalid(e)});}
     });
     ui.label(egui::RichText::new("Music rate and autoplay are selected before play.").size(13.0).color(t.muted));
     ui.add_space(6.0);ui.separator();ui.add_space(c::ROW_GAP);
@@ -61,7 +62,7 @@ pub fn draw(ui:&mut egui::Ui,t:&Theme,o:&mut Options,draft:&mut [String;4],notic
                 let cancel=qw::action_button(ui,t,Icon::Close,"Cancel",true);
                 if nav.button(frame,ui,t,n::KEYS,n::id("cancel-gameplay-reset"),cancel){nav.confirm_gameplay_reset=false;ui.ctx().request_repaint();}
                 let reset=qw::action_button(ui,t,Icon::Retry,"Reset",true);
-                if nav.button(frame,ui,t,n::KEYS,n::id("confirm-gameplay-reset"),reset){o.reset_gameplay();*draft=o.keys.clone();*notice="Gameplay defaults restored (timing preserved)".into();nav.confirm_gameplay_reset=false;ui.ctx().request_repaint();}
+                if nav.button(frame,ui,t,n::KEYS,n::id("confirm-gameplay-reset"),reset){o.reset_gameplay();*draft=o.keys.clone();*feedback=Some(Feedback::Reset);nav.confirm_gameplay_reset=false;ui.ctx().request_repaint();}
             });
         });
     }

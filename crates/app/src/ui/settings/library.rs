@@ -5,13 +5,13 @@ use super::components as c;
 use super::super::{icons::Icon,navigation::controller::{NavFrame,NavId},settings_nav::{self as n,SettingsNav},theme::Theme,widgets as qw};
 
 #[derive(Default)]
-pub struct Outcome { pub refresh:bool,pub preview_changed:bool }
+pub struct Outcome { pub refresh:bool,pub preview_changed:bool,pub invalid_path:bool }
 fn add_directory(roots:&mut Vec<PathBuf>,input:&mut String)->bool{
     let path=PathBuf::from(input.trim());
     if !path.is_absolute()||roots.contains(&path){return false;}
     roots.push(path);input.clear();true
 }
-pub fn draw(ui:&mut egui::Ui,t:&Theme,roots:&mut Vec<PathBuf>,input:&mut String,preview:&mut bool,notice:&mut String,can_refresh:bool,nav:&mut SettingsNav,frame:&NavFrame)->Outcome{
+pub fn draw(ui:&mut egui::Ui,t:&Theme,roots:&mut Vec<PathBuf>,input:&mut String,preview:&mut bool,can_refresh:bool,nav:&mut SettingsNav,frame:&NavFrame)->Outcome{
     let mut out=Outcome::default();
     c::section(ui,t,"SONGS DIRECTORIES","Manage the folders scanned by your music library.");
     let mut remove=None;
@@ -29,7 +29,7 @@ pub fn draw(ui:&mut egui::Ui,t:&Theme,roots:&mut Vec<PathBuf>,input:&mut String,
             let width=(ui.available_width()-qw::TOOLBAR_HEIGHT-ui.spacing().item_spacing.x).clamp(80.0,360.0);
             nav.text(frame,ui,t,n::DIRECTORIES,n::id("directory-input"),"Songs directory",input,width);
             let r=qw::icon_button(ui,t,Icon::Add,"Add directory",can_refresh);
-            if nav.button(frame,ui,t,n::DIRECTORIES,n::id("add-directory"),r)&&!add_directory(roots,input){*notice="Enter a new absolute Songs path".into();}
+            if nav.button(frame,ui,t,n::DIRECTORIES,n::id("add-directory"),r)&&!add_directory(roots,input){out.invalid_path=true;}
         });
     });
     nav.row(n::DIRECTORIES);
