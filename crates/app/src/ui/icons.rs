@@ -3,7 +3,7 @@ use egui_sdl3::egui::{self, Color32, Painter, Rect, Stroke};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
-    Back, Settings, Scores, Refresh, Play, Pause, Retry, History,
+    Back, Settings, Scores, Profile, Refresh, Play, Pause, Retry, History,
     Star, StarFilled, Random, Volume, Muted, Search, Close, Add, Remove,
     Check, ChevronDown, Help, SkipBack, SkipForward, Exit, Target,
     Palette, Folder, Layers, Keyboard, Activity, Monitor, Timer, Compass,
@@ -37,6 +37,7 @@ pub fn paint(p: &Painter, rect: Rect, icon: Icon, color: Color32) {
             teeth.push(teeth[0]);path(&teeth);circle(12.,12.,3.4);
         }
         Icon::Scores => { path(&[(3.,3.),(3.,21.),(21.,21.)]); square(6.,12.,3.,7.);square(11.,7.,3.,12.);square(16.,3.,3.,16.); }
+        Icon::Profile => { circle(12.,7.,4.);path(&[(4.,21.),(4.,17.),(7.,13.),(17.,13.),(20.,17.),(20.,21.)]); }
         Icon::Refresh => {
             path(&[(20.,10.),(19.,6.),(15.,3.),(9.,3.),(5.,6.),(4.,10.)]);
             path(&[(15.,10.),(20.,10.),(20.,4.)]);

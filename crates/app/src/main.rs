@@ -12,6 +12,7 @@ mod scores;
 mod replay;
 mod timing;
 mod calibration;
+mod analytics;
 
 use egui_sdl3::{egui, sdl3};
 use ui_canvas::EguiCanvas;
@@ -25,12 +26,13 @@ use ui::gameplay::{Options,Transport};
 use std::{path::PathBuf, time::{Duration, Instant}};
 
 #[derive(Debug, Default)]
-struct Args { capture: Option<PathBuf>, capture_options: Option<PathBuf>, seconds: Option<f64>, fps: Option<u32>, vsync_off: bool, idle: bool, audio: bool, music: Option<PathBuf>, buffer: Option<u32>, rate: Option<f64>, simfile: Option<PathBuf>, chart: usize, list_charts: bool, autoplay:bool, offset_ms:f64, song_offset_ms:f64, xmod:Option<f32>, exit_on_complete:bool, songs:Vec<PathBuf>, library_db:Option<PathBuf>, lab:bool }
+struct Args { analytics_summary:bool, capture: Option<PathBuf>, capture_options: Option<PathBuf>, seconds: Option<f64>, fps: Option<u32>, vsync_off: bool, idle: bool, audio: bool, music: Option<PathBuf>, buffer: Option<u32>, rate: Option<f64>, simfile: Option<PathBuf>, chart: usize, list_charts: bool, autoplay:bool, offset_ms:f64, song_offset_ms:f64, xmod:Option<f32>, exit_on_complete:bool, songs:Vec<PathBuf>, library_db:Option<PathBuf>, lab:bool }
 fn parse_args() -> Result<Option<Args>, String> {
     let mut a=Args::default(); let mut it=std::env::args().skip(1);
     while let Some(arg)=it.next() {
         match arg.as_str() {
-            "--help" | "-h" => { println!("quatrill [--songs DIR (repeatable)] [--library-db FILE] [--lab] [--capture DIR] [--capture-options FILE (direct autoplay capture only)] [--seconds N] [--fps N] [--no-vsync] [--idle] [--audio | --music FILE] [--buffer FRAMES] [--rate N] [--simfile FILE --chart N | --simfile FILE --list-charts] [--autoplay] [--offset-ms N] [--xmod N] [--exit-on-complete]\nDefault: Library. j/k browse, h/l charts, / search, Enter play. Gameplay: configured lane keys (default DFJK), F2 retry, F3 pause/resume, F4 performance (first unused F4–F8), Esc back (direct CLI: quit). --lab retains debug controls; --capture writes timing/score logs."); return Ok(None); }
+            "--help" | "-h" => { println!("quatrill [--analytics-summary] [--songs DIR (repeatable)] [--library-db FILE] [--lab] [--capture DIR] [--capture-options FILE (direct autoplay capture only)] [--seconds N] [--fps N] [--no-vsync] [--idle] [--audio | --music FILE] [--buffer FRAMES] [--rate N] [--simfile FILE --chart N | --simfile FILE --list-charts] [--autoplay] [--offset-ms N] [--xmod N] [--exit-on-complete]\nDefault: Library. j/k browse, h/l charts, / search, Enter play. Gameplay: configured lane keys (default DFJK), F2 retry, F3 pause/resume, F4 performance (first unused F4–F8), Esc back (direct CLI: quit). --lab retains debug controls; --capture writes timing/score logs."); return Ok(None); }
+            "--analytics-summary" => a.analytics_summary=true,
             "--songs" => a.songs.push(it.next().ok_or("missing Songs directory")?.into()),
             "--library-db" => a.library_db=Some(it.next().ok_or("missing library database")?.into()),
             "--lab" => a.lab=true,
@@ -132,6 +134,7 @@ impl Input {
 }
 
 fn run(args: Args) -> Result<(),String> {
+    if args.analytics_summary{return analytics::summary(args.library_db);}
     if args.list_charts {
         let f=Simfile::open(args.simfile.as_deref().ok_or("--list-charts requires --simfile")?)?;
         for c in f.charts()? { println!("{} | {} | {} | {}",c.index,c.difficulty,c.meter,c.description); }
@@ -290,19 +293,30 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
         if let Some(j)=game.as_ref(){result_bins=ui::results::timing_bins(j);}
         result_history=entry.map(|(c,_,_)|score_store.as_deref().ok_or_else(||"Score database unavailable".to_string()).and_then(|store|store.top_five(&c.chart_id,audio_rate)));
     }
+    // Only real manual Library attempts, never capture, replay or debug runs.
+    let mut tracker=if production&&!preview_results&&!capture&&score_store.is_some()&&game.as_ref().is_some_and(|j|!j.assisted()){
+        entry.and_then(|(c,_,_)|scores::path().ok().map(|path|analytics::Tracker::new(c,audio_rate,msd.as_ref().and_then(|r|r.as_ref().ok()).map(|v|v[0]),path)))
+    }else{None};
     let fallback_theme=ui::theme::builtins().into_iter().find(|t|t.id=="graphite").expect("built-in Graphite");
+    macro_rules! track {
+        () => {if let (Some(t),Some(j),Some(a),Some(store))=(tracker.as_mut(),game.as_ref(),audio.as_ref(),score_store.as_deref_mut()){
+            t.poll(j,a,input.transport,input.focused&&!input.quit,ticks_ns(),store);
+        }};
+    }
     while !input.quit {
         if args.seconds.is_some_and(|s|started.elapsed().as_secs_f64()>=s) {break;}
         let frame_start=Instant::now();
         if let Some(a)=audio.as_mut() {
             match a.poll(ticks_ns()) { Ok(s)=>audio_snapshot=s, Err(e)=>{result=Err(e);break;} }
         }
+        track!();
         if production {if let (Some(a),Some(j))=(audio.as_ref(),game.as_mut()){
             let now=ticks_ns();
             if !input.focused{input.transport.pause(a,j,now);}
             if let Some(cmd)=input.transport.observe(a.position_at(now),now){a.send(cmd);}
             if !input.focused{input.transport.pause(a,j,now);}
         }}
+        track!();
         // When idle, block waiting for OS events or egui's scheduled repaint.
         let pulse_active=input.lanes.0.iter().any(|l|pulse(ticks_ns(),l.last_press_ns,125.0)>0.0);
         if !settings.animate && !pulse_active && !redraw && Instant::now()<next_repaint {
@@ -312,7 +326,7 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
             continue;
         }
         let overlay_before=input.performance;
-        for e in events.poll_iter() {input.event(e,g,&mut metrics,capture,audio.as_ref(),game.as_mut());}
+        for e in events.poll_iter() {input.event(e,g,&mut metrics,capture,audio.as_ref(),game.as_mut());track!();if input.quit{break;}}
         if input.quit {break;}
         if overlay_before!=input.performance {
             overlay_stats=Default::default();
@@ -327,6 +341,7 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
         if let (Some(a),Some(j))=(audio.as_ref(),game.as_mut()){
             let feedback_active=!production||input.transport.accepts_input();
             j.update(a,ticks_ns(),feedback_active);
+            if let (Some(t),Some(store))=(tracker.as_mut(),score_store.as_deref_mut()){t.poll(j,a,input.transport,input.focused&&!input.quit,ticks_ns(),store);}
             // Also clear while the clock is unavailable or awaiting a new epoch.
             if !feedback_active{j.clear_feedback();}
             if j.assisted(){for lane in 0..4{input.lanes.0[lane].down=(!production||input.transport.accepts_input())&&j.engine.key_down(lane);}}
@@ -335,7 +350,10 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
                 playing=false;
                 if production && (saved_result.is_none() || result_epoch!=j.attempt_epoch()){
                     let status=if let Some(status)=j.replay_status(){status}else if j.autoplay(){scores::SaveStatus::Autoplay}else if let (Some((c,_,_)),Some(store),Some(loaded))=(entry,score_store.as_deref_mut(),loaded.as_ref()){
-                        store.save(&c.chart_id,&c.title,&c.artist,&c.difficulty,&loaded.chart,j,audio_rate,msd.as_ref().and_then(|v|v.as_ref().ok()).map(|v|v[0]),&options).unwrap_or_else(scores::SaveStatus::Failed)
+                        let attempt=tracker.as_mut().and_then(analytics::Tracker::completed);
+                        let status=store.save_with_attempt(&c.chart_id,&c.title,&c.artist,&c.difficulty,&loaded.chart,j,audio_rate,msd.as_ref().and_then(|v|v.as_ref().ok()).map(|v|v[0]),&options,attempt.as_ref()).unwrap_or_else(scores::SaveStatus::Failed);
+                        if !matches!(&status,scores::SaveStatus::Saved{..}){if let Some(a)=attempt.as_ref(){store.persist_attempt(a);}}
+                        status
                     }else if entry.is_some(){scores::SaveStatus::Failed("Score database unavailable".into())}else{scores::SaveStatus::Unranked};
                     result_bins=ui::results::timing_bins(j);
                     result_history=entry.map(|(c,_,_)|score_store.as_deref().ok_or_else(||"Score database unavailable".to_string()).and_then(|store|store.top_five(&c.chart_id,audio_rate)));
@@ -498,6 +516,7 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
             unsafe { if input.ui_mode { sdl3::sys::keyboard::SDL_StartTextInput(raw); } else { sdl3::sys::keyboard::SDL_StopTextInput(raw); } }
             text_input_active=input.ui_mode;
         }
+        track!();
         if old_vsync!=settings.vsync {vsync_status=match set_vsync(g,settings.vsync){Ok(())=>format!("requested {}: accepted",settings.vsync),Err(e)=>format!("request failed: {e}")};display=performance::DisplayInfo::query(g);}
         if old_vsync!=settings.vsync || old_fps!=settings.fps_limit {pacer.reset();metrics.clear_recent();overlay_stats=Default::default();}
         // One clear, SDL game pass, SDL texture, egui pass, ONE present.
@@ -539,6 +558,10 @@ fn run_session(mut args: Args,g:&mut EguiCanvas,events:&mut sdl3::EventPump,driv
         }else if settings.animate || pulse_active {
             pacer.wait(frame_start,settings.fps_limit);
         }else{pacer.reset();}
+    }
+    track!();
+    if let (Some(mut t),Some(store))=(tracker.take(),score_store.as_deref_mut()){
+        t.end(if result.is_err(){analytics::Outcome::Interrupted}else{analytics::Outcome::Abandoned},store);
     }
     if let Some(a)=audio.take() {
         if let Err(e)=a.finish(ticks_ns(),args.capture.as_deref()) { if result.is_ok() {result=Err(e);} }

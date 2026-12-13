@@ -79,6 +79,14 @@ impl MsdTable {
     }
 }
 
+fn validate_rows(rows: &[MsdRow]) -> Result<(), String> {
+    if rows.iter().any(|r| r.mask == 0 || r.mask > 15 || !r.seconds.is_finite() || r.seconds < 0.0)
+        || rows.windows(2).any(|r| r[0].row >= r[1].row || r[0].seconds >= r[1].seconds) {
+        return Err("invalid MinaCalc row sequence".into());
+    }
+    Ok(())
+}
+
 /// One native calculator per worker; reuse for multiple charts. Calc is !Send/!Sync.
 pub struct Calculator { inner: Calc }
 impl Calculator {
@@ -90,11 +98,24 @@ impl Calculator {
     pub fn calculate(&self, chart: &LoadedChart) -> Result<MsdTable, String> {
         self.calculate_rows(&serialize_chart(chart)?)
     }
-    pub fn calculate_rows(&self, rows: &[MsdRow]) -> Result<MsdTable, String> {
-        if rows.iter().any(|r| r.mask == 0 || r.mask > 15 || !r.seconds.is_finite() || r.seconds < 0.0)
-            || rows.windows(2).any(|r| r[0].row >= r[1].row || r[0].seconds >= r[1].seconds) {
-            return Err("invalid MSD row sequence".into());
+    /// Score-specific rating at the recorded rate and Wife3 goal (0..1).
+    /// Keep the native SSR cap, low-accuracy scaling and grind scaling intact.
+    pub fn calculate_ssr(&self, chart: &LoadedChart, rate: f32, goal: f32) -> Result<[f32; 8], String> {
+        self.calculate_ssr_rows(&serialize_chart(chart)?, rate, goal)
+    }
+    pub fn calculate_ssr_rows(&self, rows: &[MsdRow], rate: f32, goal: f32) -> Result<[f32; 8], String> {
+        if !rate.is_finite() || rate <= 0.0 || !goal.is_finite() || goal <= 0.0 || goal > 1.0 {
+            return Err("invalid SSR rate or goal".into());
         }
+        validate_rows(rows)?;
+        if rows.len() <= 1 { return Ok([0.0; 8]); }
+        let notes: Vec<_> = rows.iter().map(|r| CalcNote { notes: r.mask, row_time: r.seconds }).collect();
+        let out = values(self.inner.calc_at_rate(&notes, rate, goal, 4, CalcMode::Ssr).map_err(|e| e.to_string())?);
+        if out.iter().any(|v| !v.is_finite() || *v < 0.0 || *v > 100.0) { return Err("invalid MinaCalc SSR output".into()); }
+        Ok(out)
+    }
+    pub fn calculate_rows(&self, rows: &[MsdRow]) -> Result<MsdTable, String> {
+        validate_rows(rows)?;
         // Etterna returns all-zero ratings for zero or one row. The Rust wrapper rejects empty slices.
         if rows.len() <= 1 { return Ok(MsdTable { rates: [[0.0; 8]; 14] }); }
         let notes: Vec<_> = rows.iter().map(|r| CalcNote { notes: r.mask, row_time: r.seconds }).collect();
@@ -137,6 +158,23 @@ mod tests {
         assert!((table.at_rate(0.5).unwrap()[0]-5.6).abs()<1e-5);
         assert_eq!(table.at_rate(2.2).unwrap(),[22.0;8]);
         assert!(table.at_rate(f32::NAN).is_err());
+    }
+    #[test]
+    fn ssr_matches_etterna_v527_oracle() {
+        let c=Calculator::new().unwrap();
+        let rows:Vec<_>=(0..256).map(|i|MsdRow{row:i*12,mask:[1,2,4,8,3,4,1,10][i as usize%8],seconds:i as f32*0.125}).collect();
+        let golden=include_str!("../tests/fixtures/minacalc-v527-ssr-synthetic.tsv");
+        assert_eq!(golden.lines().skip(1).count(),20);
+        for line in golden.lines().skip(1){
+            let fields:Vec<f32>=line.split('\t').map(|v|v.parse().unwrap()).collect();
+            let got=c.calculate_ssr_rows(&rows,fields[0],fields[1]).unwrap();
+            for k in 0..8{assert!((got[k]-fields[k+2]).abs()<0.005,"rate {} goal {} skill {}: {} vs {}",fields[0],fields[1],SKILLSETS[k],got[k],fields[k+2]);}
+        }
+        assert_eq!(c.calculate_ssr_rows(&rows,1.0,0.965).unwrap(),c.calculate_ssr_rows(&rows,1.0,0.99).unwrap());
+        assert_eq!(c.calculate_ssr_rows(&[],1.0,0.93).unwrap(),[0.0;8]);
+        assert!(c.calculate_ssr_rows(&rows,1.0,0.0).is_err());
+        assert!(c.calculate_ssr_rows(&rows,1.0,100.0).is_err());
+        assert!(c.calculate_ssr_rows(&rows,0.0,0.93).is_err());
     }
     #[test]
     fn native_short_chart_and_reuse() {

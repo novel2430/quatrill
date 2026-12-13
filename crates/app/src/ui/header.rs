@@ -27,8 +27,8 @@ pub fn title(ui:&mut egui::Ui,t:&Theme,text:&str){
 
 pub fn brand(ui:&mut egui::Ui,t:&Theme){
     ui.label(RichText::new("quatrill.").size(30.0).strong().color(t.text));
-    // Reserve room for the three Library tools on narrow windows.
-    if ui.available_width()>=310.0{
+    // Reserve room for the four Library tools on narrow windows.
+    if ui.available_width()>=360.0{
         ui.add_space(6.0);
         ui.label(RichText::new("FOUR KEYS. ONE FLOW.").size(11.0).color(t.muted));
     }

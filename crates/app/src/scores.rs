@@ -106,18 +106,26 @@ pub struct Store{conn:Connection}
 impl Store {
     pub fn open(path:&Path)->Result<Self,String>{
         if let Some(parent)=path.parent().filter(|p|!p.as_os_str().is_empty()){std::fs::create_dir_all(parent).map_err(err)?;}
-        Self::init(Connection::open(path).map_err(err)?)
+        let store=Self::init(Connection::open(path).map_err(err)?)?;
+        if let Err(e)=crate::analytics::recover(&store.conn){eprintln!("Analytics recovery: {e}");}
+        Ok(store)
     }
     fn init(mut conn:Connection)->Result<Self,String>{
         conn.busy_timeout(Duration::from_millis(500)).map_err(err)?;
-        let version:i64=conn.query_row("PRAGMA user_version",[],|r|r.get(0)).map_err(err)?;
-        if version>2{return Err(format!("Unsupported score database schema {version}"));}
         conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;").map_err(err)?;
         let tx=conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+        let version:i64=tx.query_row("PRAGMA user_version",[],|r|r.get(0)).map_err(err)?;
+        if version>4{return Err(format!("Unsupported score database schema {version}"));}
         tx.execute_batch(SCHEMA).map_err(err)?;
         if version<2 {tx.execute_batch("ALTER TABLE scores ADD COLUMN replay_tsv TEXT; PRAGMA user_version=2;").map_err(err)?;}
+        if version<3 {tx.execute_batch(crate::analytics::SCHEMA).map_err(err)?;tx.execute_batch("ALTER TABLE scores ADD COLUMN attempt_key TEXT; CREATE UNIQUE INDEX scores_attempt_key ON scores(attempt_key); PRAGMA user_version=3;").map_err(err)?;}
+        if version<4 {tx.execute_batch(crate::analytics::rating::SCHEMA).map_err(err)?;}
         tx.commit().map_err(err)?;Ok(Self{conn})
     }
+    pub(crate) fn persist_attempt(&self,a:&crate::analytics::Attempt){if let Err(e)=crate::analytics::write(&self.conn,a,None){eprintln!("Analytics attempt save: {e}");}}
+    pub fn activity(&self,charts:&[quatrill_content::library::ChartEntry],from_ms:i64,to_ms:i64)->Result<crate::analytics::Activity,String>{crate::analytics::activity_query(&self.conn,charts,from_ms,to_ms)}
+    pub fn profile(&self,charts:&[quatrill_content::library::ChartEntry],range:crate::analytics::profile::Range)->Result<crate::analytics::profile::Profile,String>{crate::analytics::profile::query(&self.conn,charts,range)}
+    pub fn ratings(&self,range:crate::analytics::profile::Range)->Result<crate::analytics::rating::Summary,String>{crate::analytics::rating::query(&self.conn,range)}
     pub fn best(&self,id:&str,rate:f64)->Result<Option<Best>,String>{best(&self.conn,id,rate)}
     pub fn top_five(&self,id:&str,rate:f64)->Result<Vec<Ranked>,String>{
         self.top_five_version(id,rate,ENGINE_VERSION)
@@ -163,7 +171,11 @@ impl Store {
     }
     // Only completed manual attempts from the Library are eligible. One atomic
     // row contains both the summary and raw replay inputs; no orphan files.
+    #[cfg(test)]
     pub fn save(&mut self,id:&str,title:&str,artist:&str,difficulty:&str,chart:&CompiledChart,j:&Game<'_>,rate:f64,msd:Option<f32>,options:&Options)->Result<SaveStatus,String>{
+        self.save_with_attempt(id,title,artist,difficulty,chart,j,rate,msd,options,None)
+    }
+    pub(crate) fn save_with_attempt(&mut self,id:&str,title:&str,artist:&str,difficulty:&str,chart:&CompiledChart,j:&Game<'_>,rate:f64,msd:Option<f32>,options:&Options,attempt:Option<&crate::analytics::Attempt>)->Result<SaveStatus,String>{
         if let Some(status)=j.replay_status(){return Ok(status);}
         if j.autoplay(){return Ok(SaveStatus::Autoplay);}
         if !j.complete||j.restart_pending||j.engine.score.total_heads==0{return Ok(SaveStatus::Unranked);}
@@ -186,8 +198,13 @@ impl Store {
         let previous=best(&tx,id,rate)?;
         let accuracy=s.final_accuracy();
         let new_best=previous.as_ref().is_none_or(|b|accuracy>b.accuracy||(accuracy==b.accuracy&&s.max_combo as i64>b.combo));
-        tx.execute("INSERT INTO scores(chart_id,rate_key,rate,played_at,engine_version,app_version,offset_ms,title,artist,difficulty,accuracy,grade,max_combo,msd,mean_offset_ms,w1,w2,w3,w4,w5,miss,held,dropped,mines_hit,mines_avoided,points,judged_heads,total_heads,late_edges,clock_rejected,settings_toml,judgments_tsv,inputs_tsv,clears_tsv,replay_tsv) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35)",params![id,rate_key(rate),rate,timestamp,ENGINE_VERSION,env!("CARGO_PKG_VERSION"),offset_ms,title,artist,difficulty,accuracy,s.grade(),s.max_combo as i64,msd.map(f64::from),s.mean_offset_ms(),s.counts[0] as i64,s.counts[1] as i64,s.counts[2] as i64,s.counts[3] as i64,s.counts[4] as i64,s.counts[5] as i64,s.held as i64,s.dropped as i64,s.mines_hit as i64,s.mines_avoided as i64,s.points,s.judged_heads as i64,s.total_heads as i64,j.engine.late_edges as i64,j.clock_rejected as i64,settings,judgments,inputs,clears,journal]).map_err(err)?;
-        let id=tx.last_insert_rowid();tx.commit().map_err(err)?;
+        tx.execute("INSERT INTO scores(chart_id,rate_key,rate,played_at,engine_version,app_version,offset_ms,title,artist,difficulty,accuracy,grade,max_combo,msd,mean_offset_ms,w1,w2,w3,w4,w5,miss,held,dropped,mines_hit,mines_avoided,points,judged_heads,total_heads,late_edges,clock_rejected,settings_toml,judgments_tsv,inputs_tsv,clears_tsv,replay_tsv,attempt_key) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26,?27,?28,?29,?30,?31,?32,?33,?34,?35,?36)",params![id,rate_key(rate),rate,timestamp,ENGINE_VERSION,env!("CARGO_PKG_VERSION"),offset_ms,title,artist,difficulty,accuracy,s.grade(),s.max_combo as i64,msd.map(f64::from),s.mean_offset_ms(),s.counts[0] as i64,s.counts[1] as i64,s.counts[2] as i64,s.counts[3] as i64,s.counts[4] as i64,s.counts[5] as i64,s.held as i64,s.dropped as i64,s.mines_hit as i64,s.mines_avoided as i64,s.points,s.judged_heads as i64,s.total_heads as i64,j.engine.late_edges as i64,j.clock_rejected as i64,settings,judgments,inputs,clears,journal,attempt.map(|a|a.key.as_str())]).map_err(err)?;
+        let id=tx.last_insert_rowid();
+        if let Some(a)=attempt {
+            // A failed analytics statement must not discard an otherwise valid score.
+            if let Err(e)=crate::analytics::write(&tx,a,Some(id)){eprintln!("Analytics score link: {e}");}
+        }
+        tx.commit().map_err(err)?;
         if std::env::var_os("QUATRILL_REPLAY_DIAGNOSTICS").as_deref()==Some(std::ffi::OsStr::new("1")){
             eprintln!("Replay save: id={id} ops={} journal_bytes={} elapsed_ms={:.3}",j.engine.operations().map_or(0,|ops|ops.len()),journal.as_ref().map_or(0,String::len),started.elapsed().as_secs_f64()*1000.0);
         }
@@ -202,6 +219,28 @@ fn best(conn:&Connection,id:&str,rate:f64)->Result<Option<Best>,String>{
     use super::*;
     use crate::feedback::Mode;
     use quatrill_core::{chart::{Note,NoteKind},judgment::Edge};
+    #[test]fn analytics_v2_migration_link_and_late_checkpoint(){
+        use crate::analytics::{Attempt,Counts,Metadata,Outcome};
+        let chart=CompiledChart::new(vec![Note{row:0,lane:0,kind:NoteKind::Tap,hit_us:0,tail_row:None,end_us:None,judgable:true,keysound_index:None}]);
+        let mut db=Store::init(Connection::open_in_memory().unwrap()).unwrap();
+        let mut game=Game::new(&chart,1.0,false,0.0,Mode::H0,false);
+        game.engine.input(Edge{source_us:0,lane:0,down:true});game.engine.advance(500_000);game.complete=true;
+        let SaveStatus::Saved{id:old,..}=db.save("a","Song","Artist","Hard",&chart,&game,1.0,None,&Options::default()).unwrap() else{panic!("not saved")};
+        db.conn.execute_batch("DROP INDEX scores_attempt_key; ALTER TABLE scores DROP COLUMN attempt_key; DROP TABLE play_sessions; DROP TABLE score_ratings; PRAGMA user_version=2;").unwrap();
+        let mut db=Store::init(db.conn).unwrap();assert_eq!(db.recorded(old).unwrap().record.accuracy,100.0);assert!(db.replay(old,"a").unwrap().journal.is_some());
+        let mut a=Attempt{key:"unique".into(),owner:"test".into(),meta:Metadata{chart_id:"a".into(),title:"Song".into(),artist:"Artist".into(),difficulty:"Hard".into(),pack:"Pack".into(),rate:1.0,msd:None,chart_duration_ms:1000},started_at_ms:1000,updated_at_ms:2000,active_ns:1_000_000_000,paused_ns:0,elapsed_ns:1_000_000_000,counts:Counts::from(&game.engine.score),outcome:Outcome::InProgress};
+        crate::analytics::write(&db.conn,&a,None).unwrap();let checkpoint=a.clone();
+        a.outcome=Outcome::Completed;a.active_ns=2_000_000_000;a.elapsed_ns=a.active_ns;a.updated_at_ms=3000;
+        let SaveStatus::Saved{id,..}=db.save_with_attempt("a","Song","Artist","Hard",&chart,&game,1.0,None,&Options::default(),Some(&a)).unwrap() else{panic!("not saved")};
+        crate::analytics::write(&db.conn,&checkpoint,None).unwrap();
+        let row:(i64,String,i64)=db.conn.query_row("SELECT score_id,outcome,active_play_ms FROM play_sessions",[],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();assert_eq!(row,(id,"completed".into(),2000));
+        let activity=db.activity(&[],i64::MIN,i64::MAX).unwrap();assert_eq!((activity.attempts,activity.recorded_ms,activity.legacy_completed,activity.legacy_time_unknown),(2,2000,1,1));
+        // Analytics failure must not discard the score or double-count the stale checkpoint.
+        a.key="failure".into();a.outcome=Outcome::InProgress;crate::analytics::write(&db.conn,&a,None).unwrap();a.outcome=Outcome::Completed;
+        db.conn.execute_batch("CREATE TRIGGER block_session_update BEFORE UPDATE ON play_sessions WHEN NEW.outcome='completed' BEGIN SELECT RAISE(ABORT,'test'); END;").unwrap();
+        assert!(matches!(db.save_with_attempt("a","Song","Artist","Hard",&chart,&game,1.0,None,&Options::default(),Some(&a)).unwrap(),SaveStatus::Saved{..}));
+        let activity=db.activity(&[],i64::MIN,i64::MAX).unwrap();assert_eq!((activity.attempts,activity.completed,activity.legacy_completed,activity.in_progress),(3,3,2,0));
+    }
     #[test]fn historical_timing_bins_match_live_and_ignore_non_hits(){
         let raw="note\trow\tlane\tjudgment\treal_us\toffset_real_us\n0\t0\t0\tW1\t0\t0\n1\t1\t1\tW2\t0\t-20000\n2\t2\t2\tMiss\t0\t\n3\t3\t3\tW3\t0\t200000\n";
         let bins=recorded_bins(raw).unwrap();assert_eq!((bins[8],bins[9],bins[18]),(1,1,1));assert_eq!(bins.iter().sum::<usize>(),3);
@@ -246,11 +285,11 @@ fn best(conn:&Connection,id:&str,rate:f64)->Result<Option<Best>,String>{
         assert!(matches!(db.save("a","Song","Artist","Hard",&chart,&game,1.0,None,&Options::default()).unwrap(),SaveStatus::Replay{..}));
         assert_eq!(db.top_five("a",1.0).unwrap().len(),1);
         // Recreate the P2 schema by dropping only the additive column.
-        db.conn.execute_batch("ALTER TABLE scores DROP COLUMN replay_tsv; PRAGMA user_version=1;").unwrap();
+        db.conn.execute_batch("DROP INDEX scores_attempt_key; ALTER TABLE scores DROP COLUMN attempt_key; ALTER TABLE scores DROP COLUMN replay_tsv; DROP TABLE play_sessions; DROP TABLE score_ratings; PRAGMA user_version=1;").unwrap();
         let db=Store::init(db.conn).unwrap();
         let r=db.replay(id,"a").unwrap();assert!(r.journal.is_none());assert!(r.prepare(&chart).unwrap().legacy);
         let db=Store::init(db.conn).unwrap();assert_eq!(db.top_five("a",1.0).unwrap().len(),1);
-        assert_eq!(db.conn.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0)).unwrap(),2);
+        assert_eq!(db.conn.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0)).unwrap(),4);
     }
     #[test]fn history_order_groups_and_best_scope(){
         let chart=CompiledChart::new(vec![Note{row:0,lane:0,kind:NoteKind::Tap,hit_us:0,tail_row:None,end_us:None,judgable:true,keysound_index:None}]);

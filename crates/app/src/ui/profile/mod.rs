@@ -1,0 +1,278 @@
+//! Profile is read-only. Queries run only on entry, reload or date changes.
+mod charts;
+mod skills;
+use crate::analytics::rating::Summary as Ratings;
+use quatrill_content::difficulty::SKILLSETS;
+use crate::{analytics::profile::{self as data,Profile,Range,Period,Totals,Count},scores::Store};
+use quatrill_content::library::ChartEntry;
+use egui_sdl3::egui::{self,Align2,FontId,RichText,Rect,Sense,Stroke,Ui,Vec2,pos2};
+use super::{theme::Theme,icons::Icon,widgets as qw,header,navigation::{controller::*,menu::{self as nm,Menu}}};
+use charts::{heading,note,legend,Bar,bars,metric};
+const SIDEBAR:GroupId=GroupId("profile.sidebar");
+const CALENDAR:GroupId=GroupId("profile.calendar");
+#[derive(Clone,Copy,Default,PartialEq,Eq)]enum Tab{#[default]Overview,Activity,Skills}
+impl Tab{fn label(self)->&'static str{match self{Self::Overview=>"Overview",Self::Activity=>"Activity",Self::Skills=>"Skills"}}}
+#[derive(Clone,Copy)]enum Action{Back,Reload,Tab(Tab),Range(Range),Period(Period),Day(i64),Skill(usize),Recorded(i64)}
+impl Action{fn id(self)->NavId{match self{Self::Back=>NavId::fixed("profile.back"),Self::Reload=>NavId::fixed("profile.reload"),Self::Tab(v)=>NavId::dynamic("profile.tab",[v.label().into()]),Self::Range(v)=>NavId::dynamic("profile.range",[v.label().into()]),Self::Period(v)=>NavId::dynamic("profile.period",[v.label().into()]),Self::Day(d)=>NavId::dynamic("profile.day",[d.to_string().into()]),Self::Skill(k)=>NavId::dynamic("profile.skill",[k.to_string().into()]),Self::Recorded(id)=>NavId::dynamic("profile.rated-score",[id.to_string().into()])}}}
+#[derive(Default)]pub struct Screen{tab:Tab,range:Range,period:Period,selected_day:Option<i64>,snapshot:Option<Result<Profile,String>>,menu:Menu<Action>,scroll:[f32;3],ratings:Option<Result<Ratings,String>>,skill:usize}
+pub enum Outcome{Back,Recorded(i64),Reload}
+impl Screen{
+    pub fn invalidate(&mut self){self.snapshot=None;self.invalidate_ratings();}
+    pub fn invalidate_ratings(&mut self){self.ratings=None;}
+    pub fn enter(&mut self){self.invalidate();self.menu.reset();}
+    pub fn begin(&mut self){self.menu.begin();}
+    pub fn command(&mut self,c:NavCommand){self.menu.commands.push_back(c);}
+    pub fn cancel(&mut self){self.menu.commands.clear();}
+    pub fn header(&mut self,ui:&mut Ui,t:&Theme,frame:&NavFrame){self.menu.row(nm::TOOLBAR);let r=header::back(ui,t,true,false);track(&mut self.menu,frame,ui,t,nm::TOOLBAR,Action::Back,&r);header::title(ui,t,"Profile");ui.with_layout(egui::Layout::right_to_left(egui::Align::Center),|ui|{let r=qw::icon_button(ui,t,Icon::Refresh,"Reload profile",true);track(&mut self.menu,frame,ui,t,nm::TOOLBAR,Action::Reload,&r);});}
+    /// PageStack retains the originating Profile frame when opening a score.
+    pub fn draw(&mut self,root:&mut Ui,t:&Theme,store:Option<&Store>,library:&[ChartEntry],frame:&mut NavFrame,rating_running:bool,rating_error:Option<&str>)->Option<Outcome>{
+        if self.snapshot.is_none(){self.snapshot=Some(store.ok_or_else(||"Score database unavailable".to_string()).and_then(|s|s.profile(library,self.range)));}
+        if self.ratings.is_none()&&self.tab!=Tab::Activity{self.ratings=Some(store.ok_or_else(||"Score database unavailable".to_string()).and_then(|s|s.ratings(self.range)));}
+        let width=root.available_rect_before_wrap().width();
+        if width>=540.0{let sidebar=(width*0.22).clamp(132.0,190.0);egui::Panel::left("profile-sidebar").resizable(false).default_size(sidebar).size_range(sidebar..=sidebar).show_separator_line(true).frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(12))).show_inside(root,|ui|{self.tabs(ui,t,frame,true);});}
+        let tab=self.tab;let scroll_index=match tab{Tab::Overview=>0,Tab::Activity=>1,Tab::Skills=>2};
+        egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.background).inner_margin(egui::Margin::same(20))).show_inside(root,|ui|{
+            if width<540.0{ui.horizontal_wrapped(|ui|{self.tabs(ui,t,frame,false);});}
+            header::title(ui,t,tab.label());self.menu.row(nm::FILTERS);
+            ui.horizontal_wrapped(|ui|{for range in Range::ALL{let r=ui.add_sized([56.0,32.0],egui::Button::new(range.label()).selected(self.range==range).corner_radius(0));track(&mut self.menu,frame,ui,t,nm::FILTERS,Action::Range(range),&r);}});
+            ui.add_space(8.0);ui.separator();ui.add_space(6.0);
+            self.menu.scroll.offset=self.scroll[scroll_index];let requested=self.menu.result_scroll().requested(ui.available_height().max(1.0));
+            let mut area=egui::ScrollArea::vertical().id_salt(("profile-scroll",scroll_index)).auto_shrink([false,false]);if let Some(offset)=requested{area=area.vertical_scroll_offset(offset);}
+            let out=area.show(ui,|ui|{
+                match self.snapshot.as_ref().expect("loaded"){
+                    Err(e)=>{ui.colored_label(t.warning,format!("Profile unavailable: {e}"));note(ui,t,"Use Reload to try again.");},
+                    Ok(p)=>{note(ui,t,format!("{} – {} · Local dates",data::date_label(p.first),data::date_label(p.today)));if p.total.attempts()==0{note(ui,t,"No plays in this range. Completed scores and new manual attempts will appear here.");}
+                        match tab{
+                            Tab::Overview=>overview(ui,t,p,self.ratings.as_ref().and_then(|r|r.as_ref().ok()),rating_running),
+                            Tab::Activity=>activity(ui,t,p,self.period,self.selected_day,&mut self.menu,frame),
+                            Tab::Skills=>skills::draw(ui,t,self.ratings.as_ref(),self.skill,rating_running,rating_error,&mut self.menu,frame),
+                        }
+                    }
+                }
+            });self.scroll[scroll_index]=out.state.offset.y;
+        });
+        match self.menu.finish_ordered(frame,SIDEBAR,None,None,&[nm::TOOLBAR,SIDEBAR,nm::FILTERS,CALENDAR,nm::ACTIONS,nm::LIST]){
+            Intent::Back|Intent::Activate(Action::Back)=>return Some(Outcome::Back),
+            Intent::Activate(Action::Reload)=>{self.invalidate();return Some(Outcome::Reload);},Intent::Activate(Action::Tab(v))=>self.tab=v,
+            Intent::Activate(Action::Range(v))=>{if v!=self.range{self.range=v;self.selected_day=None;self.invalidate();}},
+            Intent::Activate(Action::Period(v))=>self.period=v,Intent::Activate(Action::Day(v))=>self.selected_day=Some(v),Intent::Activate(Action::Skill(k))=>self.skill=k,Intent::Activate(Action::Recorded(id))=>return Some(Outcome::Recorded(id)),_=>{},
+        }None
+    }
+    fn tabs(&mut self,ui:&mut Ui,t:&Theme,frame:&NavFrame,vertical:bool){if !vertical{self.menu.row(SIDEBAR);}for tab in [Tab::Overview,Tab::Activity,Tab::Skills]{if vertical{self.menu.row(SIDEBAR);}let r=if vertical{super::settings::components::sidebar_item(ui,t,match tab{Tab::Overview=>Icon::Activity,Tab::Activity=>Icon::Timer,Tab::Skills=>Icon::Target},tab.label(),self.tab==tab)}else{ui.add_sized([100.0,32.0],egui::Button::new(tab.label()).selected(self.tab==tab).corner_radius(0))};track(&mut self.menu,frame,ui,t,SIDEBAR,Action::Tab(tab),&r);}}
+}
+fn track(menu:&mut Menu<Action>,frame:&NavFrame,ui:&Ui,t:&Theme,g:GroupId,a:Action,r:&egui::Response){let id=a.id();if menu.reveal&&frame.is_active(&id)&&matches!(g,nm::ACTIONS|CALENDAR|nm::LIST){r.scroll_to_me(None);}menu.track(frame,ui,t,g,id,TargetKind::Button,a,r,false);}
+fn duration(ms:u64)->String{let s=ms/1000;if s>=3600{format!("{}h {:02}m",s/3600,s%3600/60)}else if s>=60{format!("{}m {:02}s",s/60,s%60)}else{format!("{s}s")}}
+fn overview(ui:&mut Ui,t:&Theme,p:&Profile,ratings:Option<&Ratings>,running:bool){
+    let a=&p.total;let metrics=[("Player Rating",skills::value(ratings.and_then(|r|r.player.map(|v|v[0]))),String::new()),("Peak SSR",skills::value(ratings.and_then(|r|r.peak)),String::new()),("Play Time",if a.time()==0&&a.unknown>0{"—".into()}else{duration(a.time())},format!("{} recorded · {} estimated",duration(a.recorded),duration(a.estimated))), ("Attempts",a.attempts().to_string(),format!("{} completed",a.completed())),("Unique Charts",p.charts.to_string(),"Distinct chart IDs".into()),("Best Combo",a.combo.to_string(),"Selected range".into()),("Active Days",p.days.len().to_string(),format!("{} day longest streak",p.longest_streak)),("Judged Notes",a.heads.to_string(),"Total judged heads".into())];
+    let n=if ui.available_width()>=900.0{4}else if ui.available_width()>=420.0{2}else{1};for chunk in metrics.chunks(n){ui.columns(n,|cols|{for (col,(label,value,detail)) in cols.iter_mut().zip(chunk){
+        if *label=="Player Rating"||*label=="Peak SSR"{let tip=skills::coverage(ratings,running,*label=="Player Rating");metric(col,t,label,value,detail).on_hover_text(tip);}else{metric(col,t,label,value,detail);}
+    }});ui.add_space(7.0);}
+    if a.unknown>0{note(ui,t,format!("{} legacy plays have unknown duration; time total is incomplete.",a.unknown));}
+    let width=ui.available_width();
+    let left=outcomes_width(ui,t,p);
+    if let Some(right)=overview_chart_width(width,left){
+        ui.horizontal_top(|ui|{
+            ui.spacing_mut().item_spacing.x=OVERVIEW_CHART_GAP;
+            let height=ui.allocate_ui_with_layout(Vec2::new(left,0.0),egui::Layout::top_down(egui::Align::Min),|ui|{
+                // The larger inter-chart gap must not spread the donut and its legend.
+                ui.spacing_mut().item_spacing.x=OVERVIEW_CHART_INNER_GAP;
+                ui.set_width(left);heading(ui,t,"Attempt Breakdown");outcomes(ui,t,p)
+            }).inner;
+            ui.allocate_ui_with_layout(Vec2::new(right,0.0),egui::Layout::top_down(egui::Align::Min),|ui|{
+                ui.spacing_mut().item_spacing.x=OVERVIEW_CHART_INNER_GAP;
+                ui.set_width(right);heading(ui,t,"Daily Play Time");time_chart_sized(ui,t,p,Period::Daily,Some(height));
+            });
+        });
+    }else{
+        heading(ui,t,"Attempt Breakdown");outcomes(ui,t,p);
+        heading(ui,t,"Daily Play Time");time_chart(ui,t,p,Period::Daily);
+    }
+}
+const OVERVIEW_CHART_GAP:f32=48.0;
+const OVERVIEW_CHART_INNER_GAP:f32=16.0;
+const OVERVIEW_TIME_MIN:f32=280.0;
+fn overview_chart_width(width:f32,left:f32)->Option<f32>{
+    let right=width-left-OVERVIEW_CHART_GAP;
+    (right>=OVERVIEW_TIME_MIN).then_some(right)
+}
+const OUTCOME_NAMES:[&str;6]=["Completed (tracked)","Retried","Abandoned","Interrupted","In progress","Legacy completed"];
+fn outcomes_width(ui:&Ui,t:&Theme,p:&Profile)->f32{
+    // Reserve the original 160pt donut and the actual legend width. The time
+    // chart receives the remaining space rather than splitting equally.
+    let font=egui::TextStyle::Body.resolve(ui.style());
+    let gap=ui.spacing().item_spacing.x;
+    let measure=|text:String,font:FontId|ui.painter().layout_no_wrap(text,font,t.text).size().x;
+    let rows=OUTCOME_NAMES.iter().zip(p.total.outcomes).map(|(name,count)|measure(format!("{name}: {count}"),font.clone())+10.0+gap).fold(0.0,f32::max);
+    let title=measure("Attempt Breakdown".into(),FontId::proportional(18.0));
+    (160.0+gap+rows+16.0).max(title+16.0)
+}
+fn time_chart(ui:&mut Ui,t:&Theme,p:&Profile,period:Period){time_chart_sized(ui,t,p,period,None);}
+fn time_chart_sized(ui:&mut Ui,t:&Theme,p:&Profile,period:Period,height:Option<f32>){
+    let (b,cut)=data::buckets(p,period);
+    let cutoff=if cut{format!("Showing latest {} {} buckets; totals above cover the selected range.",b.len(),period.label().to_lowercase())}else{String::new()};
+    if cut&&height.is_none(){note(ui,t,&cutoff);}
+    let values=b.iter().map(|(day,a)|Bar{label:if period==Period::Monthly{let(y,m,_)=data::date(*day);format!("{y:04}-{m:02}")}else{data::short_date(*day)},values:[a.recorded as f64/60000.0,a.estimated as f64/60000.0],tip:format!("{} · {}\n{} recorded\n{} estimated\n{} unknown duration · {} attempts{}",period.label(),data::date_label(*day),duration(a.recorded),duration(a.estimated),a.unknown,a.attempts(),if cut&&height.is_some(){format!("\n{cutoff}")}else{String::new()})}).collect::<Vec<_>>();
+    let format=|v:f64|if v>=60.0{format!("{:.1}h",v/60.0)}else{format!("{v:.1}m")};
+    let items=[("Recorded",t.accent),("Estimated",t.muted)];
+    if let Some(height)=height{
+        // Match the measured left-hand body, including the right-hand legend.
+        let legend_height=charts::inline_legend_height(ui,t,&items);
+        let plot_height=overview_plot_height(height,legend_height,ui.spacing().item_spacing.y);
+        charts::bars_with_height(ui,t,&values,[t.accent,t.muted],plot_height,format);
+        charts::inline_legend(ui,t,&items,legend_height);
+    }else{
+        bars(ui,t,&values,[t.accent,t.muted],format);legend(ui,t,&items);
+    }
+}
+fn overview_plot_height(body:f32,legend:f32,gap:f32)->f32{(body-legend-gap).max(48.0)}
+fn outcome_colors(t:&Theme)->[egui::Color32;6]{[t.success,t.warning,t.muted,t.danger,t.focus,t.border]}
+fn outcomes(ui:&mut Ui,t:&Theme,p:&Profile)->f32{let colors=outcome_colors(t);let a=&p.total;
+    ui.horizontal_wrapped(|ui|{charts::donut(ui,t,&a.outcomes,&colors,a.attempts());ui.vertical(|ui|{for (i,&name) in OUTCOME_NAMES.iter().enumerate(){ui.horizontal(|ui|{let(r,_)=ui.allocate_exact_size(Vec2::splat(10.0),Sense::hover());ui.painter().rect_filled(r,0,colors[i]);ui.label(format!("{name}: {}",a.outcomes[i]));});}});}).response.rect.height()
+}
+fn day_tip(d:i64,a:&Totals)->String{format!("{}\n{} recorded · {} estimated\n{} attempts · {} completed\n{} judged notes · {} unknown duration",data::date_label(d),duration(a.recorded),duration(a.estimated),a.attempts(),a.completed(),a.heads,a.unknown)}
+// The calendar uses a fixed pitch, independent of selected range, window
+// width and outcome height.
+const ACTIVITY_CALENDAR_CELL:f32=22.5;
+const ACTIVITY_CALENDAR_CELL_GAP:f32=4.5;
+const ACTIVITY_CALENDAR_PITCH:f32=ACTIVITY_CALENDAR_CELL+ACTIVITY_CALENDAR_CELL_GAP;
+const ACTIVITY_CALENDAR_GUTTER:f32=32.0;
+const ACTIVITY_CALENDAR_MIN:f32=200.0;
+const ACTIVITY_CALENDAR_MAX_WEEKS:i64=26;
+const ACTIVITY_CHART_GAP:f32=72.0;
+fn calendar_weeks(first:i64,today:i64)->i64{
+    ((data::monday(today)-data::monday(first))/7+1).clamp(1,ACTIVITY_CALENDAR_MAX_WEEKS)
+}
+fn calendar_grid_height(body:Option<f32>)->f32{
+    let grid=25.0+7.0*ACTIVITY_CALENDAR_PITCH;
+    body.map_or(grid,|h|grid.max(h))
+}
+fn calendar(ui:&mut Ui,t:&Theme,p:&Profile,selected:Option<i64>,menu:&mut Menu<Action>,frame:&NavFrame,body:Option<f32>){
+    let width=ui.available_width().max(1.0);let last=data::monday(p.today);
+    let weeks=calendar_weeks(p.first,p.today);let start=last-(weeks-1)*7;
+    let selected=selected.filter(|d|*d>=p.first&&*d>=start&&*d<=p.today).unwrap_or(p.today);
+    let cell=ACTIVITY_CALENDAR_PITCH;
+    let height=calendar_grid_height(body);
+    let (rect,_)=ui.allocate_exact_size(Vec2::new(width,height),Sense::hover());let painter=ui.painter_at(rect);
+    for w in 0..weeks{let day=start+w*7;if w==0||data::date(day).1!=data::date(day-7).1{painter.text(rect.min+egui::vec2(29.0+w as f32*cell,5.0),Align2::LEFT_TOP,data::short_date(day),FontId::proportional(10.0),t.muted);}}
+    for d in 0..7{menu.row(CALENDAR);if d%2==0{painter.text(rect.min+egui::vec2(0.0,25.0+(d as f32+0.5)*cell),Align2::LEFT_CENTER,["M","T","W","T","F","S","S"][d as usize],FontId::proportional(10.0),t.muted);}for w in 0..weeks{let day=start+w*7+d;if day<p.first||day>p.today{continue;}
+        let a=p.days.get(&day).copied().unwrap_or_default();let min=rect.min+egui::vec2(29.0+w as f32*cell,25.0+d as f32*cell);let r=Rect::from_min_size(min,Vec2::splat(ACTIVITY_CALENDAR_CELL));let response=ui.interact(r,ui.id().with(("profile-day",day)),Sense::click());
+        let level=if a.time()==0{0}else if a.time()<30*60_000{1}else if a.time()<60*60_000{2}else if a.time()<120*60_000{3}else{4};let color=if level==0{t.surface}else{mix(t.surface,t.accent,level as f32/4.0)};painter.rect_filled(r,0,color);
+        if a.unknown>0||a.attempts()>0&&a.time()==0{painter.line_segment([r.left_bottom(),r.right_top()],Stroke::new(1.0_f32,t.warning));}if selected==day||response.hovered(){painter.rect_stroke(r,0,Stroke::new(1.0_f32,t.focus),egui::StrokeKind::Inside);}
+        track(menu,frame,ui,t,CALENDAR,Action::Day(day),&response);
+        let mut tip=day_tip(day,&a);
+        if selected==day{tip.push_str(&format!("\n{} active days · {} current streak · {} longest streak (selected range)",p.days.len(),p.current_streak,p.longest_streak));}
+        response.on_hover_text(tip);
+    }}
+}
+// Keep the accepted 7D column width as a base for the heading.
+// Each extra displayed week beyond the 7D reference adds one fixed pitch,
+// so the outcome chart moves right even before the grid exceeds 200pt.
+fn activity_calendar_preferred_width(weeks:i64,reference_weeks:i64,min_width:f32)->f32{
+    let weeks=weeks.clamp(1,ACTIVITY_CALENDAR_MAX_WEEKS);
+    let extra=(weeks-reference_weeks.clamp(1,2)).max(0) as f32*ACTIVITY_CALENDAR_PITCH;
+    (min_width+extra).max(ACTIVITY_CALENDAR_GUTTER+weeks as f32*ACTIVITY_CALENDAR_PITCH)
+}
+fn activity_row_fits(width:f32,right:f32,left:f32)->bool{
+    left+ACTIVITY_CHART_GAP+right<=width
+}
+fn activity_top(ui:&mut Ui,t:&Theme,p:&Profile,selected:Option<i64>,menu:&mut Menu<Action>,frame:&NavFrame){
+    let width=ui.available_width();let right=outcomes_width(ui,t,p);
+    let weeks=calendar_weeks(p.first,p.today);
+    let reference_weeks=calendar_weeks(p.today-6,p.today);
+    let title=ui.painter().layout_no_wrap("Activity Calendar".into(),FontId::proportional(18.0),t.text).size().x;
+    let left=activity_calendar_preferred_width(weeks,reference_weeks,ACTIVITY_CALENDAR_MIN.max(title+8.0));
+    if activity_row_fits(width,right,left){
+        // Measure the right column first to preserve the shared body height,
+        // but anchor it to the compact group's edge, not the page's right edge.
+        let group_width=left+ACTIVITY_CHART_GAP+right;
+        ui.allocate_ui_with_layout(Vec2::new(group_width,0.0),egui::Layout::right_to_left(egui::Align::Min),|ui|{
+            ui.set_width(group_width);ui.spacing_mut().item_spacing.x=ACTIVITY_CHART_GAP;
+            let height=ui.allocate_ui_with_layout(Vec2::new(right,0.0),egui::Layout::top_down(egui::Align::Min),|ui|{
+                ui.spacing_mut().item_spacing.x=OVERVIEW_CHART_INNER_GAP;
+                ui.set_width(right);heading(ui,t,"Attempt Outcomes");outcomes(ui,t,p)
+            }).inner;
+            ui.allocate_ui_with_layout(Vec2::new(left,0.0),egui::Layout::top_down(egui::Align::Min),|ui|{
+                ui.spacing_mut().item_spacing.x=OVERVIEW_CHART_INNER_GAP;
+                ui.set_width(left);heading(ui,t,"Activity Calendar");calendar(ui,t,p,selected,menu,frame,Some(height));
+            });
+        });
+    }else{
+        heading(ui,t,"Activity Calendar");
+        if width>=left{
+            ui.allocate_ui_with_layout(Vec2::new(left,0.0),egui::Layout::top_down(egui::Align::Min),|ui|{
+                ui.set_width(left);calendar(ui,t,p,selected,menu,frame,None);
+            });
+        }else{
+            // Do not shrink cells or silently drop weeks on narrow windows.
+            egui::ScrollArea::horizontal().id_salt("profile-calendar-horizontal").auto_shrink([false,true]).show(ui,|ui|{
+                ui.set_width(left);calendar(ui,t,p,selected,menu,frame,None);
+            });
+        }
+        heading(ui,t,"Attempt Outcomes");outcomes(ui,t,p);
+    }
+}
+fn distribution(ui:&mut Ui,t:&Theme,labels:&[&str],values:&[Count],stack:bool){let b=labels.iter().zip(values).map(|(label,c)|Bar{label:(*label).into(),values:if stack{[c.completed as f64,c.unfinished as f64]}else{[c.total() as f64,0.0]},tip:format!("{label}\n{} attempts · {} completed · {} not completed",c.total(),c.completed,c.unfinished)}).collect::<Vec<_>>();bars(ui,t,&b,[t.accent,t.warning],|v|format!("{v:.1}"));if stack{legend(ui,t,&[("Completed",t.accent),("Not completed",t.warning)]);}}
+fn activity(ui:&mut Ui,t:&Theme,p:&Profile,period:Period,selected:Option<i64>,menu:&mut Menu<Action>,frame:&NavFrame){
+    activity_top(ui,t,p,selected,menu,frame);
+    heading(ui,t,"Play Time");menu.row(nm::ACTIONS);ui.horizontal_wrapped(|ui|{for v in Period::ALL{let r=ui.add_sized([86.0,32.0],egui::Button::new(v.label()).selected(period==v).corner_radius(0));track(menu,frame,ui,t,nm::ACTIONS,Action::Period(v),&r);}});time_chart(ui,t,p,period);
+    if ui.available_width()>=1050.0{ui.columns(2,|cols|{heading(&mut cols[0],t,"Difficulty Distribution");distribution(&mut cols[0],t,&data::DIFFICULTY_LABELS,&p.difficulty,true);heading(&mut cols[1],t,"Rate Distribution");distribution(&mut cols[1],t,&data::RATE_LABELS,&p.rates,false);});}else{heading(ui,t,"Difficulty Distribution");distribution(ui,t,&data::DIFFICULTY_LABELS,&p.difficulty,true);heading(ui,t,"Rate Distribution");distribution(ui,t,&data::RATE_LABELS,&p.rates,false);}
+    heading(ui,t,"Most Played Packs");let max=p.packs.first().map_or(1,|v|v.1).max(1);for (pack,count) in p.packs.iter().take(8){ui.horizontal_wrapped(|ui|{ui.label(pack);ui.label(RichText::new(format!("{count} plays")).color(t.muted));});let(r,_)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(1.0),8.0),Sense::hover());ui.painter().rect_filled(r,0,t.surface);ui.painter().rect_filled(Rect::from_min_size(r.min,Vec2::new(r.width()*(*count as f64/max as f64) as f32,r.height())),0,t.accent);ui.add_space(5.0);}if p.packs.len()>8{note(ui,t,format!("{} other packs · {} plays",p.packs.len()-8,p.packs.iter().skip(8).map(|v|v.1).sum::<u64>()));}if p.packs.is_empty(){note(ui,t,"No pack data.");}
+}
+
+fn mix(a:egui::Color32,b:egui::Color32,f:f32)->egui::Color32{let v=|x:u8,y:u8|(x as f32+(y as f32-x as f32)*f).round() as u8;egui::Color32::from_rgb(v(a.r(),b.r()),v(a.g(),b.g()),v(a.b(),b.b()))}
+
+#[cfg(test)]mod tests{
+    use super::*;
+    #[test]fn overview_charts_keep_breakdown_width(){
+        assert_eq!(overview_chart_width(687.0,360.0),None);
+        assert_eq!(overview_chart_width(688.0,360.0),Some(280.0));
+        assert_eq!(overview_chart_width(1000.0,360.0),Some(592.0));
+        for width in [320.0,640.0,800.0,1200.0,1920.0]{for left in [330.0,360.0,420.0]{
+            if let Some(right)=overview_chart_width(width,left){assert!(right>=OVERVIEW_TIME_MIN);assert_eq!(left+right+OVERVIEW_CHART_GAP,width);}
+        }}
+    }
+    #[test]fn overview_body_includes_legend_and_gap(){
+        for body in [160.0,180.0,232.0,280.0]{for legend in [16.0,20.0,32.0]{for gap in [4.0,8.0,12.0]{
+            let plot=overview_plot_height(body,legend,gap);assert_eq!(plot+legend+gap,body);
+        }}}
+        assert_eq!(overview_plot_height(40.0,20.0,8.0),48.0);
+    }
+    #[test]fn activity_row_grows_with_weeks_not_window_width(){
+        let right=360.0;let min=ACTIVITY_CALENDAR_MIN;
+        for reference in [1,2]{
+            let seven=activity_calendar_preferred_width(reference,reference,min);
+            assert_eq!(seven,200.0);
+            assert!(!activity_row_fits(631.0,right,seven));
+            assert!(activity_row_fits(632.0,right,seven));
+            let mut previous=seven;
+            for weeks in reference+1..=ACTIVITY_CALENDAR_MAX_WEEKS{
+                let left=activity_calendar_preferred_width(weeks,reference,min);
+                assert_eq!(left-previous,ACTIVITY_CALENDAR_PITCH);
+                assert!(left>=ACTIVITY_CALENDAR_GUTTER+weeks as f32*ACTIVITY_CALENDAR_PITCH);
+                let group=left+right+ACTIVITY_CHART_GAP;
+                assert!(!activity_row_fits(group-1.0,right,left));
+                assert!(activity_row_fits(group,right,left));
+                assert!(activity_row_fits(group+500.0,right,left));
+                previous=left;
+            }
+            assert_eq!(activity_calendar_preferred_width(100,reference,min),previous);
+        }
+    }
+    #[test]fn calendar_fixed_cells_preserve_alignment_and_minimum_height(){
+        let grid=25.0+7.0*ACTIVITY_CALENDAR_PITCH;
+        assert_eq!(ACTIVITY_CALENDAR_CELL,22.5);
+        assert_eq!(ACTIVITY_CALENDAR_CELL_GAP,4.5);
+        assert_eq!(ACTIVITY_CALENDAR_PITCH,27.0);
+        assert_eq!(calendar_grid_height(None),grid);
+        for body in [0.0,160.0,180.0,213.0,214.0,215.0,220.0]{
+            assert_eq!(calendar_grid_height(Some(body)),body.max(grid));
+        }
+        for today in 0..14{for days in [7,30,90,300]{
+            let weeks=calendar_weeks(today-days+1,today);
+            assert!((1..=ACTIVITY_CALENDAR_MAX_WEEKS).contains(&weeks));
+            assert_eq!(weeks,((data::monday(today)-data::monday(today-days+1))/7+1).min(26));
+        }}
+    }
+    #[test]fn stable_distinct_controls(){let ids=[Action::Back,Action::Reload,Action::Tab(Tab::Overview),Action::Tab(Tab::Activity),Action::Tab(Tab::Skills),Action::Skill(0),Action::Skill(1),Action::Recorded(1),Action::Recorded(2),Action::Range(Range::Days7),Action::Range(Range::Days30),Action::Period(Period::Daily),Action::Period(Period::Weekly),Action::Day(0),Action::Day(1)].map(Action::id);for (i,id) in ids.iter().enumerate(){assert!(!ids[..i].contains(id));}}
+    #[test]fn reload_keeps_tab_range_and_scroll(){let mut s=Screen::default();s.tab=Tab::Activity;s.range=Range::Days90;s.scroll=[15.0,70.0,0.0];s.selected_day=Some(42);s.snapshot=Some(Err("fixture".into()));s.enter();assert!(s.snapshot.is_none());assert!(s.tab==Tab::Activity&&s.range==Range::Days90);assert_eq!(s.scroll,[15.0,70.0,0.0]);assert_eq!(s.selected_day,Some(42));}
+}

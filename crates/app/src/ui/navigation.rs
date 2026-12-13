@@ -14,6 +14,7 @@ use controller::NavFrame;
 pub enum Page {
     Library,
     Scores,
+    Profile,
     Settings,
     Calibration,
     ChartHistory,

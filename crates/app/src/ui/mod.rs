@@ -19,3 +19,5 @@ pub mod session_nav;
 
 pub mod chart_history;
 pub mod calibration;
+
+pub mod profile;

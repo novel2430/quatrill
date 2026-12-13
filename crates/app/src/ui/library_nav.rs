@@ -12,13 +12,13 @@ pub const DETAILS:GroupId=GroupId("library.details");
 pub const NOTICE:GroupId=GroupId("library.notice");
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub enum Action {
-    Settings,Scores,Refresh,Search,Clear,Sort,Limit,Min,Max,Rate,Random,
+    Settings,Scores,Profile,Refresh,Search,Clear,Sort,Limit,Min,Max,Rate,Random,
     Pack(usize),Song(usize),Play,History,Replay,Chart(String),Cmod,Xmod,Speed,
     Offset,ResetOffset,Autoplay,Favorite,Preview,Dismiss,
 }
 impl Action {
     pub fn fixed(&self)->NavId {NavId::fixed(match self {
-        Self::Settings=>"lib.settings",Self::Scores=>"lib.scores",Self::Refresh=>"lib.refresh",
+        Self::Settings=>"lib.settings",Self::Scores=>"lib.scores",Self::Profile=>"lib.profile",Self::Refresh=>"lib.refresh",
         Self::Search=>"lib.search",Self::Clear=>"lib.clear",Self::Sort=>"lib.sort",Self::Limit=>"lib.limit",
         Self::Min=>"lib.min",Self::Max=>"lib.max",Self::Rate=>"lib.rate",Self::Random=>"lib.random",
         Self::Play=>"lib.play",Self::History=>"lib.history",Self::Replay=>"lib.replay",Self::Cmod=>"lib.cmod",
@@ -128,7 +128,7 @@ mod tests {
         let prefs=Preferences::default();let packs=Packs{rows:&[],viewport:5};let songs=Songs{rows:&[],viewport:5};
         let target=|action:Action,enabled|NavTarget{id:action.fixed(),enabled,rect:None,kind:TargetKind::Button,action};
         let mut ui=UiState::default();
-        ui.start_row(TOOLBAR);for a in [Action::Settings,Action::Scores,Action::Refresh]{ui.toolbar.push_front(target(a,true));}
+        ui.start_row(TOOLBAR);for a in [Action::Settings,Action::Profile,Action::Scores,Action::Refresh]{ui.toolbar.push_front(target(a,true));}
         ui.start_row(FILTERS);for a in [Action::Search,Action::Clear,Action::Sort]{ui.filters.push(target(a,true));}
         ui.start_row(FILTERS);for (a,e) in [(Action::Limit,true),(Action::Min,false),(Action::Max,false),(Action::Rate,true),(Action::Random,true)]{ui.filters.push(target(a,e));}
         ui.start_row(DETAILS);ui.details.push(target(Action::Play,true));
@@ -137,6 +137,7 @@ mod tests {
         let r=ui.registry(&packs,&songs,&prefs,0);let mut f=NavFrame::default();
         f.apply(&r,FocusTransition::Group(TOOLBAR));assert_eq!(f.active().unwrap().item,Action::Refresh.fixed());
         f.command(&r,NavCommand::Move(Direction::Right));assert_eq!(f.active().unwrap().item,Action::Scores.fixed());
+        f.command(&r,NavCommand::Move(Direction::Right));assert_eq!(f.active().unwrap().item,Action::Profile.fixed());
         f.apply(&r,FocusTransition::Item(Action::Sort.fixed()));f.command(&r,NavCommand::Move(Direction::Down));assert_eq!(f.active().unwrap().item,Action::Limit.fixed());
         f.command(&r,NavCommand::Move(Direction::Right));assert_eq!(f.active().unwrap().item,Action::Rate.fixed());
         f.command(&r,NavCommand::Move(Direction::Up));assert_eq!(f.active().unwrap().item,Action::Search.fixed());
