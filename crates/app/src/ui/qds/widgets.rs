@@ -77,7 +77,10 @@ pub fn action_button(ui:&mut Ui,t:&Theme,icon:Icon,label:&str,enabled:bool)->Res
     action_sized(ui,t,icon,label,enabled,15.0)
 }
 pub fn action_sized(ui:&mut Ui,t:&Theme,icon:Icon,label:&str,enabled:bool,font_size:f32)->Response {
-    button(ui,t,icon,label,label,Kind::Normal,enabled,Vec2::new(0.0,super::tokens::CONTROL_HEIGHT),font_size)
+    action_sized_tip(ui,t,icon,label,enabled,font_size,label)
+}
+pub fn action_sized_tip(ui:&mut Ui,t:&Theme,icon:Icon,label:&str,enabled:bool,font_size:f32,tooltip:&str)->Response {
+    button(ui,t,icon,label,tooltip,Kind::Normal,enabled,Vec2::new(0.0,super::tokens::CONTROL_HEIGHT),font_size)
 }
 pub fn primary_button(ui:&mut Ui,t:&Theme,icon:Icon,label:&str,enabled:bool,size:Vec2)->Response {
     button(ui,t,icon,label,label,Kind::Primary,enabled,size,15.0)

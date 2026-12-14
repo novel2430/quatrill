@@ -144,8 +144,8 @@ impl BrowseState {
         }
     }
     fn poll_refresh(&mut self){let mut finished=false;let mut reload=false;if let Some(rx)=&self.refresh{loop{match rx.try_recv(){
-        Ok(ScanEvent::RootStarted(p))=>self.status=format!("Scanning {}",p.display()),
-        Ok(ScanEvent::File{done,total,..})=>self.status=format!("Scanning {done}/{total} files"),
+        Ok(ScanEvent::RootStarted(p))=>{eprintln!("{} {}",terminal::stderr().paint(TermStyle::Heading,"Scanning"),p.display());self.status="Scanning library…".into();},
+        Ok(ScanEvent::File{done,total,..})=>self.status=format!("Scanning {done}/{total}"),
         Ok(ScanEvent::RootFailed{path,message})=>{eprintln!("Songs root {}: {message}",path.display());if !self.refresh_partial{self.toasts.warning("Some Songs directories are unavailable.");}self.refresh_partial=true;},
         Ok(ScanEvent::Finished(r))=>{finished=true;match r{Ok(r)=>{reload=true;eprintln!("{} {} files · {} compiled · {} reused · {} diagnostics",terminal::stderr().paint(TermStyle::Success,"Scan:"),r.files_seen,r.charts_compiled,r.files_reused,r.diagnostics_new);},Err(e)=>self.toasts.error("Unable to refresh library.",&e)}break;},
         Err(TryRecvError::Disconnected)=>{finished=true;self.toasts.error("Unable to refresh library.","Scan worker disconnected");break;},Err(TryRecvError::Empty)=>break,
@@ -538,7 +538,7 @@ impl BrowseState {
         if let Some(menu)=self.activities.active_history_menu(){menu.begin();}
         self.top(root,&t);
         if self.activities.current()==Kind::Profile{
-            if self.prefs.navigation.indicator{egui::Panel::bottom("profile-nav-indicator").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(8))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|super::navigation::preferences::indicator(ui,self.activities.nav(),self.prefs.navigation));});}
+            super::qds::bottom_line::bar(root,&t,"profile-bottom-line",super::navigation::preferences::status(self.activities.nav(),self.prefs.navigation),None);
             let (p,nav)=self.activities.profile();match p.draw(root,&t,self.scores.as_ref(),&self.charts,nav,self.rating_worker.running(),self.rating_worker.analytics_running(),&mut self.toasts){
                 Some(super::profile::Outcome::Back)=>self.transition(Transition::Pop),
                 Some(super::profile::Outcome::Recorded(id))=>self.transition(Transition::Push(Destination::RecordedResults(id))),
@@ -546,14 +546,14 @@ impl BrowseState {
             }return;
         }
         if self.activities.current()==Kind::Calibration{
-            if !self.activities.calibration_running()&&self.prefs.navigation.indicator{egui::Panel::bottom("calibration-nav-indicator").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(8))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|super::navigation::preferences::indicator(ui,self.activities.nav(),self.prefs.navigation));});}
+            if !self.activities.calibration_running(){super::qds::bottom_line::bar(root,&t,"calibration-bottom-line",super::navigation::preferences::status(self.activities.nav(),self.prefs.navigation),None);}
             let (p,nav)=self.activities.calibration();match p.draw(root,&t,&self.prefs.gameplay,nav){
                 super::calibration::Outcome::Apply(mode,offset)=>{self.prefs.gameplay.apply_calibration(mode,offset);if self.save(){self.toasts.success(match mode{crate::calibration::Mode::Audio=>"Audio calibration applied.",crate::calibration::Mode::Visual=>"Visual calibration applied."});}},super::calibration::Outcome::Back=>self.transition(Transition::Pop),super::calibration::Outcome::None=>{},
             }
             return;
         }
         if matches!(self.activities.current(),Kind::Scores|Kind::ChartHistory|Kind::RecordedResults){
-            if self.prefs.navigation.indicator{egui::Panel::bottom("history-nav-indicator").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(8))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|super::navigation::preferences::indicator(ui,self.activities.nav(),self.prefs.navigation));});}
+            super::qds::bottom_line::bar(root,&t,"history-bottom-line",super::navigation::preferences::status(self.activities.nav(),self.prefs.navigation),None);
             let action=match self.activities.active_parts(){
                 Some((Activity::Scores(p),nav))=>p.model.draw(root,&t,self.scores.as_ref(),&self.available,&mut p.menu,nav,&mut self.toasts),
                 Some((Activity::ChartHistory(p),nav))=>p.model.draw(root,&t,&self.available,&mut p.menu,nav),
@@ -569,11 +569,17 @@ impl BrowseState {
             if let Some(a)=action{self.score_action(a);}return;
         }
         self.rebuild();
-        egui::Panel::bottom("library-footer").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(10))).show_inside(root,|ui|{ui.horizontal_wrapped(|ui|{ui.label(RichText::new(format!("{} songs · {} charts",self.activities.library.rows.len(),self.charts.len())).color(t.muted).size(12.0));super::navigation::preferences::indicator(ui,self.activities.nav(),self.prefs.navigation);if !self.status.is_empty(){ui.small(&self.status);}});});
+        let nav=super::navigation::preferences::status(self.activities.nav(),self.prefs.navigation);
         if self.activities.current()==Kind::Settings{
+            let library=self.activities.settings().0.category()==super::settings::Category::Library;
+            let context=(library&&!self.status.is_empty()).then_some(self.status.as_str());
+            super::qds::bottom_line::bar(root,&t,"settings-bottom-line",nav,context);
             self.settings(root,&t);
             return;
         }
+        let counts=model::visible_counts(&self.activities.library.rows);
+        let context=if !self.status.is_empty(){self.status.clone()}else{format!("{} songs · {} charts",counts.0,counts.1)};
+        super::qds::bottom_line::bar(root,&t,"library-bottom-line",nav,Some(&context));
         // Two native egui splitters; the center fills the remaining space.
         let w=root.available_rect_before_wrap().width();
         let widths=model::panel_widths(w,self.prefs.pack_panel_width,self.prefs.detail_panel_width);

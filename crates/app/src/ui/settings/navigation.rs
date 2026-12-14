@@ -9,7 +9,7 @@ pub fn draw(ui:&mut egui::Ui,t:&Theme,prefs:&mut Preferences,nav:&mut SettingsNa
         let mut v=prefs.vim;let r=ui.checkbox(&mut v,"Enabled");if nav.button(frame,ui,t,n::NAVIGATION,n::id("vim-keymap"),r){prefs.vim=!prefs.vim;}
     });
     nav.row(n::NAVIGATION);
-    layout::row(ui,t,"Mode indicator","Show the active input mode and navigation group.",|ui|{
+    layout::row(ui,t,"Mode indicator","Show the active input mode in the bottom line.",|ui|{
         let mut v=prefs.indicator;let r=ui.checkbox(&mut v,"Enabled");if nav.button(frame,ui,t,n::NAVIGATION,n::id("mode-indicator"),r){prefs.indicator=!prefs.indicator;}
     });
     ui.separator();ui.add_space(layout::ROW_GAP);

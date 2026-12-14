@@ -38,6 +38,8 @@ pub struct SongKey(pub PathBuf,pub String,pub String);
 impl SongKey {pub fn of(c:&ChartEntry)->Self{Self(c.root.clone(),c.pack.clone(),c.song.clone())}}
 #[derive(Clone,Debug)]
 pub struct SongRow {pub key:SongKey,pub charts:Vec<usize>,pub score:u32}
+/// Both counts describe the same filtered view, not the entire database.
+pub fn visible_counts(rows:&[SongRow])->(usize,usize){(rows.len(),rows.iter().map(|r|r.charts.len()).sum())}
 #[derive(Clone,Copy,PartialEq,Eq,Debug)]
 pub enum Sort { Relevance, Title, Msd, Recent }
 #[derive(Clone,PartialEq)]

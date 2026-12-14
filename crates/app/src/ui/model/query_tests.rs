@@ -69,3 +69,8 @@ fn chart(root:&str,pack:&str,song:&str,id:&str,msd:f32)->ChartEntry{
     assert_eq!(next.gameplay,defaults);assert_eq!(next.song_correction("song1:a"),-35.4);
 }
 #[test]fn preference_roundtrip(){let mut p=Preferences::default();p.theme="matcha".into();p.favorites.insert("q1:test".into());p.root=Some("/tmp/Songs".into());let raw=toml::to_string(&p).unwrap();let out:Preferences=toml::from_str(&raw).unwrap();assert_eq!(out.theme,p.theme);assert_eq!(out.favorites,p.favorites);assert_eq!(out.root,p.root);}
+
+#[test]fn bottom_line_counts_the_filtered_rows_only(){
+    let rows=[SongRow{key:SongKey("/a".into(),"pack".into(),"a".into()),charts:vec![1,4],score:0},SongRow{key:SongKey("/a".into(),"pack".into(),"b".into()),charts:vec![7],score:0}];
+    assert_eq!(visible_counts(&rows),(2,3));assert_eq!(visible_counts(&rows[1..]),(1,1));assert_eq!(visible_counts(&[]),(0,0));
+}

@@ -172,7 +172,7 @@ impl Screen {
             let mut cancel = false;
             egui::Panel::bottom("visual-calibration-controls").frame(egui::Frame::NONE.fill(t.background).inner_margin(egui::Margin::same(8))).show_inside(root, |ui| {
                 ui.vertical_centered(|ui| {
-                    ui.label(RichText::new("Tap the matching lane key as each note reaches the receptor.").size(18.0));
+                    ui.label(RichText::new("Tap matching keys at the receptors.").size(18.0));
                     cancel = qw::action_button(ui,t,Icon::Close,"Cancel",true).clicked();
                 });
             });

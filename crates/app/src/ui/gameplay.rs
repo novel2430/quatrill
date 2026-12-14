@@ -195,7 +195,7 @@ fn replay_dock(ctx:&egui::Context,j:&Game,rate:f64,seconds:f64,transport:Transpo
     let source=(seconds-j.chart_seconds(0.0)).clamp(j.start,j.end);
     let enabled=transport.can_seek()&&!j.restart_pending;
     let mut root=egui::Ui::new(ctx.clone(),egui::Id::new("replay-dock-root"),egui::UiBuilder::new().layer_id(egui::LayerId::background()).max_rect(ctx.content_rect()));
-    egui::Panel::bottom("replay-dock").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::symmetric(8,4))).show_inside(&mut root,|ui|{
+    egui::Panel::bottom("replay-dock").resizable(false).show_separator_line(true).frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::symmetric(super::qds::header::INSET,8))).show_inside(&mut root,|ui|{
         // Local compact controls; do not change the global QDS or gameplay HUD.
         ui.spacing_mut().item_spacing=Vec2::new(6.0,3.0);
         ui.spacing_mut().button_padding=Vec2::new(6.0,2.0);
@@ -206,6 +206,7 @@ fn replay_dock(ctx:&egui::Context,j:&Game,rate:f64,seconds:f64,transport:Transpo
         if !enabled{controls.clear_draft();}
         let mut target=nav.timeline().or(controls.draft).unwrap_or(source);
         let width=ui.available_width().max(1.0);
+        let (summary,_)=ui.allocate_exact_size(Vec2::new(width,24.0),egui::Sense::hover());
         let response=ui.scope(|ui|{
             ui.spacing_mut().slider_width=width;
             // The default QDS extreme background equals the panel surface.
@@ -227,6 +228,9 @@ fn replay_dock(ctx:&egui::Context,j:&Game,rate:f64,seconds:f64,transport:Transpo
             if response.is_pointer_button_down_on(){controls.draft=Some(target);}
             else if controls.draft.take().is_some()||response.changed(){actions.seek=Some(target);}
         }
+        let state=match transport{Transport::Running=>"Playing",Transport::Paused=>"Paused",Transport::Seeking{..}=>"Seeking…",Transport::Restarting{..}=>"Restarting…",Transport::Pausing=>"Pausing…",_=>"Resuming…"};
+        let time=format!("{} / {}",clock_text(target),clock_text(j.end));
+        super::qds::bottom_line::paint(ui,t,summary,Some(("Replay · Unranked",t.accent)),Some(state),Some(&time));
         ui.horizontal_wrapped(|ui|{
             // Give transport controls room to breathe, including wrapped rows.
             ui.spacing_mut().item_spacing=Vec2::new(10.0,6.0);
@@ -245,14 +249,16 @@ fn replay_dock(ctx:&egui::Context,j:&Game,rate:f64,seconds:f64,transport:Transpo
             }).inner;
             nav.set_native_popup(speed_response.inner.is_some());
             nav.track(ui,t,SA::Speed,TargetKind::Slider,&speed_response.response);
-            let state=match transport{Transport::Running=>"Playing",Transport::Paused=>"Paused",Transport::Seeking{..}=>"Seeking…",Transport::Restarting{..}=>"Restarting…",Transport::Pausing=>"Pausing…",_=>"Resuming…"};
-            ui.label(egui::RichText::new(format!("{} / {}",clock_text(target),clock_text(j.end))).strong());
-            ui.label(egui::RichText::new("REPLAY · UNRANKED").strong().color(t.accent));
-            ui.small(format!("{state} · Recorded {rate:.2}x"));nav.indicator(ui);
+            // The original chart rate is also available in the minimal HUD.
+            let _=speed_response.response.on_hover_text(format!("Recorded rate {rate:.2}x"))
+                .on_disabled_hover_text(format!("Recorded rate {rate:.2}x"));
+            if let Some(help)=nav.status().help{
+                super::qds::bottom_line::trailing_help(ui,t,help);
+            }
         });
     }).response.rect.top()
 }
-pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game,o:&Options,rate:f64,msd:Option<f32>,seconds:f64,transport:Transport,library:bool,overlay_key:Scancode,t:&super::qds::theme::Theme,replay_controls:&mut ReplayControls,nav:&mut SessionNav)->Actions {
+pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game,o:&Options,rate:f64,msd:Option<f32>,seconds:f64,transport:Transport,library:bool,t:&super::qds::theme::Theme,replay_controls:&mut ReplayControls,nav:&mut SessionNav)->Actions {
     let mut actions=Actions::default();nav.begin();let r=ctx.content_rect();
     let p=ctx.layer_painter(egui::LayerId::new(egui::Order::Background,egui::Id::new("gameplay-hud")));
     let fg=Color32::from_rgb(225,232,239);let muted=Color32::from_rgb(163,179,194);
@@ -364,7 +370,7 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game,o:&Options,rate:f64,msd:Op
     let bar=Rect::from_min_size(Pos2::new(x,bottom-4.0),Vec2::new((right-x).max(0.0),3.0));
     p.rect_filled(bar,0.0,Color32::from_rgb(60,72,86));
     let fill=Rect::from_min_size(bar.min,Vec2::new(bar.width()*progress(seconds,j.chart_seconds(0.0),j.chart_seconds(j.end)),3.0));p.rect_filled(fill,0.0,Color32::from_rgb(143,184,204));
-    label(&p,Pos2::new(x,bottom-8.0),Align2::LEFT_BOTTOM,format!("F3 Pause · F2 Retry · {overlay_key:?} Perf · Esc Exit"),11.0,muted);
+    label(&p,Pos2::new(x,bottom-8.0),Align2::LEFT_BOTTOM,"F3 Pause · F2 Retry · Esc Exit",11.0,muted);
     if transport!=Transport::Running {
         let title=match transport{Transport::Pausing=>"Pausing…",Transport::Paused=>"Paused",Transport::Countdown{..}=>"Get ready",Transport::Resuming=>"Resuming…",Transport::Restarting{..}=>"Restarting…",_=>""};
         egui::Window::new(title).id(egui::Id::new("r03-pause")).anchor(Align2::CENTER_CENTER,[0.0,0.0]).collapsible(false).resizable(false).show(ctx,|ui|{
@@ -379,7 +385,7 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game,o:&Options,rate:f64,msd:Op
                     let response=qw::primary_button(ui,t,icon,label,true,Vec2::new(0.0,qw::TOOLBAR_HEIGHT));nav.track(ui,t,SA::Toggle,TargetKind::Button,&response);
                 }
             });
-            ui.horizontal_wrapped(|ui|nav.indicator(ui));
+            super::qds::bottom_line::inline(ui,t,nav.status());
         });
     }
     nav.finish(ctx,&mut actions,0.0,0.0,0.0,rate,1.0,false);

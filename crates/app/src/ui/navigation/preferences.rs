@@ -7,12 +7,14 @@ use super::controller::{InputMode,NavFrame};
 pub struct Preferences{pub vim:bool,pub indicator:bool}
 impl Default for Preferences{fn default()->Self{Self{vim:true,indicator:true}}}
 impl Preferences{pub fn keymap(self)->super::keymap::Keymap{super::keymap::Keymap{vim:self.vim}}}
-pub fn indicator(ui:&mut egui::Ui,frame:&NavFrame,prefs:Preferences){
-    if !prefs.indicator||matches!(frame.mode(),InputMode::Exclusive(_)){return;}
-    let mode=if matches!(frame.mode(),InputMode::Edit(_)){"EDIT"}else{"NORMAL"};
-    ui.label(egui::RichText::new(mode).size(12.0).strong());
-    if let Some(f)=frame.active(){ui.small(f.group.0.rsplit('.').next().unwrap_or(f.group.0).replace('_'," ").to_uppercase());}
-    ui.small(if prefs.vim{"Tab Group · hjkl Move · Enter Activate · ? Help"}else{"Tab Group · Arrows Move · Enter Activate · F1 Help"});
+/// Project input state into presentation data without exposing GroupId.
+pub fn status(frame:&NavFrame,prefs:Preferences)->super::super::qds::bottom_line::Navigation{
+    use super::super::qds::bottom_line::{Mode,Navigation};
+    match frame.mode(){
+        InputMode::Exclusive(_)=>Navigation::default(),
+        InputMode::Normal=>Navigation{mode:prefs.indicator.then_some(Mode::Normal),help:Some(if prefs.vim{"? Help"}else{"F1 Help"})},
+        InputMode::Edit(_)=>Navigation{mode:prefs.indicator.then_some(Mode::Edit),help:Some("Esc Cancel")},
+    }
 }
 pub fn help(ctx:&egui::Context,open:&mut bool,prefs:Preferences){
     if !*open{return;}
@@ -35,3 +37,20 @@ pub fn help(ctx:&egui::Context,open:&mut bool,prefs:Preferences){
     if close||modal.should_close(){*open=false;}
 }
 #[cfg(test)]mod tests{use super::*;#[test]fn old_config_defaults_to_enabled(){let p:Preferences=toml::from_str("").unwrap();assert_eq!(p,Preferences::default());let p=Preferences{vim:false,indicator:false};assert_eq!(toml::from_str::<Preferences>(&toml::to_string(&p).unwrap()).unwrap(),p);}}
+
+#[cfg(test)]mod status_tests{
+    use super::*;
+    use super::super::controller::{EditKind,ExclusiveKind};
+    use crate::ui::qds::bottom_line::{Mode,Navigation};
+    #[test]fn status_tracks_mode_and_keymap_independently_of_visibility(){
+        let mut frame=NavFrame::default();let prefs=Preferences::default();
+        assert_eq!(status(&frame,prefs),Navigation{mode:Some(Mode::Normal),help:Some("? Help")});
+        let hidden=Preferences{vim:false,indicator:false};
+        assert_eq!(status(&frame,hidden),Navigation{mode:None,help:Some("F1 Help")});
+        frame.begin_edit(EditKind::Search);
+        assert_eq!(status(&frame,prefs),Navigation{mode:Some(Mode::Edit),help:Some("Esc Cancel")});
+        assert_eq!(status(&frame,hidden),Navigation{mode:None,help:Some("Esc Cancel")});
+        frame.enter_exclusive(ExclusiveKind::Calibration);
+        assert_eq!(status(&frame,prefs),Navigation::default());
+    }
+}

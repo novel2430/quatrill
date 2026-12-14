@@ -28,7 +28,7 @@ impl SessionNav{
     }
     pub fn configure(&mut self,prefs:Preferences){self.prefs=prefs;}
     pub fn help_open(&self)->bool{self.help}
-    pub fn indicator(&self,ui:&mut egui::Ui){if self.menu_active(){preferences::indicator(ui,&self.frame,self.prefs);}}
+    pub fn status(&self)->super::qds::bottom_line::Navigation{if self.menu_active(){preferences::status(&self.frame,self.prefs)}else{Default::default()}}
     pub fn native_popup(&self)->bool{self.native_popup}
     /// A draft or modal owns Enter/Escape and cannot trigger a transport shortcut.
     pub fn blocks_transport_shortcuts(&self)->bool{self.help||self.native_popup||self.draft.is_some()}

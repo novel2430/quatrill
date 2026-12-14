@@ -8,6 +8,7 @@ pub mod layout;
 pub mod metric;
 pub mod table;
 pub mod header;
+pub mod bottom_line;
 pub mod judgment;
 pub(crate) mod toast;
 pub mod charts;

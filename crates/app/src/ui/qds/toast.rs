@@ -50,7 +50,7 @@ impl Toasts{
         let Some((message,until))=self.active else{return;};
         let width=(ctx.content_rect().width()-64.0).clamp(96.0,360.0);
         let close=egui::Area::new(egui::Id::new("quatrill-toast"))
-            .order(egui::Order::Foreground).anchor(Align2::RIGHT_BOTTOM,[-20.0,-44.0])
+            .order(egui::Order::Foreground).anchor(Align2::RIGHT_BOTTOM,[-f32::from(super::header::INSET),-super::bottom_line::TOAST_CLEARANCE])
             .movable(false).show(ctx,|ui|{
                 egui::Frame::NONE.fill(t.surface).stroke(Stroke::new(1.0_f32,t.border))
                     .inner_margin(egui::Margin::same(12)).show(ui,|ui|{

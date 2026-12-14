@@ -162,21 +162,21 @@ fn scale_fonts(root:&mut egui::Ui){
     for (style,font) in root.style_mut().text_styles.iter_mut(){if *style!=egui::TextStyle::Button{font.size*=FONT_SCALE;}}
 }
 fn footer(root:&mut egui::Ui,t:&Theme,id:&'static str,draw:impl FnOnce(&mut egui::Ui)){
-    egui::Panel::bottom(id).frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(16))).show_inside(root,draw);
+    egui::Panel::bottom(id).resizable(false).show_separator_line(true).frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::symmetric(super::qds::header::INSET,8))).show_inside(root,draw);
 }
-struct FooterAction<A>{visible:bool,enabled:bool,icon:Icon,label:&'static str,action:A}
-fn footer_actions<A>(ui:&mut egui::Ui,t:&Theme,items:impl IntoIterator<Item=FooterAction<A>>,size:Option<f32>,mut track:impl FnMut(&egui::Ui,A,&egui::Response)){
+struct FooterAction<A>{visible:bool,enabled:bool,icon:Icon,label:&'static str,disabled_tip:Option<&'static str>,action:A}
+fn footer_actions<A>(ui:&mut egui::Ui,t:&Theme,items:impl IntoIterator<Item=FooterAction<A>>,mut track:impl FnMut(&egui::Ui,A,&egui::Response)){
     for item in items{if !item.visible{continue;}
-        let response=match size{Some(font)=>qw::action_sized(ui,t,item.icon,item.label,item.enabled,font),None=>qw::action_button(ui,t,item.icon,item.label,item.enabled)};
+        let response=qw::action_sized_tip(ui,t,item.icon,item.label,item.enabled,13.0,item.disabled_tip.unwrap_or(item.label));
         track(ui,item.action,&response);
     }
 }
 fn live_footer(status:&SaveStatus,library:bool)->[FooterAction<super::session_nav::Action>;3]{
     use super::session_nav::Action as SA;
     let saved=matches!(status,SaveStatus::Saved{..});
-    [FooterAction{visible:!matches!(status,SaveStatus::Preview),enabled:true,icon:Icon::Retry,label:if matches!(status,SaveStatus::Replay{..}){"Replay again (F2)"}else{"Retry (F2)"},action:SA::Retry},
-     FooterAction{visible:saved,enabled:true,icon:Icon::Play,label:"Watch replay",action:SA::Watch},
-     FooterAction{visible:library&&saved,enabled:true,icon:Icon::History,label:"View full history",action:SA::History}]
+    [FooterAction{visible:!matches!(status,SaveStatus::Preview),enabled:true,icon:Icon::Retry,label:if matches!(status,SaveStatus::Replay{..}){"Replay again (F2)"}else{"Retry (F2)"},disabled_tip:None,action:SA::Retry},
+     FooterAction{visible:saved,enabled:true,icon:Icon::Play,label:"Watch replay",disabled_tip:None,action:SA::Watch},
+     FooterAction{visible:library&&saved,enabled:true,icon:Icon::History,label:"View full history",disabled_tip:None,action:SA::History}]
 }
 pub fn draw(ctx:&egui::Context,t:&Theme,c:&LoadedChart,j:&Game,rate:f64,msd:Option<f32>,status:&SaveStatus,bins:&[usize;19],library:bool,entry:Option<&ChartEntry>,art:Option<&ResultArt>,history:Option<&Result<Vec<Ranked>,String>>,nav:&mut super::session_nav::SessionNav)->Actions{
     use super::{session_nav::Action as SA,navigation::controller::TargetKind};
@@ -190,16 +190,14 @@ pub fn draw(ctx:&egui::Context,t:&Theme,c:&LoadedChart,j:&Game,rate:f64,msd:Opti
         nav.track_toolbar(ui,t,SA::Exit,&response);
         super::qds::header::title(ui,t,"Results");
     });
-    footer(&mut root,t,"results-footer",|ui|{
-        // Explicit sizes keep footer labels independent of Results scaling
-        // and make these secondary actions visually quieter than body text.
-        const FOOTER_FONT_SIZE:f32=13.0;
+    super::qds::bottom_line::bar(&mut root,t,"results-bottom-line",nav.status(),None);
+    let items=live_footer(status,library);
+    if items.iter().any(|a|a.visible){footer(&mut root,t,"results-footer",|ui|{
         ui.horizontal_wrapped(|ui|{
             nav.row();
-            footer_actions(ui,t,live_footer(status,library),Some(FOOTER_FONT_SIZE),|ui,action,response|nav.track(ui,t,action,TargetKind::Button,response));
+            footer_actions(ui,t,items,|ui,action,response|nav.track(ui,t,action,TargetKind::Button,response));
         });
-        ui.horizontal_wrapped(|ui|nav.indicator(ui));
-    });
+    });}
     ResultsView::live(c,j,rate,msd,status,bins,entry,art,history).draw(&mut root,t,"live-results",nav.result_scroll());
     nav.finish(ctx,&mut actions,0.0,0.0,0.0,rate,1.0,false);
     actions
@@ -232,9 +230,8 @@ pub fn draw_recorded(root:&mut egui::Ui,t:&Theme,s:&RecordedScore,entry:Option<&
         ui.horizontal_wrapped(|ui|{
             nav.row(nm::ACTIONS);
             let items=[(can_replay,Icon::Play,"Watch replay","recorded.replay",Action::Replay(r.id,r.chart_id.clone(),r.rate)),(can_play,Icon::Retry,"Play again","recorded.play",Action::Play(r.chart_id.clone(),r.rate)),(entry.is_some(),Icon::Target,"Go to song","recorded.song",Action::GoToSong(r.chart_id.clone(),r.rate))]
-                .map(|(enabled,icon,label,id,action)|FooterAction{visible:true,enabled,icon,label,action:(id,action)});
-            footer_actions(ui,t,items,None,|ui,(id,action),response|nav.track(frame,ui,t,nm::ACTIONS,NavId::fixed(id),TargetKind::Button,action,response,false));
-            if !can_replay{ui.small("Replay unavailable (chart/audio or scoring version)");}
+                .map(|(enabled,icon,label,id,action)|FooterAction{visible:true,enabled,icon,label,disabled_tip:(!enabled&&id=="recorded.replay").then_some("Replay unavailable (chart/audio or scoring version)"),action:(id,action)});
+            footer_actions(ui,t,items,|ui,(id,action),response|nav.track(frame,ui,t,nm::ACTIONS,NavId::fixed(id),TargetKind::Button,action,response,false));
         });
     });
     scale_fonts(root);

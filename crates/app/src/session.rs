@@ -494,7 +494,7 @@ impl Session {
                 let actions=if j.complete&&!j.restart_pending {
                     if let Some(art)=self.result_art.as_mut(){art.poll(ctx);}
                     ui::results::draw(ctx,entry.map(|(_,t)|t).unwrap_or(&self.fallback_theme),c,j,self.audio_rate,rating,self.results.status.as_ref().unwrap_or(&scores::SaveStatus::Unranked),&self.results.bins,self.input.library_session,entry.map(|(c,_)|c),self.result_art.as_ref(),self.results.history.as_ref(),&mut self.input.nav)
-                }else{if let Some(art)=self.result_art.as_mut(){art.suspend();}ui::gameplay::draw(ctx,c,j,&self.options,self.audio_rate,rating,self.sim_seconds,self.input.transport,self.input.library_session,overlay_key,entry.map(|(_,t)|t).unwrap_or(&self.fallback_theme),&mut self.replay_controls,&mut self.input.nav)};
+                }else{if let Some(art)=self.result_art.as_mut(){art.suspend();}ui::gameplay::draw(ctx,c,j,&self.options,self.audio_rate,rating,self.sim_seconds,self.input.transport,self.input.library_session,entry.map(|(_,t)|t).unwrap_or(&self.fallback_theme),&mut self.replay_controls,&mut self.input.nav)};
                 if actions.exit{self.input.leave();}
                 if actions.view_history{if let Some(scores::SaveStatus::Saved{id,..})=self.results.status.as_ref(){self.input.exit=Some(SessionExit::Back{history:Some(*id)});}}
                 if let (Some(a),Some(j))=(self.audio.as_ref(),self.attempt.as_mut()){
