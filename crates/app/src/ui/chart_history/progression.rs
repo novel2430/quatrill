@@ -1,6 +1,6 @@
 //! Read-only score progression, using the same filtered summaries as the table.
 use crate::scores::HistoryRecord;
-use crate::ui::theme::Theme;
+use crate::ui::qds::{theme::Theme,charts};
 use egui_sdl3::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 use std::collections::BTreeMap;
 
@@ -47,10 +47,7 @@ fn axis(values: impl Iterator<Item = f64>) -> Option<Axis> {
     let mut lo = low - pad;
     let mut hi = high + pad;
     if high <= 100.0 && hi > 100.0 { lo -= hi - 100.0; hi = 100.0; }
-    let raw = (hi - lo) / 4.0;
-    let scale = 10.0_f64.powf(raw.log10().floor());
-    let step = [1.0, 2.0, 2.5, 5.0, 10.0].into_iter().map(|n| n * scale)
-        .find(|&n| n >= raw).unwrap_or(10.0 * scale);
+    let step=charts::nice_step((hi-lo)/4.0,&[1.,2.,2.5,5.,10.]);
     Some(Axis { low: (lo / step).floor() * step, high: (hi / step).ceil() * step, step })
 }
 
@@ -80,23 +77,13 @@ pub(super) fn draw<'a>(ui: &mut egui::Ui, t: &Theme, records: &[&'a HistoryRecor
     }
     // Leave room above the top tick and below the attempt numbers; no footer.
     let plot = Rect::from_min_max(area.min + Vec2::new(64.0, 44.0), area.max - Vec2::new(12.0, 26.0));
-    let x_at = |attempt: usize| plot.left() + plot.width() * (attempt.saturating_sub(1) as f32 / (records.len() - 1).max(1) as f32);
-    let y_at = |v: f64| plot.bottom() - plot.height() * ((v - axis.low) / (axis.high - axis.low)) as f32;
+    let x_at = |attempt: usize| charts::x_at(plot,(0.,(records.len()-1).max(1) as f64),attempt.saturating_sub(1) as f64);
+    let y_at = |v: f64| charts::y_at(plot,(axis.low,axis.high),v);
     // Tick spacing follows the actual range; do not clamp legitimate negative Wife3 scores.
-    let ticks = ((axis.high - axis.low) / axis.step).round() as usize;
-    for i in 0..=ticks {
-        let v = axis.low + i as f64 * axis.step;
-        let y = y_at(v);
-        p.line_segment([egui::pos2(plot.left(), y), egui::pos2(plot.right(), y)], Stroke::new(1.0_f32, t.border));
-        p.text(egui::pos2(plot.left() - 7.0, y), Align2::RIGHT_CENTER, if axis.step.fract() == 0.0 { format!("{v:.0}%") } else { format!("{v:.1}%") }, small.clone(), t.muted);
-    }
+    charts::grid_y(&p,t,plot,(axis.low,axis.high),axis.step,7.,12.,false,|v|if axis.step.fract()==0.0{format!("{v:.0}%")}else{format!("{v:.1}%")});
     if let Some(b) = best.filter(|b| b.accuracy.is_finite()) {
         let y = y_at(b.accuracy);
-        let mut x = plot.left();
-        while x < plot.right() {
-            p.line_segment([egui::pos2(x, y), egui::pos2((x + 4.0).min(plot.right()), y)], Stroke::new(1.0_f32, t.muted));
-            x += 8.0;
-        }
+        charts::dashed(&p,egui::pos2(plot.left(),y),egui::pos2(plot.right(),y),Stroke::new(1.0_f32,t.muted),4.,4.);
     }
     let mut hovered: Option<(&Point<'_>, Pos2, f32)> = None;
     let pointer = response.hover_pos();

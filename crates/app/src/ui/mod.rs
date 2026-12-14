@@ -1,7 +1,4 @@
-pub mod theme;
-pub mod icons;
-pub mod widgets;
-pub mod header;
+pub mod qds;
 pub mod model;
 pub mod library;
 mod library_nav;
@@ -22,10 +19,11 @@ pub mod calibration;
 
 pub mod profile;
 
-pub(crate) mod toast;
 
 mod activity;
 
 pub(crate) mod runtime;
 
 mod media_job;
+
+mod search;

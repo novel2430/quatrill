@@ -1,47 +1,12 @@
-//! QDS primitives for settings. Each interactive element returns its one native
+//! QDS responsive controls and layout. Each interactive element returns its one native
 //! egui Response; callers declare logical rows and register stable NavIds.
-use egui_sdl3::egui::{self, Align, Align2, Color32, FontId, Rect, Response, RichText, Stroke, Ui, Vec2};
-use super::super::{icons::{self, Icon}, theme::Theme};
+use egui_sdl3::egui::{self, Align2, Color32, FontId, Rect, Response, Stroke, Ui, Vec2};
+use super::{icons::{self, Icon}, theme::Theme};
 
-pub const ROW_GAP:f32=12.0;
 pub const CARD_GAP:f32=12.0;
 const CARD_MIN:f32=160.0;
 const CARD_MAX:f32=250.0;
 const CARD_HEIGHT:f32=132.0;
-const STACK_AT:f32=480.0;
-
-/// Section heading with an optional explanation. No extra card/frame.
-pub fn section(ui:&mut Ui,t:&Theme,title:&str,description:&str){
-    ui.label(RichText::new(title).size(13.0).strong().color(t.muted));
-    if !description.is_empty(){ui.label(RichText::new(description).size(13.0).color(t.muted));}
-    ui.add_space(6.0);
-}
-
-pub(super) fn row_label(ui:&mut Ui,t:&Theme,label:&str,description:&str){
-    ui.label(RichText::new(label).size(16.0).strong().color(t.text));
-    if !description.is_empty(){ui.label(RichText::new(description).size(13.0).color(t.muted));}
-}
-
-/// Label and controls share a row on wide panels; narrow panels stack them.
-/// The caller owns registration so a multi-control row stays one logical row.
-pub fn row<R>(ui:&mut Ui,t:&Theme,label:&str,description:&str,draw:impl FnOnce(&mut Ui)->R)->R{
-    let width=ui.available_width().max(0.0);
-    let result=if width>=STACK_AT{
-        ui.horizontal_top(|ui|{
-            ui.spacing_mut().item_spacing.x=ROW_GAP;
-            let label_width=(width*0.40).min(300.0);
-            ui.allocate_ui_with_layout(Vec2::new(label_width,0.0),egui::Layout::top_down(Align::Min),|ui|{
-                ui.set_width(label_width);row_label(ui,t,label,description);
-            });
-            let controls_width=(width-label_width-ROW_GAP).max(0.0);
-            ui.allocate_ui_with_layout(Vec2::new(controls_width,0.0),egui::Layout::top_down(Align::Min),|ui|{ui.set_width(controls_width);draw(ui)}).inner
-        }).inner
-    }else{
-        row_label(ui,t,label,description);draw(ui)
-    };
-    ui.add_space(ROW_GAP);
-    result
-}
 
 /// One native selectable per option, with tight spacing and no rounded edges.
 /// Use the callback to preserve navigation registration and application actions.
@@ -123,8 +88,85 @@ pub fn theme_preview(p:&egui::Painter,rect:Rect,t:&Theme){
     p.rect_stroke(rect,0,Stroke::new(1.0_f32,t.border),egui::StrokeKind::Inside);
 }
 
+/// Use a contrast-safe, square slider without changing the surrounding widget style.
+pub fn slider(ui:&mut Ui,t:&Theme,enabled:bool,value:&mut f32,range:std::ops::RangeInclusive<f32>,step:f64,width:f32)->egui::Response {
+    ui.scope(|ui|{
+        ui.spacing_mut().slider_width=width;
+        let v=ui.visuals_mut();
+        v.extreme_bg_color=t.muted;
+        v.selection.bg_fill=t.accent;
+        v.slider_trailing_fill=true;
+        v.widgets.noninteractive.bg_fill=t.muted;
+        v.widgets.noninteractive.weak_bg_fill=t.muted;
+        for w in [&mut v.widgets.inactive,&mut v.widgets.hovered,&mut v.widgets.active] {
+            w.bg_fill=t.accent;w.weak_bg_fill=t.accent;w.bg_stroke=Stroke::new(1.0_f32,t.text);
+        }
+        ui.add_enabled(enabled,egui::Slider::new(value,range).step_by(step).show_value(false))
+    }).inner
+}
+/// Snap inward to device pixels, leaving a two-pixel guard at the widget edge.
+/// Work in pixels until both rectangles are computed, so opposite edges have
+/// the same integer thickness even at fractional UI scales.
+fn tile_outline_rects(rect:egui::Rect,scale:f32)->Option<(egui::Rect,egui::Rect)> {
+    if !scale.is_finite() || scale<=0.0 {return None;}
+    let x0=(rect.left()*scale).ceil()+2.0;
+    let y0=(rect.top()*scale).ceil()+2.0;
+    let x1=(rect.right()*scale).floor()-2.0;
+    let y1=(rect.bottom()*scale).floor()-2.0;
+    let border=scale.round().max(1.0);
+    if x1-x0<=2.0*border || y1-y0<=2.0*border {return None;}
+    let make=|l:f32,t:f32,r:f32,b:f32|egui::Rect::from_min_max(egui::pos2(l/scale,t/scale),egui::pos2(r/scale,b/scale));
+    Some((make(x0,y0,x1,y1),make(x0+border,y0+border,x1-border,y1-border)))
+}
+/// Two-line, square selectable tile. The complete label is also available in its tooltip.
+pub fn difficulty_tile(ui:&mut Ui,t:&Theme,width:f32,selected:bool,label:&str,rating:&str,help:&str)->egui::Response {
+    let (rect,response)=ui.allocate_exact_size(Vec2::new(width,58.0),egui::Sense::click());
+    let scale=ui.ctx().pixels_per_point();
+    if let Some((outer,inner))=tile_outline_rects(rect,scale) {
+        // Opaque mesh quads bypass stroke/filled-shape feathering. Use the
+        // parent clip for geometry, not an extra tight per-tile SDL scissor.
+        // Keep clipping to the scroll viewport so partially hidden rows stay hidden.
+        let mut mesh=egui::epaint::Mesh::default();
+        let quad=|l:f32,top:f32,r:f32,b:f32|egui::Rect::from_min_max(egui::pos2(l,top),egui::pos2(r,b));
+        mesh.add_colored_rect(quad(outer.left(),outer.top(),outer.right(),inner.top()),t.border);
+        mesh.add_colored_rect(quad(outer.left(),inner.bottom(),outer.right(),outer.bottom()),t.border);
+        mesh.add_colored_rect(quad(outer.left(),inner.top(),inner.left(),inner.bottom()),t.border);
+        mesh.add_colored_rect(quad(inner.right(),inner.top(),outer.right(),inner.bottom()),t.border);
+        let fill=if response.hovered(){t.hover}else{t.surface};
+        let mark_end=if selected {(inner.left()+((3.0*scale).round().max(1.0)/scale)).min(inner.right())}else{inner.left()};
+        if selected && mark_end>inner.left(){mesh.add_colored_rect(quad(inner.left(),inner.top(),mark_end,inner.bottom()),t.focus);}
+        if mark_end<inner.right(){mesh.add_colored_rect(quad(mark_end,inner.top(),inner.right(),inner.bottom()),fill);}
+        ui.painter().add(egui::Shape::mesh(mesh));
+    }
+    let p=ui.painter_at(rect);
+    let left=rect.left()+10.0;
+    let text=p.with_clip_rect(egui::Rect::from_min_max(egui::pos2(left,rect.top()),egui::pos2((rect.right()-8.0).max(left),rect.bottom())));
+    text.text(egui::pos2(left,rect.top()+7.0),egui::Align2::LEFT_TOP,label,egui::FontId::proportional(13.0),t.muted);
+    text.text(egui::pos2(left,rect.top()+25.0),egui::Align2::LEFT_TOP,rating,egui::FontId::proportional(20.0),t.text);
+    response.on_hover_text(format!("{label}\nMSD {rating}\n{help}"))
+}
+
 #[cfg(test)]mod tests{
     use super::*;
+    #[test]
+    fn tile_edges_are_pixel_aligned_and_inside_allocation(){
+        for scale in [0.75_f32,1.0,1.25,1.5,1.75,2.0,2.5,3.0] {
+            for offset in 0..16 {for width in 100..=680 {
+                let x=13.0+offset as f32/16.0;
+                let rect=egui::Rect::from_min_size(egui::pos2(x,x+0.37),Vec2::new(width as f32/1.7,58.0));
+                let (outer,inner)=tile_outline_rects(rect,scale).unwrap();
+                let eps=0.002;
+                let border=scale.round().max(1.0);
+                for v in [outer.left(),outer.top(),outer.right(),outer.bottom(),inner.left(),inner.top(),inner.right(),inner.bottom()] {
+                    let px=v*scale;assert!((px-px.round()).abs()<eps);
+                }
+                for d in [outer.left()-rect.left(),outer.top()-rect.top(),rect.right()-outer.right(),rect.bottom()-outer.bottom()] {assert!(d*scale>=2.0-eps);}
+                for d in [inner.left()-outer.left(),inner.top()-outer.top(),outer.right()-inner.right(),outer.bottom()-inner.bottom()] {assert!((d*scale-border).abs()<eps);}
+            }}
+        }
+        assert!(tile_outline_rects(egui::Rect::from_min_size(egui::pos2(0.0,0.0),Vec2::splat(2.0)),1.0).is_none());
+    }
+
     #[test]fn responsive_card_grid(){
         for width in [0.,90.,160.,300.,332.,500.,504.,640.,1280.]{
             let (cols,w)=card_grid(width);
@@ -134,7 +176,7 @@ pub fn theme_preview(p:&egui::Painter,rect:Rect,t:&Theme){
         assert_eq!(card_grid(331.).0,1);assert_eq!(card_grid(332.).0,2);assert_eq!(card_grid(504.).0,3);
     }
     #[test]fn selection_cards_have_one_aligned_native_response(){
-        let t=super::super::super::theme::builtins().remove(0);
+        let t=super::super::theme::builtins().remove(0);
         egui::__run_test_ui(|ui|{
             ui.horizontal(|ui|{
                 let a=selection_card(ui,&t,160.,"Fog",true,|p,r|theme_preview(p,r,&t));
@@ -145,19 +187,8 @@ pub fn theme_preview(p:&egui::Painter,rect:Rect,t:&Theme){
             });
         });
     }
-    #[test]fn wide_setting_rows_share_control_column(){
-        let t=super::super::super::theme::builtins().remove(0);
-        egui::__run_test_ui(|ui|{
-            ui.allocate_ui_with_layout(Vec2::new(640.0,0.0),egui::Layout::top_down(Align::Min),|ui|{
-                ui.set_width(640.0);
-                let a=row(ui,&t,"Volume","",|ui|ui.button("Edit"));
-                let b=row(ui,&t,"Background brightness","Zero disables background media.",|ui|ui.button("Edit"));
-                assert!((a.rect.left()-b.rect.left()).abs()<=1.0);
-            });
-        });
-    }
     #[test]fn reusable_controls_keep_distinct_responses(){
-        let t=super::super::super::theme::builtins().remove(0);
+        let t=super::super::theme::builtins().remove(0);
         egui::__run_test_ui(|ui|{
             let side=sidebar_item(ui,&t,Icon::Palette,"Appearance",true);
             assert!(side.enabled());
@@ -165,7 +196,7 @@ pub fn theme_preview(p:&egui::Painter,rect:Rect,t:&Theme){
                 let a=segment(ui,"C-Mod",true);let b=segment(ui,"X-Mod",false);
                 assert_ne!(a.id,b.id);assert!(!a.rect.intersects(b.rect));
             });
-            let swatch=row(ui,&t,"Color","Edit RGB",|ui|color_swatch(ui,&t,t.accent,"Color"));
+            let swatch=super::super::layout::row(ui,&t,"Color","Edit RGB",|ui|color_swatch(ui,&t,t.accent,"Color"));
             assert!(swatch.enabled());assert_ne!(swatch.id,side.id);
         });
     }

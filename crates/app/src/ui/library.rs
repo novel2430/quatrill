@@ -1,7 +1,7 @@
 //! Browse activities and shared browse services. The application runtime drives
 //! one iteration at a time; LibraryActivity owns the actual root view state.
-use super::{icons::Icon, widgets as qw};
-use super::{model::{self,Filter,Preferences,SongRow,Sort},theme::{self,Theme},preview::Preview,navigation::{controller::{Direction,EditKind,InputMode,NavCommand,NavFrame,NavId,Intent,FocusTransition,TargetKind,ActionOutcome,Registry},keymap::{InputRouter,Route},sdl as nav_sdl}};
+use super::{qds::icons::Icon, qds::widgets as qw};
+use super::{model::{self,Filter,Preferences,SongRow,Sort},qds::theme::{self,Theme},preview::Preview,navigation::{controller::{Direction,EditKind,InputMode,NavCommand,NavFrame,NavId,Intent,FocusTransition,TargetKind,ActionOutcome,Registry},keymap::{InputRouter,Route},sdl as nav_sdl}};
 use egui_sdl3::{egui::{self,RichText,Vec2},sdl3};
 use crate::ui_canvas::EguiCanvas;
 use quatrill_content::library::{self,ChartEntry,Library,ScanEvent,RefreshJob};
@@ -95,7 +95,7 @@ pub(super) struct BrowseState {
     db:PathBuf,pref_path:PathBuf,prefs:Preferences,roots:Vec<PathBuf>,root_input:String,
     charts:Vec<ChartEntry>,hay:Vec<String>,packs:Vec<(PathBuf,String)>,
     themes:Vec<Theme>,theme_idx:usize,theme_dirty:bool,theme_dir:PathBuf,
-    refresh:Option<RefreshJob>,status:String,refresh_manual:bool,refresh_partial:bool,refresh_saved:bool,pub(crate) toasts:super::toast::Toasts,preview:Preview,
+    refresh:Option<RefreshJob>,status:String,refresh_manual:bool,refresh_partial:bool,refresh_saved:bool,pub(crate) toasts:super::qds::toast::Toasts,preview:Preview,
     fonts_installed:bool,pub(super) activities:ActivityStack,nav_router:InputRouter,ime_active:bool,suppress_text:Option<String>,help:bool,rating_worker:crate::analytics::rating::Worker,available:HashSet<String>,history_launch:Option<(String,f64,Option<i64>)>,key_draft:[String;4],launch:bool,
 }
 impl BrowseState {
@@ -396,7 +396,7 @@ impl BrowseState {
         }false
     }
     fn top(&mut self,root:&mut egui::Ui,t:&Theme){
-        use super::header;
+        use super::qds::header;
         header::bar(root,t,"library-top",|ui|{
             match self.activities.current(){
                 Kind::Library=>{
@@ -472,9 +472,9 @@ impl BrowseState {
             }
             let old=self.activities.library.filter.clone();self.activities.library.nav_ui.start_row(ln::FILTERS);ui.horizontal_wrapped(|ui|{
                 track!(self,ui,t,ln::FILTERS,A::Limit,TargetKind::Toggle,ui.checkbox(&mut self.activities.library.filter.limit,"MSD range"));
-                track!(self,ui,t,ln::FILTERS,A::Min,TargetKind::Slider,theme::slider(ui,t,self.activities.library.filter.limit,&mut self.activities.library.filter.min,0.0..=50.0,0.5,100.0));ui.small(format!("{:.1}",self.activities.library.filter.min));ui.label("–");
-                track!(self,ui,t,ln::FILTERS,A::Max,TargetKind::Slider,theme::slider(ui,t,self.activities.library.filter.limit,&mut self.activities.library.filter.max,0.0..=50.0,0.5,100.0));ui.small(format!("{:.1}",self.activities.library.filter.max));ui.label("Rate");
-                track!(self,ui,t,ln::FILTERS,A::Rate,TargetKind::Slider,theme::slider(ui,t,true,&mut self.activities.library.filter.rate,0.7..=2.0,0.1,100.0));ui.small(format!("{:.1}x",self.activities.library.filter.rate));
+                track!(self,ui,t,ln::FILTERS,A::Min,TargetKind::Slider,crate::ui::qds::controls::slider(ui,t,self.activities.library.filter.limit,&mut self.activities.library.filter.min,0.0..=50.0,0.5,100.0));ui.small(format!("{:.1}",self.activities.library.filter.min));ui.label("–");
+                track!(self,ui,t,ln::FILTERS,A::Max,TargetKind::Slider,crate::ui::qds::controls::slider(ui,t,self.activities.library.filter.limit,&mut self.activities.library.filter.max,0.0..=50.0,0.5,100.0));ui.small(format!("{:.1}",self.activities.library.filter.max));ui.label("Rate");
+                track!(self,ui,t,ln::FILTERS,A::Rate,TargetKind::Slider,crate::ui::qds::controls::slider(ui,t,true,&mut self.activities.library.filter.rate,0.7..=2.0,0.1,100.0));ui.small(format!("{:.1}x",self.activities.library.filter.rate));
                 button!(self,ui,t,ln::FILTERS,A::Random,qw::icon_button(ui,t,Icon::Random,"Random song (r)",true));
             });if self.activities.library.filter!=old{if self.activities.library.filter.min>self.activities.library.filter.max{if self.activities.library.filter.min!=old.min{self.activities.library.filter.max=self.activities.library.filter.min;}else{self.activities.library.filter.min=self.activities.library.filter.max;}}self.activities.library.dirty=true;}
         });
@@ -580,14 +580,14 @@ impl BrowseState {
             .default_size(widths.pack).size_range(widths.pack_min..=widths.pack_max)
             .frame(egui::Frame::NONE.fill(t.background).inner_margin(egui::Margin::same(16))).show_inside(root,|ui|{
             ui.set_min_width(ui.available_width());
-            theme::section(ui,&t,"COLLECTION");ui.add_space(6.0);
+            crate::ui::qds::layout::section(ui,&t,"COLLECTION");ui.add_space(6.0);
             let selected_pack=ln::selected_pack(&self.packs,&self.prefs);
             for (row,(_,label)) in ln::SCOPES.into_iter().enumerate(){
                 let response=ui.selectable_label(self.prefs.pack.is_empty()&&selected_pack==row,label);
                 self.activities.library.nav_ui.row(&mut self.activities.library.nav,ui,&t,&ln::pack_id(&self.packs,row).unwrap(),&response);
                 if response.clicked(){self.choose_pack(row);}
             }
-            ui.add_space(16.0);ui.separator();theme::section(ui,&t,"PACKS");
+            ui.add_space(16.0);ui.separator();crate::ui::qds::layout::section(ui,&t,"PACKS");
             let mut chosen=None;let mut scroll=egui::ScrollArea::vertical().id_salt("pack-scroll").auto_shrink([false,false]);
             let stride=32.0+ui.spacing().item_spacing.y;self.activities.library.nav_ui.pack_viewport=(ui.available_height().max(0.0)/stride).floor().max(1.0) as usize;
             if self.activities.library.nav_ui.reveal{if let Some(f)=self.activities.library.nav.active(){if f.group==ln::PACKS&&f.slot.row>=ln::SCOPES.len(){
@@ -656,10 +656,10 @@ impl BrowseState {
             let columns=model::stat_columns(available,gap);
             let cell=(available-gap*(columns-1) as f32)/columns as f32;
             for row in stats.chunks(columns){
-                ui.horizontal(|ui|{for (label,value,help) in row{theme::metric(ui,&t,cell,label,value,help);}});
+                ui.horizontal(|ui|{for (label,value,help) in row{crate::ui::qds::metric::fixed(ui,&t,cell,label,value,help,crate::ui::qds::metric::FixedStyle::Library{value_size:if *label=="MSD"{26.0}else{22.0}});}});
             }
             ui.add_space(4.0);ui.separator();
-            theme::section(ui,&t,"DIFFICULTY");
+            crate::ui::qds::layout::section(ui,&t,"DIFFICULTY");
             // Keep each chart identity (including multiple charts with the same difficulty).
             // h/l uses the same MSD-sorted order as these row-major tiles.
             let mut choose=None;
@@ -679,7 +679,7 @@ impl BrowseState {
                         let label=format!("{} / Lv. {}",c.difficulty,c.meter);
                         let rating=model::rating(c,self.activities.library.filter.rate).map(|v|format!("{v:.2}")).unwrap_or_else(||"—".into());
                         let help=format!("{} / {}",c.description,c.credit);
-                        let response=theme::difficulty_tile(ui,&t,cell,idx==i,&label,&rating,&help);
+                        let response=crate::ui::qds::controls::difficulty_tile(ui,&t,cell,idx==i,&label,&rating,&help);
                         self.activities.library.nav_ui.track(&mut self.activities.library.nav,ui,&t,ln::DETAILS,ln::chart_id(&c.chart_id),A::Chart(c.chart_id.clone()),TargetKind::Select,&response);
                         if response.clicked(){choose=Some(idx);}
                     }});
@@ -695,8 +695,8 @@ impl BrowseState {
                 track!(self,ui,&t,ln::DETAILS,A::Xmod,TargetKind::Select,ui.selectable_value(&mut self.prefs.gameplay.xmod,true,"X-Mod"));
             });let width=ui.available_width().max(40.0);
             self.activities.library.nav_ui.start_row(ln::DETAILS);
-            if self.prefs.gameplay.xmod{ui.label(format!("X-Mod {:.2}x",self.prefs.gameplay.x_multiplier));track!(self,ui,&t,ln::DETAILS,A::Speed,TargetKind::Slider,theme::slider(ui,&t,true,&mut self.prefs.gameplay.x_multiplier,0.25..=10.0,0.05,width));}
-            else{ui.label(format!("C-Mod {:.0}",self.prefs.gameplay.speed));track!(self,ui,&t,ln::DETAILS,A::Speed,TargetKind::Slider,theme::slider(ui,&t,true,&mut self.prefs.gameplay.speed,150.0..=1200.0,10.0,width));}
+            if self.prefs.gameplay.xmod{ui.label(format!("X-Mod {:.2}x",self.prefs.gameplay.x_multiplier));track!(self,ui,&t,ln::DETAILS,A::Speed,TargetKind::Slider,crate::ui::qds::controls::slider(ui,&t,true,&mut self.prefs.gameplay.x_multiplier,0.25..=10.0,0.05,width));}
+            else{ui.label(format!("C-Mod {:.0}",self.prefs.gameplay.speed));track!(self,ui,&t,ln::DETAILS,A::Speed,TargetKind::Slider,crate::ui::qds::controls::slider(ui,&t,true,&mut self.prefs.gameplay.speed,150.0..=1200.0,10.0,width));}
             ui.add_space(6.0);
             let selected=self.activities.library.selected.unwrap_or(i);
             if self.activities.library.correction_key.as_ref().is_none_or(|(index,_)|*index!=selected){
@@ -786,7 +786,7 @@ impl BrowseState {
         });
         self.rebuild();
         // Resolve mouse focus and queued actions against the completed registry.
-        if let Some(id)=self.activities.library.nav_ui.mouse.take(){
+        if let Some(id)=self.activities.library.nav_ui.take_mouse(){
             if self.activities.library.nav_ui.edit.is_some()&&!matches!(self.activities.library.nav_ui.edit,Some(Edit::Search))&&self.activities.library.nav.active().is_some_and(|f|f.item!=id){let commit=!matches!(self.activities.library.nav_ui.edit,Some(Edit::Sort{..}));self.finish_edit(commit,false);}
             self.with_nav(|f,r|{f.mouse_focus(r,&id);});
         }

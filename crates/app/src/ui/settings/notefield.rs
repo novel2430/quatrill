@@ -1,7 +1,8 @@
 //! NoteField settings; the static preview is a read-only view of Options.
 use egui_sdl3::egui;
-use super::{components as c,preview};
-use super::super::{gameplay::{Coloring,Hud,Options},navigation::controller::NavFrame,settings_nav::{self as n,SettingsNav},theme::Theme};
+use super::{preview};
+use super::super::qds::{controls as c,layout};
+use super::super::{gameplay::{Coloring,Hud,Options},navigation::controller::NavFrame,settings_nav::{self as n,SettingsNav},qds::theme::Theme};
 use crate::render::Style;
 
 const APPEARANCE_SPLIT_AT:f32=720.0;
@@ -47,9 +48,9 @@ fn skin_button(ui:&mut egui::Ui,label:&str,selected:bool,width:f32)->egui::Respo
     let galley=skin_label(ui,label);
     // Keep the native frame, click response and keyboard semantics. Paint
     // the measured text ourselves, as QDS action buttons already do.
-    let r=ui.add_sized([width,super::super::widgets::TOOLBAR_HEIGHT],
+    let r=ui.add_sized([width,super::super::qds::widgets::TOOLBAR_HEIGHT],
         egui::Button::new("").selected(selected).corner_radius(0)
-            .min_size(egui::vec2(width,super::super::widgets::TOOLBAR_HEIGHT)));
+            .min_size(egui::vec2(width,super::super::qds::widgets::TOOLBAR_HEIGHT)));
     r.widget_info(||egui::WidgetInfo::labeled(egui::WidgetType::Button,r.enabled(),label));
     let pos=r.rect.center()-galley.size()*0.5;
     ui.painter_at(r.rect).galley(pos,galley,ui.visuals().text_color());
@@ -73,10 +74,10 @@ fn skin_grid(ui:&mut egui::Ui,min_button:f32,mut draw_row:impl FnMut(&mut egui::
     });
 }
 fn appearance(ui:&mut egui::Ui,t:&Theme,o:&mut Options,nav:&mut SettingsNav,frame:&NavFrame,min_button:f32){
-    c::section(ui,t,"APPEARANCE","");
+    layout::described_section(ui,t,"APPEARANCE","");
     // NoteSkin occupies the entire Appearance width, not a Setting Row's
     // control column. Register in visual row-major order, with no empty target.
-    c::row_label(ui,t,"NoteSkin","");
+    layout::row_label(ui,t,"NoteSkin","");
     skin_grid(ui,min_button,|ui,row,width|{
         nav.row(n::FIELD);
         for cell in row{
@@ -85,20 +86,20 @@ fn appearance(ui:&mut egui::Ui,t:&Theme,o:&mut Options,nav:&mut SettingsNav,fram
                 let r=skin_button(ui,label,o.style==v,width);
                 if nav.button(frame,ui,t,n::FIELD,n::indexed("style",i),r){o.style=v;}
             }else{
-                ui.allocate_space(egui::vec2(width,super::super::widgets::TOOLBAR_HEIGHT));
+                ui.allocate_space(egui::vec2(width,super::super::qds::widgets::TOOLBAR_HEIGHT));
             }
         }
     });
-    ui.add_space(c::ROW_GAP);
+    ui.add_space(layout::ROW_GAP);
     nav.row(n::FIELD);
-    c::row(ui,t,"Coloring","",|ui|c::segmented(ui,|ui|{
+    layout::row(ui,t,"Coloring","",|ui|c::segmented(ui,|ui|{
         for (i,(v,label)) in [(Coloring::Lane,"Lane"),(Coloring::Beat,"Beat")].into_iter().enumerate(){
             let r=c::segment(ui,label,o.coloring==v);
             if nav.button(frame,ui,t,n::FIELD,n::indexed("coloring",i),r){o.coloring=v;}
         }
     }));
     nav.row(n::FIELD);
-    c::row(ui,t,"Colors","",|ui|{
+    layout::row(ui,t,"Colors","",|ui|{
         ui.horizontal_wrapped(|ui|{
             let (key,labels,colors):(&'static str,&[&str],&mut [[u8;3]])=match o.coloring{
                 Coloring::Lane=>("lane-color",&["1","2","3","4"],&mut o.lane_colors),
@@ -115,7 +116,7 @@ fn appearance(ui:&mut egui::Ui,t:&Theme,o:&mut Options,nav:&mut SettingsNav,fram
         });
     });
     nav.row(n::FIELD);
-    c::row(ui,t,"HUD","",|ui|c::segmented(ui,|ui|{
+    layout::row(ui,t,"HUD","",|ui|c::segmented(ui,|ui|{
         for (i,(v,label)) in [(Hud::Standard,"Standard"),(Hud::Minimal,"Minimal")].into_iter().enumerate(){
             let r=c::segment(ui,label,o.hud==v);
             if nav.button(frame,ui,t,n::FIELD,n::indexed("hud",i),r){o.hud=v;}
@@ -141,33 +142,33 @@ pub fn draw(ui:&mut egui::Ui,t:&Theme,o:&mut Options,nav:&mut SettingsNav,frame:
         }).inner
     }else{
         let sample=preview::reserve(ui);
-        ui.add_space(c::ROW_GAP);
+        ui.add_space(layout::ROW_GAP);
         appearance(ui,t,o,nav,frame,min_button);
         sample
     };
-    ui.separator();ui.add_space(c::ROW_GAP);
-    c::section(ui,t,"FIELD LAYOUT","");
+    ui.separator();ui.add_space(layout::ROW_GAP);
+    layout::described_section(ui,t,"FIELD LAYOUT","");
     nav.row(n::FIELD);
-    c::row(ui,t,"Width","",|ui|nav.row_slider(frame,ui,t,n::FIELD,n::id("width"),"NoteField width",&mut o.width,0.25,0.55,0.01,true));
+    layout::row(ui,t,"Width","",|ui|nav.row_slider(frame,ui,t,n::FIELD,n::id("width"),"NoteField width",&mut o.width,0.25,0.55,0.01,true));
     nav.row(n::FIELD);
-    c::row(ui,t,"Opacity","",|ui|nav.row_slider(frame,ui,t,n::FIELD,n::id("opacity"),"NoteField opacity",&mut o.opacity,0.,1.,0.01,true));
+    layout::row(ui,t,"Opacity","",|ui|nav.row_slider(frame,ui,t,n::FIELD,n::id("opacity"),"NoteField opacity",&mut o.opacity,0.,1.,0.01,true));
     nav.row(n::FIELD);
-    c::row(ui,t,"Reverse","",|ui|{
+    layout::row(ui,t,"Reverse","",|ui|{
         let mut v=o.reverse;let r=ui.checkbox(&mut v,"Downscroll");
         if nav.button(frame,ui,t,n::FIELD,n::id("reverse"),r){o.reverse=!o.reverse;}
     });
-    ui.separator();ui.add_space(c::ROW_GAP);
-    c::section(ui,t,"SCROLLING","");
+    ui.separator();ui.add_space(layout::ROW_GAP);
+    layout::described_section(ui,t,"SCROLLING","");
     nav.row(n::FIELD);
-    c::row(ui,t,"Scroll mode","",|ui|c::segmented(ui,|ui|{
+    layout::row(ui,t,"Scroll mode","",|ui|c::segmented(ui,|ui|{
         let r=c::segment(ui,"C-Mod",!o.xmod);if nav.button(frame,ui,t,n::FIELD,n::id("cmod"),r){o.xmod=false;}
         let r=c::segment(ui,"X-Mod",o.xmod);if nav.button(frame,ui,t,n::FIELD,n::id("xmod"),r){o.xmod=true;}
     }));
     nav.row(n::FIELD);
     if o.xmod{
-        c::row(ui,t,"Multiplier","",|ui|nav.row_slider(frame,ui,t,n::FIELD,n::id("x-speed"),"X multiplier",&mut o.x_multiplier,0.25,10.,0.05,true));
+        layout::row(ui,t,"Multiplier","",|ui|nav.row_slider(frame,ui,t,n::FIELD,n::id("x-speed"),"X multiplier",&mut o.x_multiplier,0.25,10.,0.05,true));
     }else{
-        c::row(ui,t,"Scroll speed","",|ui|nav.row_slider(frame,ui,t,n::FIELD,n::id("c-speed"),"C-Mod",&mut o.speed,150.,1200.,10.,true));
+        layout::row(ui,t,"Scroll speed","",|ui|nav.row_slider(frame,ui,t,n::FIELD,n::id("c-speed"),"C-Mod",&mut o.speed,150.,1200.,10.,true));
     }
     preview.paint(o);
 }
@@ -251,7 +252,7 @@ pub fn draw(ui:&mut egui::Ui,t:&Theme,o:&mut Options,nav:&mut SettingsNav,frame:
                             assert!(r.rect.width()+0.01>=skin_label(ui,label).size().x+2.0*skin_inset(ui));
                             rect_row.push(Some(r.rect));
                         }
-                        else{ui.allocate_space(egui::vec2(width,super::super::super::widgets::TOOLBAR_HEIGHT));rect_row.push(None);}
+                        else{ui.allocate_space(egui::vec2(width,super::super::super::qds::widgets::TOOLBAR_HEIGHT));rect_row.push(None);}
                     }
                     rects.push(rect_row);
                 });

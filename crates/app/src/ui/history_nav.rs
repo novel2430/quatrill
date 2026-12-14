@@ -1,5 +1,5 @@
 //! Shared virtual history navigation; only visible widgets are painted.
-use super::{navigation::{controller::*,menu::Menu,widgets},scores::{Action,playable},theme::Theme};
+use super::{navigation::{controller::*,menu::Menu,widgets},scores::{Action,playable},qds::theme::Theme};
 use crate::scores::HistoryRecord;
 use std::{collections::HashSet,ffi::{OsStr,OsString}};
 use egui_sdl3::egui;

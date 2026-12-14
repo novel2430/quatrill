@@ -1,5 +1,5 @@
 //! Gameplay diagnostics; read-only, no input focus and no disk writes.
-use crate::{metrics::OverlayStats, ui::theme::Theme, ui_canvas::EguiCanvas};
+use crate::{metrics::OverlayStats, ui::qds::theme::Theme, ui_canvas::EguiCanvas};
 use egui_sdl3::{egui::{self, Align2, FontId, Pos2, Rect, Stroke, Vec2}, sdl3::{self, keyboard::Scancode}};
 
 /// Never steal a previously valid lane binding. Four lanes cannot occupy all five keys.

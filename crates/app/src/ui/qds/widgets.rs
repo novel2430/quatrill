@@ -7,7 +7,7 @@ use super::{icons::{self, Icon}, theme::Theme};
 enum Kind { Normal, Primary, Toggle(bool) }
 
 /// Common outer height for compact toolbars (search, transport, dropdowns).
-pub const TOOLBAR_HEIGHT:f32=36.0;
+pub use super::tokens::TOOLBAR_HEIGHT;
 
 fn foreground(t:&Theme, kind:Kind, enabled:bool)->Color32 {
     if !enabled { t.disabled } else { match kind {
@@ -23,7 +23,7 @@ fn button_size(text:Vec2,has_label:bool,padding:f32,minimum:Vec2)->Vec2 {
 }
 pub fn action_width(ui:&Ui,t:&Theme,label:&str)->f32 {
     let text=ui.painter().layout_no_wrap(label.to_owned(),FontId::proportional(15.0),t.text).size();
-    button_size(text,true,ui.spacing().button_padding.x,Vec2::new(0.0,32.0)).x.max(ui.spacing().interact_size.x)
+    button_size(text,true,ui.spacing().button_padding.x,Vec2::new(0.0,super::tokens::CONTROL_HEIGHT)).x.max(ui.spacing().interact_size.x)
 }
 
 // One native button with explicitly allocated content. Paint in its real rect,
@@ -77,7 +77,7 @@ pub fn action_button(ui:&mut Ui,t:&Theme,icon:Icon,label:&str,enabled:bool)->Res
     action_sized(ui,t,icon,label,enabled,15.0)
 }
 pub fn action_sized(ui:&mut Ui,t:&Theme,icon:Icon,label:&str,enabled:bool,font_size:f32)->Response {
-    button(ui,t,icon,label,label,Kind::Normal,enabled,Vec2::new(0.0,32.0),font_size)
+    button(ui,t,icon,label,label,Kind::Normal,enabled,Vec2::new(0.0,super::tokens::CONTROL_HEIGHT),font_size)
 }
 pub fn primary_button(ui:&mut Ui,t:&Theme,icon:Icon,label:&str,enabled:bool,size:Vec2)->Response {
     button(ui,t,icon,label,label,Kind::Primary,enabled,size,15.0)
@@ -105,9 +105,9 @@ mod tests {
     use super::*;
     #[test]fn content_and_minimum_sizes(){
         assert_eq!(button_size(Vec2::ZERO,false,6.0,Vec2::splat(36.0)),Vec2::splat(36.0));
-        assert_eq!(button_size(Vec2::new(50.0,16.0),true,12.0,Vec2::new(0.0,32.0)),Vec2::new(99.0,32.0));
+        assert_eq!(button_size(Vec2::new(50.0,16.0),true,12.0,Vec2::new(0.0,super::super::tokens::CONTROL_HEIGHT)),Vec2::new(99.0,32.0));
         assert_eq!(button_size(Vec2::new(50.0,16.0),true,12.0,Vec2::new(300.0,42.0)),Vec2::new(300.0,42.0));
-        assert_eq!(button_size(Vec2::new(50.0,40.0),true,12.0,Vec2::new(0.0,32.0)).y,48.0);
+        assert_eq!(button_size(Vec2::new(50.0,40.0),true,12.0,Vec2::new(0.0,super::super::tokens::CONTROL_HEIGHT)).y,48.0);
     }
     #[test]fn toolbar_control_heights(){
         let t=super::super::theme::builtins().remove(0);

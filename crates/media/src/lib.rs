@@ -2,6 +2,7 @@
 mod source;
 pub mod process;
 pub mod video;
+pub mod frame;
 mod mixer;
 mod output;
 pub use source::{Source, PCM_RATE};

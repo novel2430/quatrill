@@ -1,7 +1,7 @@
 //! Shared immediate-mode bridge for history and session screens. Actions are
 //! resolved against the current frame, not against stale widget coordinates.
-use super::{controller::*,widgets};
-use crate::ui::theme::Theme;
+use super::{controller::*,widgets,surface::{Surface,GroupSpec}};
+use crate::ui::qds::theme::Theme;
 use egui_sdl3::egui;
 use std::collections::VecDeque;
 
@@ -11,29 +11,22 @@ pub const LIST:GroupId=GroupId("list");
 pub const ACTIONS:GroupId=GroupId("actions");
 
 pub struct Menu<A>{
-    groups:Vec<(GroupId,NavRows<A>)>,
-    mouse:Option<NavId>,clicked:Option<A>,
+    surface:Surface<A>,
+    clicked:Option<A>,
     pub commands:VecDeque<NavCommand>,pub transition:Option<FocusTransition>,
     pub reveal:bool,pub mouse_activation:bool,pub end_edit:Option<FocusTransition>,
     pub scroll:ScrollState,
 }
-impl<A> Default for Menu<A>{fn default()->Self{Self{groups:vec![],mouse:None,clicked:None,commands:VecDeque::new(),transition:None,reveal:false,mouse_activation:false,end_edit:None,scroll:ScrollState::default()}}}
+impl<A> Default for Menu<A>{fn default()->Self{Self{surface:Surface::default(),clicked:None,commands:VecDeque::new(),transition:None,reveal:false,mouse_activation:false,end_edit:None,scroll:ScrollState::default()}}}
 impl<A:Clone> Menu<A>{
-    pub fn begin(&mut self){self.groups.clear();self.mouse=None;self.clicked=None;}
+    pub fn begin(&mut self){self.surface.begin();self.clicked=None;}
     pub fn reset(&mut self){*self=Self::default();}
-    fn rows(&mut self,g:GroupId)->&mut NavRows<A>{
-        if let Some(i)=self.groups.iter().position(|(id,_)|*id==g){return &mut self.groups[i].1;}
-        self.groups.push((g,NavRows::default()));&mut self.groups.last_mut().unwrap().1
-    }
-    pub fn row(&mut self,g:GroupId){self.rows(g).start_row();}
+    #[cfg(test)] fn rows(&mut self,g:GroupId)->&mut NavRows<A>{self.surface.rows(g)}
+    pub fn row(&mut self,g:GroupId){self.surface.row(g);}
     pub fn track(&mut self,frame:&NavFrame,ui:&egui::Ui,t:&Theme,g:GroupId,id:NavId,kind:TargetKind,a:A,response:&egui::Response,rtl:bool){
-        let target=widgets::response_target(id.clone(),kind,a.clone(),response,response.enabled());
-        if rtl{self.rows(g).push_front(target);}else{self.rows(g).push(target);}
+        let gesture=self.surface.track(g,id.clone(),kind,a.clone(),response,rtl);
         widgets::paint_cursor(ui,frame,&id,response.rect,t);
-        if response.enabled(){
-            if response.clicked(){self.click(id,a);}
-            else if response.drag_started(){self.focus_mouse(id);}
-        }
+        match gesture{super::surface::MouseGesture::Click=>self.clicked=Some(a),super::surface::MouseGesture::Drag=>self.clicked=None,super::surface::MouseGesture::None=>{}}
     }
     pub fn result_scroll(&mut self)->&mut ScrollState{
         // Read-only Results content has no focus targets, but half-page motion
@@ -42,24 +35,22 @@ impl<A:Clone> Menu<A>{
         &mut self.scroll
     }
     pub fn outcome<P>(&mut self,outcome:ActionOutcome<P>)->P{self.transition=Some(outcome.focus);outcome.page}
-    pub fn click(&mut self,id:NavId,a:A){self.mouse=Some(id);self.clicked=Some(a);}
+    pub fn click(&mut self,id:NavId,a:A){self.surface.focus_mouse(id);self.clicked=Some(a);}
     /// Dragging an existing native slider moves focus, not its business action.
-    pub fn focus_mouse(&mut self,id:NavId){self.mouse=Some(id);self.clicked=None;}
+    #[cfg(test)] fn focus_mouse(&mut self,id:NavId){self.surface.focus_mouse(id);self.clicked=None;}
     pub fn finish(&mut self,frame:&mut NavFrame,default:GroupId,default_item:Option<NavId>,logical:Option<&dyn LogicalProvider<A>>)->Intent<A>{
         self.finish_ordered(frame,default,default_item,logical,&[TOOLBAR,FILTERS,LIST,ACTIONS])
     }
     pub fn finish_ordered(&mut self,frame:&mut NavFrame,default:GroupId,default_item:Option<NavId>,logical:Option<&dyn LogicalProvider<A>>,order:&[GroupId])->Intent<A>{
-        let mut registry=Registry::new(Some(default));
-        for &g in order{
-            let item=if g==default{default_item.clone()}else{None};
-            if g==LIST{if let Some(p)=logical{registry.register(Group{id:g,default:item,items:GroupItems::Logical(p)});continue;}}
-            if let Some((_,rows))=self.groups.iter().find(|(id,_)|*id==g){registry.register(Group{id:g,default:item,items:GroupItems::Rows(rows.clone())});}
-        }
+        let groups=order.iter().map(|&g|GroupSpec{
+            id:g,default:if g==default{default_item.clone()}else{None},logical:if g==LIST{logical}else{None},include_empty:false,
+        });
+        let registry=self.surface.registry(default,groups);
         self.mouse_activation=false;let before=frame.active().cloned();let was_visible=frame.visible();
         frame.reconcile(&registry);
         if let Some(transition)=self.transition.take(){frame.apply(&registry,transition);}
         if let Some(transition)=self.end_edit.take(){frame.finish_edit(&registry,transition);}
-        if let Some(id)=self.mouse.take(){self.mouse_activation=true;frame.mouse_focus(&registry,&id);frame.hide();self.commands.clear();self.reveal=false;return self.clicked.take().map(Intent::Activate).unwrap_or(Intent::None);}
+        if let Some(id)=self.surface.take_mouse(){self.mouse_activation=true;frame.mouse_focus(&registry,&id);frame.hide();self.commands.clear();self.reveal=false;return self.clicked.take().map(Intent::Activate).unwrap_or(Intent::None);}
         let mut result=Intent::None;
         while let Some(cmd)=self.commands.pop_front(){
             result=frame.command(&registry,cmd);

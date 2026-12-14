@@ -1,6 +1,6 @@
 //! Library state and pure query model; no rendering or audio dependency.
 use quatrill_content::library::ChartEntry;
-use nucleo_matcher::{Matcher,Config,Utf32Str,pattern::{Pattern,CaseMatching,Normalization}};
+use super::search::FuzzyQuery;
 use serde::{Serialize,Deserialize};
 use std::{collections::{BTreeMap,BTreeSet},path::{Path,PathBuf}};
 #[derive(Clone,Default,Serialize,Deserialize)]
@@ -80,14 +80,14 @@ pub fn stat_columns(width:f32,gap:f32)->usize {
 pub fn haystacks(charts:&[ChartEntry])->Vec<String>{charts.iter().map(|c|format!("{} {} {} {} {} {} {} {}",c.title,c.subtitle,c.artist,c.pack,c.song,c.credit,c.description,c.difficulty)).collect()}
 pub fn query(charts:&[ChartEntry],hay:&[String],f:&Filter,p:&Preferences)->Vec<SongRow>{
     let search=SearchScope::of(f,p);
-    let mut matcher=Matcher::new(Config::DEFAULT);let pattern=Pattern::parse(&f.text,CaseMatching::Ignore,Normalization::Smart);let mut scratch=vec![];
+    let mut query=search.as_ref().map(|_|FuzzyQuery::new(&f.text));
     let mut groups=BTreeMap::<SongKey,SongRow>::new();
     for (i,c) in charts.iter().enumerate(){
         if search.is_none() && !p.pack.is_empty() && (c.pack!=p.pack || p.root.as_ref().is_some_and(|r|r!=&c.root)){continue;}
         if p.scope=="favorites" && !p.favorites.contains(&c.chart_id){continue;}
         if p.scope=="recent" && !p.recent.contains(&c.chart_id){continue;}
         if f.limit && !rating(c,f.rate).is_some_and(|n|n>=f.min&&n<=f.max){continue;}
-        let score=if search.is_none(){0}else{let Some(s)=pattern.score(Utf32Str::new(&hay[i],&mut scratch),&mut matcher)else{continue;};s};
+        let score=if let Some(query)=query.as_mut(){let Some(s)=query.score(&hay[i])else{continue;};s}else{0};
         let key=SongKey::of(c);let row=groups.entry(key.clone()).or_insert(SongRow{key,charts:vec![],score:0});row.charts.push(i);row.score=row.score.max(score);
     }
     let msd=|i:usize|rating(&charts[i],f.rate).unwrap_or(f32::INFINITY);

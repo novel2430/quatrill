@@ -1,9 +1,10 @@
 //! One chart, all historical attempts; no replay payloads are loaded here.
+use crate::ui::qds::table::{MetricColumns,metric_clip};
 use egui_sdl3::egui::{self,RichText,Vec2};
 use std::collections::{BTreeSet,HashSet};
 mod progression;
 use crate::scores::{HistoryRecord,Store,rate_key};
-use super::{scores::{Action,playable,replay_button,theme_metric},theme::Theme,preview::ResultArt,history_nav as hn,navigation::{controller::*,menu as nm}};
+use super::{scores::{Action,playable,replay_button},qds::theme::Theme,preview::ResultArt,history_nav as hn,navigation::{controller::*,menu as nm}};
 
 // Match the history header to actual virtualized row geometry (including scrollbar).
 #[derive(Clone,Copy)]
@@ -15,24 +16,21 @@ fn columns(rect:egui::Rect)->Columns{
     let width=(right-rect.left()).max(1.0);
     let metric_right=right-(width*0.04).min(10.0);
     let cell_width=(width*0.24).min(104.0);
-    let combo=metric_right-cell_width*0.5;
-    let wife3=combo-cell_width;
-    let grade=wife3-cell_width;
+    let mut metrics=MetricColumns::new(metric_right,cell_width);
+    let combo=metrics.take();
+    let wife3=metrics.take();
+    let grade=metrics.take();
     let title_end=(grade-cell_width*0.5-8.0).max(rect.left()+10.0);
     Columns{title_end,grade,wife3,combo,cell_width}
 }
-fn metric_clip(rect:egui::Rect,c:Columns,x:f32)->egui::Rect{
-    let half=c.cell_width*0.5;
-    let padding=2.0_f32.min(half);
-    egui::Rect::from_min_max(egui::pos2(x-half+padding,rect.top()),egui::pos2(x+half-padding,rect.bottom()))
-}
+
 fn history_header(ui:&egui::Ui,t:&Theme,rect:egui::Rect,c:Columns){
     let p=ui.painter_at(rect);let y=rect.center().y;let font=egui::FontId::proportional(12.0);
     let left=rect.left()+10.0;
     p.with_clip_rect(egui::Rect::from_min_max(egui::pos2(left,rect.top()),egui::pos2(c.title_end,rect.bottom())))
         .text(egui::pos2(left,y),egui::Align2::LEFT_CENTER,"PLAYED AT / RATE",font.clone(),t.muted);
     for (x,label) in [(c.grade,"GRADE"),(c.wife3,"WIFE3"),(c.combo,"COMBO")]{
-        p.with_clip_rect(metric_clip(rect,c,x)).text(egui::pos2(x,y),egui::Align2::CENTER_CENTER,label,font.clone(),t.muted);
+        p.with_clip_rect(metric_clip(rect,c.cell_width,x)).text(egui::pos2(x,y),egui::Align2::CENTER_CENTER,label,font.clone(),t.muted);
     }
 }
 
@@ -76,11 +74,11 @@ impl Screen {
                     else{ui.heading("No recorded attempts");}
                 });
                 ui.add_space(20.0);
-                theme_metric(ui,t,"ATTEMPTS",visible.len());
+                super::qds::metric::inline(ui,t,"ATTEMPTS",visible.len());
                 ui.add_space(24.0);
-                theme_metric(ui,t,"PERSONAL BEST",best.map(|b|format!("{:.2}%",b.accuracy)).unwrap_or_else(||"—".into()));
+                super::qds::metric::inline(ui,t,"PERSONAL BEST",best.map(|b|format!("{:.2}%",b.accuracy)).unwrap_or_else(||"—".into()));
                 ui.add_space(24.0);
-                theme_metric(ui,t,"BEST COMBO",if comparable{visible.iter().map(|r|r.combo).max().map(|n|n.to_string()).unwrap_or_else(||"—".into())}else{"—".into()});
+                super::qds::metric::inline(ui,t,"BEST COMBO",if comparable{visible.iter().map(|r|r.combo).max().map(|n|n.to_string()).unwrap_or_else(||"—".into())}else{"—".into()});
             };
             let texture=self.art.as_ref().and_then(|a|a.texture.as_ref());
             let loading=self.art.as_ref().is_some_and(ResultArt::loading);
@@ -135,9 +133,9 @@ impl Screen {
                     let text=p.with_clip_rect(egui::Rect::from_min_max(egui::pos2(left,rect.top()),egui::pos2(c.title_end,rect.bottom())));
                     text.text(egui::pos2(left,rect.top()+9.0),egui::Align2::LEFT_TOP,&r.date,egui::FontId::proportional(14.0),t.text);
                     text.text(egui::pos2(left,rect.top()+29.0),egui::Align2::LEFT_TOP,format!("{:.2}x{}",r.rate,if best.is_some_and(|b|b.id==r.id){" · Personal best"}else{""}),egui::FontId::proportional(12.0),t.muted);
-                    p.with_clip_rect(metric_clip(rect,c,c.grade)).text(egui::pos2(c.grade,y),egui::Align2::CENTER_CENTER,&r.grade,egui::FontId::proportional(14.0),t.muted);
-                    p.with_clip_rect(metric_clip(rect,c,c.wife3)).text(egui::pos2(c.wife3,y),egui::Align2::CENTER_CENTER,format!("{:.2}%",r.accuracy),egui::FontId::proportional(14.0),if best.is_some_and(|b|b.id==r.id){t.accent}else{t.text});
-                    p.with_clip_rect(metric_clip(rect,c,c.combo)).text(egui::pos2(c.combo,y),egui::Align2::CENTER_CENTER,r.combo.to_string(),egui::FontId::proportional(14.0),t.text);
+                    p.with_clip_rect(metric_clip(rect,c.cell_width,c.grade)).text(egui::pos2(c.grade,y),egui::Align2::CENTER_CENTER,&r.grade,egui::FontId::proportional(14.0),t.muted);
+                    p.with_clip_rect(metric_clip(rect,c.cell_width,c.wife3)).text(egui::pos2(c.wife3,y),egui::Align2::CENTER_CENTER,format!("{:.2}%",r.accuracy),egui::FontId::proportional(14.0),if best.is_some_and(|b|b.id==r.id){t.accent}else{t.text});
+                    p.with_clip_rect(metric_clip(rect,c.cell_width,c.combo)).text(egui::pos2(c.combo,y),egui::Align2::CENTER_CENTER,r.combo.to_string(),egui::FontId::proportional(14.0),t.text);
                     if pos>0{let y=rect.top()+0.5;p.line_segment([egui::pos2(rect.left(),y),egui::pos2(rect.right(),y)],egui::Stroke::new(1.0_f32,t.border));}
                     let replay_rect=egui::Rect::from_min_size(egui::pos2(right+2.0,y-17.0),Vec2::new(34.0,34.0));
                     if replay_button(ui,t,replay_rect,alloc.id.with("replay"),playable(r,available)){nav.click(hn::replay_id(r),Action::Replay(r.id,r.chart_id.clone(),r.rate));}
@@ -172,9 +170,9 @@ mod tests {
             assert!(c.combo+c.cell_width*0.5<rect.right()-38.0);
             assert!(((c.wife3-c.grade)-c.cell_width).abs()<0.001);
             assert!(((c.combo-c.wife3)-c.cell_width).abs()<0.001);
-            assert!(c.title_end<metric_clip(rect,c,c.grade).left());
-            assert!(metric_clip(rect,c,c.grade).right()<metric_clip(rect,c,c.wife3).left());
-            assert!(metric_clip(rect,c,c.wife3).right()<metric_clip(rect,c,c.combo).left());
+            assert!(c.title_end<metric_clip(rect,c.cell_width,c.grade).left());
+            assert!(metric_clip(rect,c.cell_width,c.grade).right()<metric_clip(rect,c.cell_width,c.wife3).left());
+            assert!(metric_clip(rect,c.cell_width,c.wife3).right()<metric_clip(rect,c.cell_width,c.combo).left());
         }
     }
 }

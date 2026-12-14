@@ -1,7 +1,8 @@
 //! P3-R02 history browser. Only summaries are cached, with virtualized rows.
-use super::{icons::Icon, widgets as qw};
+use crate::ui::qds::table::{MetricColumns,metric_clip};
+use super::{qds::icons::Icon, qds::widgets as qw};
 use crate::scores::{HistoryRecord,HistorySnapshot,Store};
-use super::theme::Theme;
+use super::qds::theme::Theme;
 use super::{history_nav as hn,navigation::{controller::*,menu as nm}};
 use std::collections::HashSet;
 #[derive(Clone,Debug)]
@@ -14,7 +15,7 @@ pub fn replay_button(ui:&mut egui::Ui,t:&Theme,rect:egui::Rect,id:egui::Id,enabl
 }
 
 use egui_sdl3::egui::{self,RichText,Vec2};
-use nucleo_matcher::{Matcher,Config,Utf32Str,pattern::{Pattern,CaseMatching,Normalization}};
+use super::search::FuzzyQuery;
 
 #[derive(Clone,Copy,Debug,Default,PartialEq,Eq)]
 enum Tab { #[default] Records, Songs }
@@ -43,19 +44,13 @@ pub struct Screen {
     pub search_request:bool,pub search_finish:Option<bool>,
 }
 
-fn matches(r:&HistoryRecord,pattern:&Pattern,matcher:&mut Matcher,scratch:&mut Vec<char>)->bool {
-    let hay=format!("{} {} {}",r.title,r.artist,r.difficulty);
-    pattern.score(Utf32Str::new(&hay,scratch),matcher).is_some()
-}
 fn filter(snapshot:&HistorySnapshot,tab:Tab,query:&str)->Vec<usize>{
-    let pattern=Pattern::parse(query,CaseMatching::Ignore,Normalization::Smart);
-    let mut matcher=Matcher::new(Config::DEFAULT);
-    let mut scratch=Vec::new();
     let count=match tab{Tab::Records=>snapshot.records.len(),Tab::Songs=>snapshot.songs.len()};
+    if query.trim().is_empty(){return (0..count).collect();}
+    let mut query=FuzzyQuery::new(query);
     (0..count).filter(|&i|{
-        if query.trim().is_empty(){return true;}
         let r=match tab{Tab::Records=>&snapshot.records[i],Tab::Songs=>&snapshot.records[snapshot.songs[i].latest]};
-        matches(r,&pattern,&mut matcher,&mut scratch)
+        query.matches(&format!("{} {} {}",r.title,r.artist,r.difficulty))
     }).collect()
 }
 
@@ -72,8 +67,8 @@ fn columns(rect:egui::Rect,tab:Tab)->Columns{
     let show_rate=w>=510.0;
     let count=3+[show_best,show_combo,show_plays,show_msd,show_rate].into_iter().filter(|&show|show).count();
     let cell_width=(w*0.70/count as f32).min(104.0);
-    let mut x=rect.right()-(w*0.04).min(12.0);
-    let mut take=||{let at=x-cell_width*0.5;x-=cell_width;at};
+    let mut metrics=MetricColumns::new(rect.right()-(w*0.04).min(12.0),cell_width);
+    let mut take=||metrics.take();
     let best=show_best.then(&mut take);
     let latest=take();
     let grade=take();
@@ -82,14 +77,10 @@ fn columns(rect:egui::Rect,tab:Tab)->Columns{
     let msd=show_msd.then(&mut take);
     let rate=show_rate.then(&mut take);
     let difficulty=take();
-    let title_right=(x-8.0).max(rect.left());
+    let title_right=(metrics.remaining_right()-8.0).max(rect.left());
     Columns{title_right,cell_width,difficulty,rate,msd,combo,plays,grade,latest,best}
 }
-fn metric_clip(rect:egui::Rect,c:Columns,x:f32)->egui::Rect{
-    let half=c.cell_width*0.5;
-    let padding=2.0_f32.min(half);
-    egui::Rect::from_min_max(egui::pos2(x-half+padding,rect.top()),egui::pos2(x+half-padding,rect.bottom()))
-}
+
 fn body_rect(mut rect:egui::Rect,tab:Tab)->egui::Rect{
     if tab==Tab::Records{rect.max.x=(rect.right()-38.0).max(rect.left()+1.0);}rect
 }
@@ -99,7 +90,7 @@ fn header(ui:&egui::Ui,t:&Theme,rect:egui::Rect,c:Columns,tab:Tab){
     p.with_clip_rect(egui::Rect::from_min_max(egui::pos2(left,rect.top()),egui::pos2(c.title_right,rect.bottom())))
         .text(egui::pos2(left,y),egui::Align2::LEFT_CENTER,if tab==Tab::Records{"SONG / PLAYED AT"}else{"SONG / LAST PLAYED"},font.clone(),t.muted);
     for (x,label) in [(Some(c.difficulty),"DIFFICULTY"),(c.rate,"RATE"),(c.msd,"MSD"),(c.combo,"COMBO"),(c.plays,"PLAYS"),(Some(c.grade),"GRADE"),(Some(c.latest),if tab==Tab::Records{"WIFE3"}else{"LATEST"}),(c.best,"BEST")]{
-        if let Some(x)=x{p.with_clip_rect(metric_clip(rect,c,x)).text(egui::pos2(x,y),egui::Align2::CENTER_CENTER,label,font.clone(),t.muted);}
+        if let Some(x)=x{p.with_clip_rect(metric_clip(rect,c.cell_width,x)).text(egui::pos2(x,y),egui::Align2::CENTER_CENTER,label,font.clone(),t.muted);}
     }
 }
 fn row(ui:&mut egui::Ui,t:&Theme,r:&HistoryRecord,best:Option<&HistoryRecord>,attempts:Option<usize>,tab:Tab,selected:bool,separator_above:bool,can_replay:bool)->(egui::Response,Columns,bool){
@@ -116,7 +107,7 @@ fn row(ui:&mut egui::Ui,t:&Theme,r:&HistoryRecord,best:Option<&HistoryRecord>,at
     text.text(egui::pos2(left,rect.top()+5.0),egui::Align2::LEFT_TOP,if r.title.is_empty(){"Untitled"}else{&r.title},egui::FontId::proportional(16.0),t.text);
     text.text(egui::pos2(left,rect.top()+25.0),egui::Align2::LEFT_TOP,&r.artist,egui::FontId::proportional(12.0),t.muted);
     text.text(egui::pos2(left,rect.top()+41.0),egui::Align2::LEFT_TOP,format!("{} · {:.2}x",r.date,r.rate),egui::FontId::proportional(11.0),t.muted);
-    let metric=|x:Option<f32>,value:&str,color|{if let Some(x)=x{p.with_clip_rect(metric_clip(rect,c,x)).text(egui::pos2(x,rect.center().y),egui::Align2::CENTER_CENTER,value,egui::FontId::proportional(14.0),color);}};
+    let metric=|x:Option<f32>,value:&str,color|{if let Some(x)=x{p.with_clip_rect(metric_clip(rect,c.cell_width,x)).text(egui::pos2(x,rect.center().y),egui::Align2::CENTER_CENTER,value,egui::FontId::proportional(14.0),color);}};
     metric(Some(c.difficulty),&r.difficulty,t.text);
     metric(c.rate,&format!("{:.2}x",r.rate),t.muted);
     metric(c.msd,&r.msd.map(|m|format!("{m:.2}")).unwrap_or_else(||"—".into()),t.muted);
@@ -141,7 +132,7 @@ impl Memory {
 impl Screen {
     pub fn invalidate(&mut self){self.memory.invalidate();}
     pub(super) fn reset_input(&mut self){self.search_focus=false;self.search_request=false;self.search_finish=None;}
-    fn reload(&mut self,db:Option<&Store>,toasts:&mut super::toast::Toasts){
+    fn reload(&mut self,db:Option<&Store>,toasts:&mut super::qds::toast::Toasts){
         self.memory.loaded=true;
         match db.ok_or_else(||"Score database unavailable".to_string()).and_then(Store::history){
             Ok(snapshot)=>{self.memory.snapshot=snapshot;self.memory.has_snapshot=true;self.memory.error=None;},
@@ -150,13 +141,13 @@ impl Screen {
         self.memory.records.visible=filter(&self.memory.snapshot,Tab::Records,&self.memory.records.query);
         self.memory.songs.visible=filter(&self.memory.snapshot,Tab::Songs,&self.memory.songs.query);
     }
-    pub fn draw(&mut self,root:&mut egui::Ui,t:&Theme,db:Option<&Store>,available:&HashSet<String>,nav:&mut hn::HistoryMenu,frame:&mut NavFrame,toasts:&mut super::toast::Toasts)->Option<Action>{
+    pub fn draw(&mut self,root:&mut egui::Ui,t:&Theme,db:Option<&Store>,available:&HashSet<String>,nav:&mut hn::HistoryMenu,frame:&mut NavFrame,toasts:&mut super::qds::toast::Toasts)->Option<Action>{
         let mut action=None;
         if !self.memory.loaded{self.reload(db,toasts);}
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.background).inner_margin(egui::Margin::same(20))).show_inside(root,|ui|{
             ui.horizontal_wrapped(|ui|{
-                theme_metric(ui,t,"TOTAL RECORDS",if self.memory.has_snapshot{self.memory.snapshot.records.len().to_string()}else{"—".into()});
-                theme_metric(ui,t,"CHARTS PLAYED",if self.memory.has_snapshot{self.memory.snapshot.songs.len().to_string()}else{"—".into()});
+                super::qds::metric::inline(ui,t,"TOTAL RECORDS",if self.memory.has_snapshot{self.memory.snapshot.records.len().to_string()}else{"—".into()});
+                super::qds::metric::inline(ui,t,"CHARTS PLAYED",if self.memory.has_snapshot{self.memory.snapshot.songs.len().to_string()}else{"—".into()});
             });
             ui.add_space(6.0);
             let tab=self.memory.tab;
@@ -234,10 +225,6 @@ impl Screen {
         action
     }
 }
-pub(super) fn theme_metric(ui:&mut egui::Ui,t:&Theme,label:&str,n:impl std::fmt::Display){
-    ui.vertical(|ui|{ui.label(RichText::new(label).size(11.0).color(t.muted));ui.label(RichText::new(n.to_string()).size(23.0));});
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,12 +269,12 @@ mod tests {
                 assert!(c.title_right>rect.left()+12.0);
                 assert_eq!(c.best.is_some(),tab==Tab::Songs&&width>=400.0);
                 let cells=[Some(c.difficulty),c.rate,c.msd,c.combo,c.plays,Some(c.grade),Some(c.latest),c.best].into_iter().flatten().collect::<Vec<_>>();
-                assert!(c.title_right<metric_clip(rect,c,cells[0]).left());
-                assert!(metric_clip(rect,c,*cells.last().unwrap()).right()<rect.right());
+                assert!(c.title_right<metric_clip(rect,c.cell_width,cells[0]).left());
+                assert!(metric_clip(rect,c.cell_width,*cells.last().unwrap()).right()<rect.right());
                 assert!(((c.latest-c.grade)-c.cell_width).abs()<0.001);
                 for pair in cells.windows(2){
                     assert!(((pair[1]-pair[0])-c.cell_width).abs()<0.001);
-                    assert!(metric_clip(rect,c,pair[0]).right()<metric_clip(rect,c,pair[1]).left());
+                    assert!(metric_clip(rect,c.cell_width,pair[0]).right()<metric_clip(rect,c.cell_width,pair[1]).left());
                 }
             }
         }

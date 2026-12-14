@@ -1,9 +1,9 @@
 //! R07: QDS results page, with centred player/song columns.
-use super::{icons::Icon, widgets as qw};
+use super::{qds::{icons::Icon, widgets as qw, charts}};
 use egui_sdl3::egui::{self,RichText,Vec2};
 use quatrill_content::{LoadedChart,library::ChartEntry};
 use crate::{game::Game,scores::{Ranked,SaveStatus,RecordedScore}};
-use super::{gameplay::Actions,preview::ResultArt,theme::Theme};
+use super::{gameplay::Actions,preview::ResultArt,qds::theme::Theme};
 
 pub fn timing_bins(j:&Game)->[usize;19]{
     // 20 ms bins centred on zero, outer bins include all outliers.
@@ -28,6 +28,7 @@ fn column(ui:&mut egui::Ui,width:f32,draw:impl FnOnce(&mut egui::Ui)){
     });
 }
 
+#[derive(Clone,Copy)]
 struct PlayerStats<'a>{grade:&'a str,accuracy:f64,combo:u64,mean_offset:Option<f64>,heads:u64,total:u64,counts:[u64;6]}
 fn player(ui:&mut egui::Ui,t:&Theme,s:PlayerStats<'_>,status:Option<&SaveStatus>,recorded:Option<&str>,bins:Option<&[usize;19]>){
     section(ui,t,if recorded.is_some()||matches!(status,Some(SaveStatus::Replay{..})){"RECORDED SCORE"}else{"YOUR SCORE"});
@@ -47,7 +48,7 @@ fn player(ui:&mut egui::Ui,t:&Theme,s:PlayerStats<'_>,status:Option<&SaveStatus>
     let offset=s.mean_offset.map(|v|format!("{v:+.2} ms")).unwrap_or_else(||"—".into());
     ui.small(format!("Mean offset: {offset} · Heads: {} / {}",s.heads,s.total));
     ui.add_space(22.0);section(ui,t,"JUDGMENTS");
-    for (name,count,color) in [("Marvelous",s.counts[0],t.accent),("Perfect",s.counts[1],t.success),("Great",s.counts[2],t.success),("Good",s.counts[3],t.warning),("Boo",s.counts[4],t.warning),("Miss",s.counts[5],t.danger)]{
+    for ((name,count),color) in super::qds::judgment::HEAD_LABELS.into_iter().zip(s.counts).zip(super::qds::judgment::results_colors(t)){
         // Keep the bars aligned within the centred score column.
         let width=ui.available_width();
         ui.horizontal(|ui|{
@@ -60,13 +61,7 @@ fn player(ui:&mut egui::Ui,t:&Theme,s:PlayerStats<'_>,status:Option<&SaveStatus>
             let bar_width=(width-label-number-2.0*gap-2.0).max(1.0);
             let bar_height=ui.spacing().interact_size.y;
             let (rect,_)=ui.allocate_exact_size(Vec2::new(bar_width,bar_height),egui::Sense::hover());
-            let painter=ui.painter_at(rect);
-            painter.rect_filled(rect,0.0,t.surface);
-            let fill_width=rect.width()*fraction.clamp(0.0,1.0);
-            if fill_width>0.0{
-                let fill=egui::Rect::from_min_size(rect.min,Vec2::new(fill_width,rect.height()));
-                painter.rect_filled(fill,0.0,color);
-            }
+            charts::bar(&ui.painter_at(rect),rect,fraction,t.surface,color);
             ui.add_sized([number,20.0*FONT_SCALE],egui::Label::new(count.to_string()));
         });
     }
@@ -74,8 +69,9 @@ fn player(ui:&mut egui::Ui,t:&Theme,s:PlayerStats<'_>,status:Option<&SaveStatus>
     let Some(bins)=bins else{ui.label("Timing data unavailable.");return;};
     let peak=bins.iter().copied().max().unwrap_or(0);
     if peak==0{ui.label("No timed hits.");}else{
-        let (rect,_)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(1.0),76.0),egui::Sense::hover());let p=ui.painter_at(rect);let w=rect.width()/19.0;
-        for (i,n) in bins.iter().enumerate(){let h=*n as f32/peak as f32*rect.height();let x=rect.left()+i as f32*w;p.rect_filled(egui::Rect::from_min_max(egui::pos2(x,rect.bottom()-h),egui::pos2(x+(w-1.0).max(0.0),rect.bottom())),0.0,if i==9{t.accent}else{t.muted});}
+        let (rect,_)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(1.0),76.0),egui::Sense::hover());
+        // Keep the original left-aligned bin and trailing one-pixel gap.
+        charts::histogram_bars(&ui.painter_at(rect),rect,bins.iter().map(|&n|n as u64),bins.len(),peak as f64,(0.0,1.0),|i|if i==9{t.accent}else{t.muted});
         ui.small("−180 ms (early)   ·   0   ·   +180 ms (late)");
     }
 }
@@ -85,9 +81,7 @@ const HISTORY_HEADER:f32=30.0*FONT_SCALE;
 const HISTORY_ROW:f32=38.0*FONT_SCALE;
 fn history_row(p:&egui::Painter,rect:egui::Rect,cells:[&str;4],font_size:f32,color:egui::Color32){
     for (i,text) in cells.into_iter().enumerate(){
-        let left=rect.left()+HISTORY_EDGES[i]*rect.width();
-        let right=rect.left()+HISTORY_EDGES[i+1]*rect.width();
-        let cell=egui::Rect::from_min_max(egui::pos2(left,rect.top()),egui::pos2(right,rect.bottom()));
+        let cell=super::qds::table::cell_bounds(rect,&HISTORY_EDGES,i,0.0);
         p.with_clip_rect(cell).text(cell.center(),egui::Align2::CENTER_CENTER,text,egui::FontId::proportional(font_size*FONT_SCALE),color);
     }
 }
@@ -138,36 +132,75 @@ fn song(ui:&mut egui::Ui,t:&Theme,title:&str,artist:&str,difficulty:&str,rate:f6
         None=>{ui.label(RichText::new("Local scores unavailable for this session.").color(t.muted));},
     }
 }
+/// Borrowed presentation data: neither score storage nor Session ownership leaks into the renderer.
+struct ResultsView<'a>{
+    player:PlayerStats<'a>,status:Option<&'a SaveStatus>,recorded:Option<&'a str>,bins:Option<&'a [usize;19]>,
+    sustain:Option<[u64;4]>,title:&'a str,artist:&'a str,difficulty:&'a str,rate:f64,msd:Option<f64>,
+    entry:Option<&'a ChartEntry>,art:Option<&'a ResultArt>,history:Option<&'a Result<Vec<Ranked>,String>>,
+    current:Option<i64>,highlight:&'static str,
+}
+impl<'a> ResultsView<'a>{
+    fn live(c:&'a LoadedChart,j:&'a Game,rate:f64,msd:Option<f32>,status:&'a SaveStatus,bins:&'a [usize;19],entry:Option<&'a ChartEntry>,art:Option<&'a ResultArt>,history:Option<&'a Result<Vec<Ranked>,String>>)->Self{
+        let score=&j.engine.score;
+        Self{player:PlayerStats{grade:score.grade(),accuracy:score.final_accuracy(),combo:score.max_combo,mean_offset:score.mean_offset_ms(),heads:score.judged_heads,total:score.total_heads,counts:score.counts},
+            status:Some(status),recorded:None,bins:Some(bins),sustain:None,title:entry.map(super::model::title).unwrap_or(&c.title),artist:&c.artist,difficulty:&c.info.difficulty,rate,msd:msd.map(f64::from),entry,art,history,
+            current:match status{SaveStatus::Saved{id,..}|SaveStatus::Replay{id,..}=>Some(*id),_=>None},highlight:if matches!(status,SaveStatus::Replay{..}){"Highlighted: replay source"}else{"Highlighted: this run"}}
+    }
+    fn recorded(s:&'a RecordedScore,entry:Option<&'a ChartEntry>,art:Option<&'a ResultArt>,history:&'a Result<Vec<Ranked>,String>)->Self{
+        let r=&s.record;
+        Self{player:PlayerStats{grade:&r.grade,accuracy:r.accuracy,combo:r.combo.max(0) as u64,mean_offset:s.mean_offset,heads:s.heads,total:s.total,counts:s.counts},status:None,recorded:Some(&r.date),bins:s.bins.as_ref(),
+            sustain:Some([s.held,s.dropped,s.mines_hit,s.mines_avoided]),title:&r.title,artist:&r.artist,difficulty:&r.difficulty,rate:r.rate,msd:r.msd,entry,art,history:Some(history),current:Some(r.id),highlight:"Highlighted: recorded attempt"}
+    }
+    fn draw(&self,root:&mut egui::Ui,t:&Theme,id:impl std::hash::Hash,scroll:&mut super::navigation::menu::ScrollState){
+        body(root,t,id,scroll,|ui|{
+            player(ui,t,self.player,self.status,self.recorded,self.bins);
+            if let Some([held,dropped,hit,avoided])=self.sustain{ui.small(format!("Held {held} · Dropped {dropped} · Mines hit {hit} · Avoided {avoided}"));}
+        },|ui|song(ui,t,self.title,self.artist,self.difficulty,self.rate,self.msd,self.entry,self.art,self.history,self.current,self.highlight));
+    }
+}
+fn scale_fonts(root:&mut egui::Ui){
+    for (style,font) in root.style_mut().text_styles.iter_mut(){if *style!=egui::TextStyle::Button{font.size*=FONT_SCALE;}}
+}
+fn footer(root:&mut egui::Ui,t:&Theme,id:&'static str,draw:impl FnOnce(&mut egui::Ui)){
+    egui::Panel::bottom(id).frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(16))).show_inside(root,draw);
+}
+struct FooterAction<A>{visible:bool,enabled:bool,icon:Icon,label:&'static str,action:A}
+fn footer_actions<A>(ui:&mut egui::Ui,t:&Theme,items:impl IntoIterator<Item=FooterAction<A>>,size:Option<f32>,mut track:impl FnMut(&egui::Ui,A,&egui::Response)){
+    for item in items{if !item.visible{continue;}
+        let response=match size{Some(font)=>qw::action_sized(ui,t,item.icon,item.label,item.enabled,font),None=>qw::action_button(ui,t,item.icon,item.label,item.enabled)};
+        track(ui,item.action,&response);
+    }
+}
+fn live_footer(status:&SaveStatus,library:bool)->[FooterAction<super::session_nav::Action>;3]{
+    use super::session_nav::Action as SA;
+    let saved=matches!(status,SaveStatus::Saved{..});
+    [FooterAction{visible:!matches!(status,SaveStatus::Preview),enabled:true,icon:Icon::Retry,label:if matches!(status,SaveStatus::Replay{..}){"Replay again (F2)"}else{"Retry (F2)"},action:SA::Retry},
+     FooterAction{visible:saved,enabled:true,icon:Icon::Play,label:"Watch replay",action:SA::Watch},
+     FooterAction{visible:library&&saved,enabled:true,icon:Icon::History,label:"View full history",action:SA::History}]
+}
 pub fn draw(ctx:&egui::Context,t:&Theme,c:&LoadedChart,j:&Game,rate:f64,msd:Option<f32>,status:&SaveStatus,bins:&[usize;19],library:bool,entry:Option<&ChartEntry>,art:Option<&ResultArt>,history:Option<&Result<Vec<Ranked>,String>>,nav:&mut super::session_nav::SessionNav)->Actions{
     use super::{session_nav::Action as SA,navigation::controller::TargetKind};
     let mut actions=Actions::default();nav.begin();
     let mut root=egui::Ui::new(ctx.clone(),egui::Id::new("quatrill-results-root"),egui::UiBuilder::new().layer_id(egui::LayerId::background()).max_rect(ctx.content_rect()));
     // Child panels inherit this local style. Keep footer buttons at the
     // original QDS size; explicit RichText/painter sizes scale separately.
-    for (style,font) in root.style_mut().text_styles.iter_mut(){
-        if *style!=egui::TextStyle::Button{font.size*=FONT_SCALE;}
-    }
-    super::header::bar(&mut root,t,"results-top",|ui|{
-        let response=super::header::back(ui,t,library,false);
+    scale_fonts(&mut root);
+    super::qds::header::bar(&mut root,t,"results-top",|ui|{
+        let response=super::qds::header::back(ui,t,library,false);
         nav.track_toolbar(ui,t,SA::Exit,&response);
-        super::header::title(ui,t,"Results");
+        super::qds::header::title(ui,t,"Results");
     });
-    egui::Panel::bottom("results-footer").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(16))).show_inside(&mut root,|ui|{
+    footer(&mut root,t,"results-footer",|ui|{
         // Explicit sizes keep footer labels independent of Results scaling
         // and make these secondary actions visually quieter than body text.
         const FOOTER_FONT_SIZE:f32=13.0;
         ui.horizontal_wrapped(|ui|{
             nav.row();
-            for (show,label,action) in [(!matches!(status,SaveStatus::Preview),if matches!(status,SaveStatus::Replay{..}){"Replay again (F2)"}else{"Retry (F2)"},SA::Retry),(matches!(status,SaveStatus::Saved{..}),"Watch replay",SA::Watch),(library&&matches!(status,SaveStatus::Saved{..}),"View full history",SA::History)]{
-                if show{let icon=match action{SA::Retry=>Icon::Retry,SA::Watch=>Icon::Play,SA::History=>Icon::History,_=>unreachable!()};let response=qw::action_sized(ui,t,icon,label,true,FOOTER_FONT_SIZE);nav.track(ui,t,action,TargetKind::Button,&response);}
-            }
+            footer_actions(ui,t,live_footer(status,library),Some(FOOTER_FONT_SIZE),|ui,action,response|nav.track(ui,t,action,TargetKind::Button,response));
         });
         ui.horizontal_wrapped(|ui|nav.indicator(ui));
     });
-    let score=&j.engine.score;
-    let current=match status{SaveStatus::Saved{id,..}|SaveStatus::Replay{id,..}=>Some(*id),_=>None};
-    let highlight=if matches!(status,SaveStatus::Replay{..}){"Highlighted: replay source"}else{"Highlighted: this run"};
-    body(&mut root,t,"live-results",nav.result_scroll(),|ui|player(ui,t,PlayerStats{grade:score.grade(),accuracy:score.final_accuracy(),combo:score.max_combo,mean_offset:score.mean_offset_ms(),heads:score.judged_heads,total:score.total_heads,counts:score.counts},Some(status),None,Some(bins)),|ui|song(ui,t,entry.map(super::model::title).unwrap_or(&c.title),&c.artist,&c.info.difficulty,rate,msd.map(f64::from),entry,art,history,current,highlight));
+    ResultsView::live(c,j,rate,msd,status,bins,entry,art,history).draw(&mut root,t,"live-results",nav.result_scroll());
     nav.finish(ctx,&mut actions,0.0,0.0,0.0,rate,1.0,false);
     actions
 }
@@ -195,27 +228,41 @@ fn body(root:&mut egui::Ui,t:&Theme,scroll_id:impl std::hash::Hash,scroll:&mut s
 pub fn draw_recorded(root:&mut egui::Ui,t:&Theme,s:&RecordedScore,entry:Option<&ChartEntry>,art:Option<&ResultArt>,history:&Result<Vec<Ranked>,String>,can_play:bool,can_replay:bool,nav:&mut super::history_nav::HistoryMenu,frame:&mut super::navigation::controller::NavFrame)->Option<super::scores::Action>{
     use super::{scores::Action,history_nav as hn,navigation::{controller::*,menu as nm}};
     let r=&s.record;
-    egui::Panel::bottom("recorded-footer").frame(egui::Frame::NONE.fill(t.surface).inner_margin(egui::Margin::same(16))).show_inside(root,|ui|{
+    footer(root,t,"recorded-footer",|ui|{
         ui.horizontal_wrapped(|ui|{
             nav.row(nm::ACTIONS);
-            for (enabled,icon,label,id,action) in [(can_replay,Icon::Play,"Watch replay","recorded.replay",Action::Replay(r.id,r.chart_id.clone(),r.rate)),(can_play,Icon::Retry,"Play again","recorded.play",Action::Play(r.chart_id.clone(),r.rate)),(entry.is_some(),Icon::Target,"Go to song","recorded.song",Action::GoToSong(r.chart_id.clone(),r.rate))]{
-                let response=qw::action_button(ui,t,icon,label,enabled);nav.track(frame,ui,t,nm::ACTIONS,NavId::fixed(id),TargetKind::Button,action,&response,false);
-            }
+            let items=[(can_replay,Icon::Play,"Watch replay","recorded.replay",Action::Replay(r.id,r.chart_id.clone(),r.rate)),(can_play,Icon::Retry,"Play again","recorded.play",Action::Play(r.chart_id.clone(),r.rate)),(entry.is_some(),Icon::Target,"Go to song","recorded.song",Action::GoToSong(r.chart_id.clone(),r.rate))]
+                .map(|(enabled,icon,label,id,action)|FooterAction{visible:true,enabled,icon,label,action:(id,action)});
+            footer_actions(ui,t,items,None,|ui,(id,action),response|nav.track(frame,ui,t,nm::ACTIONS,NavId::fixed(id),TargetKind::Button,action,response,false));
             if !can_replay{ui.small("Replay unavailable (chart/audio or scoring version)");}
         });
     });
-    for (style,font) in root.style_mut().text_styles.iter_mut(){if *style!=egui::TextStyle::Button{font.size*=FONT_SCALE;}}
-    body(root,t,("recorded-results",r.id),nav.result_scroll(),|ui|{
-        player(ui,t,PlayerStats{grade:&r.grade,accuracy:r.accuracy,combo:r.combo.max(0) as u64,mean_offset:s.mean_offset,heads:s.heads,total:s.total,counts:s.counts},None,Some(&r.date),s.bins.as_ref());
-        ui.small(format!("Held {} · Dropped {} · Mines hit {} · Avoided {}",s.held,s.dropped,s.mines_hit,s.mines_avoided));
-    },|ui|{
-        song(ui,t,&r.title,&r.artist,&r.difficulty,r.rate,r.msd,entry,art,Some(history),Some(r.id),"Highlighted: recorded attempt");
-    });
+    scale_fonts(root);
+    ResultsView::recorded(s,entry,art,history).draw(root,t,("recorded-results",r.id),nav.result_scroll());
     let action=hn::action(nav.finish(frame,nm::ACTIONS,None,None));
     if nav.reveal{root.ctx().request_repaint();}action
 }
 
 #[cfg(test)]mod tests{
     use super::*;
+    #[test]fn live_actions_keep_preview_replay_and_saved_rules(){
+        assert_eq!(live_footer(&SaveStatus::Preview,true).map(|a|a.visible),[false,false,false]);
+        let replay=SaveStatus::Replay{id:9,legacy:false,verified:true};let items=live_footer(&replay,true);assert_eq!(items[0].label,"Replay again (F2)");assert_eq!(items.map(|a|a.visible),[true,false,false]);
+        let saved=SaveStatus::Saved{id:9,new_best:false,previous:None};assert_eq!(live_footer(&saved,true).map(|a|a.visible),[true,true,true]);assert_eq!(live_footer(&saved,false).map(|a|a.visible),[true,true,false]);
+    }
+    #[test]fn live_model_uses_engine_score_and_replay_source(){
+        use quatrill_core::{chart::{Note,NoteKind},judgment::Edge};
+        let c=quatrill_content::transient_constant_bpm_chart(120.0,vec![Note{row:0,lane:0,kind:NoteKind::Tap,hit_us:0,tail_row:None,end_us:None,judgable:true,keysound_index:None}]);
+        let mut game=Game::new(&c.chart,1.0,false,0.0,crate::feedback::Mode::H0,false);
+        game.engine.input(Edge{source_us:0,lane:0,down:true});let bins=timing_bins(&game);
+        let status=SaveStatus::Replay{id:19,legacy:false,verified:true};
+        let view=ResultsView::live(&c,&game,1.0,Some(5.),&status,&bins,None,None,None);
+        assert_eq!(view.player.counts,game.engine.score.counts);assert_eq!(view.player.accuracy,game.engine.score.final_accuracy());assert_eq!(view.bins,Some(&bins));assert_eq!(view.current,Some(19));assert_eq!(view.highlight,"Highlighted: replay source");assert_eq!(view.msd,Some(5.));assert!(view.recorded.is_none());
+    }
+    #[test]fn recorded_model_preserves_stored_score_and_optional_timing(){
+        let score=RecordedScore{record:crate::scores::HistoryRecord{id:42,chart_id:"fixture".into(),rate_key:1000,rate:1.0,played_at:0,date:"fixture".into(),engine_version:"legacy".into(),title:"Title".into(),artist:"Artist".into(),difficulty:"Hard".into(),accuracy:-20.,grade:"F".into(),combo:12,msd:None},mean_offset:None,counts:[0,0,0,0,0,3],heads:3,total:3,bins:None,held:2,dropped:1,mines_hit:4,mines_avoided:5};
+        let history=Ok(Vec::new());let view=ResultsView::recorded(&score,None,None,&history);
+        assert_eq!(view.player.accuracy,-20.);assert_eq!(view.player.grade,"F");assert_eq!(view.current,Some(42));assert_eq!(view.sustain,Some([2,1,4,5]));assert!(view.bins.is_none()&&view.status.is_none());assert_eq!(view.recorded,Some("fixture"));
+    }
     #[test]fn centred_columns_fit(){for available in [240.0,480.0,719.0,720.0,759.0,760.0,960.0,1152.0,2000.0]{let (w,g,two)=columns(available);assert!(w>0.0&&w<=COLUMN_MAX);assert!(if two{2.0*w+g<=available}else{w<=available});assert_eq!(two,available>=760.0);}}
 }

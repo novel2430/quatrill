@@ -9,9 +9,9 @@ use quatrill_media::{Audio,Source,Command};
 use egui_sdl3::egui;
 use std::{path::{Path,PathBuf},time::{Duration,Instant}};
 // Preserve artwork proportions, with a bounded texture size and no black padding.
-const MAX_ART_EDGE:usize=1024;
+use quatrill_media::frame::{self,Limits};
 const ART_SCALE:&str="scale=w='min(1024,iw)':h='min(1024,ih)':force_original_aspect_ratio=decrease";
-pub(super) struct Artwork {pub(super) size:[usize;2],pub(super) rgba:Vec<u8>}
+pub(super) use quatrill_media::frame::RgbaFrame as Artwork;
 #[derive(Clone,PartialEq)]
 struct ArtRequest {dir:PathBuf,banner:Option<PathBuf>,background:Option<PathBuf>}
 #[derive(Clone,PartialEq)]struct Key {music:Option<PathBuf>,art:ArtRequest,start:f64,length:f64,enabled:bool}
@@ -188,25 +188,8 @@ fn cached_audio_with(key:&Key,pcm:&Mutex<ByteLru<Source>>,decode:impl FnOnce(&Pa
 
 // PAM carries dimensions in the same stream as RGBA pixels, so there is no
 // second probe or possibility of guessing a frame size from its byte count.
-pub(super) fn parse_artwork(mut bytes:Vec<u8>)->Result<Artwork,String>{
-    const END:&[u8]=b"ENDHDR\n";
-    let end=bytes[..bytes.len().min(512)].windows(END.len()).position(|w|w==END)
-        .ok_or("Invalid artwork header")?+END.len();
-    let header=std::str::from_utf8(&bytes[..end]).map_err(|_|"Invalid artwork header")?;
-    let mut lines=header.lines();
-    if lines.next()!=Some("P7"){return Err("Invalid artwork format".into());}
-    let (mut width,mut height,mut depth,mut maxval)=(0usize,0usize,0usize,0usize);
-    for line in lines{
-        let mut fields=line.split_whitespace();
-        let Some(key)=fields.next() else{continue;};
-        let target=match key{"WIDTH"=>&mut width,"HEIGHT"=>&mut height,"DEPTH"=>&mut depth,"MAXVAL"=>&mut maxval,_=>continue};
-        *target=fields.next().and_then(|v|v.parse::<usize>().ok()).ok_or("Invalid artwork dimensions or pixel format")?;
-    }
-    if width==0||height==0||width>MAX_ART_EDGE||height>MAX_ART_EDGE||depth!=4||maxval!=255||bytes.len()-end!=width*height*4{
-        return Err("Invalid artwork dimensions or RGBA payload".into());
-    }
-    bytes.drain(..end);
-    Ok(Artwork{size:[width,height],rgba:bytes})
+pub(super) fn parse_artwork(bytes:Vec<u8>)->Result<Artwork,String>{
+    frame::decode(bytes,Limits::ARTWORK)
 }
 pub(super) fn image(p:&Path)->Result<Artwork,String>{
     image_cancellable(p,&AtomicBool::new(false))
@@ -216,7 +199,7 @@ fn image_cancellable(p:&Path,stop:&AtomicBool)->Result<Artwork,String>{
     let p=p.canonicalize().map_err(|e|e.to_string())?;
     let mut cmd=std::process::Command::new("ffmpeg");
     cmd.args(["-nostdin","-v","error","-i"]).arg(p).args(["-map","0:v:0","-frames:v","1","-vf",ART_SCALE,"-pix_fmt","rgba","-c:v","pam","-f","image2pipe","pipe:1"]).stderr(std::process::Stdio::inherit());
-    parse_artwork(read_bounded(&mut cmd,stop,Duration::from_secs(15),MAX_ART_EDGE*MAX_ART_EDGE*4+512)?)
+    parse_artwork(read_bounded(&mut cmd,stop,Duration::from_secs(15),Limits::ARTWORK.max_bytes())?)
 }
 fn artwork_size(size:[usize;2],width:f32)->egui::Vec2{
     let width=width.max(0.0);
@@ -525,7 +508,7 @@ mod tests {
     fn malformed_artwork_is_rejected(){
         assert!(parse_artwork(vec![]).is_err());
         assert!(parse_artwork(pam(0,10)).is_err());
-        assert!(parse_artwork(pam(MAX_ART_EDGE+1,1)).is_err());
+        assert!(parse_artwork(pam(1025,1)).is_err());
         let mut truncated=pam(2,2);truncated.pop();
         assert!(parse_artwork(truncated).is_err());
     }

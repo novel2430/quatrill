@@ -82,7 +82,7 @@ pub fn block_tint(rgb:[u8;3],tint:f32)->[u8;3]{
     rgb.map(|v|{let v=v as f32;let target=if tint>=0.0{255.0}else{0.0};
         (v+(target-v)*tint.abs()).round().clamp(0.0,255.0) as u8})
 }
-// Small rectangle vocabulary shared with the static egui preview. Coordinates
+// Small rectangle vocabulary for the native NoteField renderer. Coordinates
 // for heads/receptors are in units of note width; bodies use actual pixels.
 // Opacity is relative to the caller's color (including ignored/active state).
 #[derive(Clone,Copy,Debug)]
@@ -285,11 +285,34 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
     c.set_blend_mode(BlendMode::Blend);
     let (w,h)=c.output_size().map_err(|e|e.to_string())?;
     if w<4 || h<4 { return Ok(()); }
-    let (w,h)=(w as f32,h as f32);
+    draw_field(c,s,lanes,seconds,now,chart,rate,game,feedback_active,FieldBounds{x:0.0,y:0.0,w:w as f32,h:h as f32})
+}
+
+/// Physical pixel coordinates. The caller owns clipping and render state.
+#[derive(Clone,Copy,Debug,PartialEq)]
+pub(crate) struct FieldBounds{pub x:f32,pub y:f32,pub w:f32,pub h:f32}
+#[derive(Clone,Copy,Debug)]
+struct FieldGeometry{left:f32,lane_w:f32,top:f32,bottom:f32,receptor:f32,size:f32,px_scale:f32}
+impl FieldGeometry{
+    fn new(b:FieldBounds,s:&Settings)->Self{
+        let (w,h)=(b.w,b.h);
+        let field=(w*s.width).min(w*0.55);
+        let left=b.x+w*(if s.production{0.50}else{0.70})-field/2.0;
+        let lane_w=field/4.0;
+        let top=b.y+h*if s.production{0.12}else{0.045};
+        let bottom=b.y+h*if s.production{0.88}else{0.955};
+        let receptor=b.y+if s.reverse{h*if s.production{0.78}else{0.82}}else{h*if s.production{0.22}else{0.18}};
+        let size=if s.production{(lane_w*0.68).min(h*0.15)}else{lane_w*0.68};
+        Self{left,lane_w,top,bottom,receptor,size,px_scale:h/720.0}
+    }
+}
+
+// Same note traversal, skin dispatch, sustain, receptor and feedback code for
+// the full window and a clipped region inside the egui paint sequence.
+fn draw_field(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u64,chart:Option<(&LoadedChart,&ScrollIndex)>,rate:f64,game:Option<(&Engine,&Feedback)>,feedback_active:bool,bounds:FieldBounds)->Result<(),String>{
+    let h=bounds.h;
     // Center normal gameplay. Keep the right-side stage only in the diagnostic lab.
-    let field=(w*s.width).min(w*0.55); let left=w*(if s.production{0.50}else{0.70})-field/2.0; let lane_w=field/4.0;
-    let top=h*if s.production{0.12}else{0.045}; let bottom=h*if s.production{0.88}else{0.955}; let receptor=if s.reverse {h*if s.production{0.78}else{0.82}} else {h*if s.production{0.22}else{0.18}};
-    let size=if s.production{(lane_w*0.68).min(h*0.15)}else{lane_w*0.68}; let px_scale=h/720.0;
+    let FieldGeometry{left,lane_w,top,bottom,receptor,size,px_scale}=FieldGeometry::new(bounds,s);
     let palette=s.lane_colors.map(|[r,g,b]|Color::RGB(r,g,b));
     let beat_palette=s.beat_colors.map(|[r,g,b]|Color::RGB(r,g,b));
     let family=hit_effect::Family::of(s.style);
@@ -515,6 +538,102 @@ pub fn draw(c:&mut Canvas<Window>,s:&Settings,lanes:&LaneState,seconds:f64,now:u
         }
     }
     Ok(())
+}
+
+// A fixed musical sample, not a Session. Use a consistent constant tempo
+// and row timestamps, covering every beat palette entry and special note.
+const PREVIEW_SECONDS:f64=-1.375;
+const PREVIEW_SPEED:f32=115.2;
+fn preview_sample()->&'static (LoadedChart,ScrollIndex){
+    use quatrill_core::chart::Note;
+    static SAMPLE:std::sync::OnceLock<(LoadedChart,ScrollIndex)>=std::sync::OnceLock::new();
+    SAMPLE.get_or_init(||{
+        let time=|row:i32| (row as f64/96.0*1e6).round() as i64;
+        let notes=[(0,0,NoteKind::Tap,None),(2,72,NoteKind::Hold,Some(216)),
+            (1,112,NoteKind::Roll,Some(228)),(3,156,NoteKind::Tap,None),
+            (0,198,NoteKind::Tap,None),(1,16,NoteKind::Tap,None),
+            (3,36,NoteKind::Mine,None),(3,216,NoteKind::Lift,None)]
+            .into_iter().map(|(lane,row,kind,tail_row)|Note{lane,row,kind,hit_us:time(row),
+                tail_row,end_us:tail_row.map(time),judgable:true,keysound_index:None}).collect();
+        let chart=quatrill_content::transient_constant_bpm_chart(120.0,notes);
+        let index=ScrollIndex::new(&chart);
+        (chart,index)
+    })
+}
+
+/// Owned paint payload: no Session, SDL handle, texture or audio ownership.
+/// Fixed C-mod framing keeps all sample kinds visible as options are edited.
+pub(crate) struct PreviewPaint{settings:Settings}
+impl PreviewPaint{
+    pub(crate) fn new(options:&crate::ui::gameplay::Options)->Self{
+        let mut settings=Settings::default();
+        options.apply(&mut settings);
+        settings.production=true;settings.xmod=false;settings.speed=PREVIEW_SPEED;
+        Self{settings}
+    }
+    pub(crate) fn draw(&self,c:&mut Canvas<Window>,bounds:FieldBounds)->Result<(),String>{
+        if bounds.w<4.0||bounds.h<4.0{return Ok(());}
+        fill(c,bounds.x,bounds.y,bounds.w,bounds.h,Color::RGB(41,54,62))?;
+        let (chart,index)=preview_sample();
+        draw_field(c,&self.settings,&LaneState::default(),PREVIEW_SECONDS,0,Some((chart,index)),1.0,None,false,bounds)
+    }
+}
+
+#[cfg(test)]mod preview_tests{
+    use super::*;
+    use crate::ui::gameplay::Options;
+    #[test]fn full_window_geometry_matches_previous_renderer(){
+        for (w,h) in [(1200.0,760.0),(1920.0,1080.0),(640.0,480.0)]{
+            for production in [true,false]{for reverse in [true,false]{
+                let s=Settings{production,reverse,width:0.42,..Settings::default()};
+                let g=FieldGeometry::new(FieldBounds{x:0.0,y:0.0,w,h},&s);
+                let field=(w*s.width).min(w*0.55);let lane=field/4.0;
+                assert_eq!(g.left,w*(if production{0.50}else{0.70})-field/2.0);
+                assert_eq!(g.lane_w,lane);
+                assert_eq!(g.top,h*if production{0.12}else{0.045});
+                assert_eq!(g.bottom,h*if production{0.88}else{0.955});
+                assert_eq!(g.receptor,if reverse{h*if production{0.78}else{0.82}}else{h*if production{0.22}else{0.18}});
+                assert_eq!(g.size,if production{(lane*0.68).min(h*0.15)}else{lane*0.68});
+                assert_eq!(g.px_scale,h/720.0);
+            }}
+        }
+    }
+    #[test]fn production_width_and_reverse_geometry(){
+        let b=FieldBounds{x:11.0,y:23.0,w:480.0,h:270.0};
+        for w in [0.25,0.30,0.55]{
+            let mut o=Options::default();o.width=w;
+            let a=FieldGeometry::new(b,&PreviewPaint::new(&o).settings);
+            assert!((a.lane_w*4.0-b.w*w).abs()<0.001);
+            assert!((a.left+a.lane_w*2.0-b.x-b.w*0.5).abs()<0.001);
+            o.reverse=true;let rev=FieldGeometry::new(b,&PreviewPaint::new(&o).settings);
+            assert!((a.receptor+rev.receptor-2.0*b.y-b.h).abs()<0.001);
+            assert_eq!((a.left,a.top,a.bottom,a.size),(rev.left,rev.top,rev.bottom,rev.size));
+            for n in preview_sample().0.chart.notes(){
+                let until=n.hit_us as f64/1e6-PREVIEW_SECONDS;
+                let y=note_y(a.receptor,until,PREVIEW_SPEED*a.px_scale,false);
+                let ry=note_y(rev.receptor,until,PREVIEW_SPEED*rev.px_scale,true);
+                assert!(y>=a.top+a.size*0.5&&y<=a.bottom-a.size*0.5);
+                assert!(ry>=rev.top+rev.size*0.5&&ry<=rev.bottom-rev.size*0.5);
+                assert!((y+ry-2.0*b.y-b.h).abs()<0.001);
+            }
+        }
+    }
+    #[test]fn palettes_use_real_lane_and_beat_indices(){
+        let notes=preview_sample().0.chart.notes();
+        for i in 0..5{assert!(notes.iter().any(|n|matches!(n.kind,NoteKind::Tap|NoteKind::Hold)&&beat_color_index(n.row)==i));}
+        for lane in 0..4{assert!(notes.iter().any(|n|n.lane==lane));}
+        for kind in [NoteKind::Tap,NoteKind::Hold,NoteKind::Roll,NoteKind::Mine,NoteKind::Lift]{assert!(notes.iter().any(|n|n.kind==kind));}
+        for n in notes{assert_eq!(n.end_us.is_some(),matches!(n.kind,NoteKind::Hold|NoteKind::Roll));}
+    }
+    #[test]fn preview_payload_preserves_appearance_and_fixes_sample_transport(){
+        let mut o=Options::default();o.xmod=true;o.speed=900.0;o.reverse=true;
+        o.lane_colors=[[1,2,3];4];o.beat_colors=[[4,5,6];5];o.coloring=Coloring::Beat;
+        for (style,_) in Style::CHOICES{o.style=style;let p=PreviewPaint::new(&o);
+            assert_eq!(p.settings.style,style);assert_eq!(p.settings.coloring,o.coloring);
+            assert_eq!(p.settings.lane_colors,o.lane_colors);assert_eq!(p.settings.beat_colors,o.beat_colors);
+            assert!(p.settings.production&&p.settings.reverse&&!p.settings.xmod);assert_eq!(p.settings.speed,PREVIEW_SPEED);
+        }
+    }
 }
 
 #[cfg(test)]mod block_style_tests{

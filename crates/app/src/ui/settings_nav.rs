@@ -1,7 +1,7 @@
 //! Structured settings bridge. Native mouse controls remain usable; keyboard
 //! edits use an explicit draft, committed only by Apply/Enter.
-use super::{icons::Icon, widgets as qw,settings::{Category,SIDEBAR}};
-use super::{navigation::{controller::*,keymap::{Keymap,InputRouter,Route,Stroke,Key},menu::{Menu,TOOLBAR}},theme::Theme};
+use super::{qds::icons::Icon, qds::widgets as qw,settings::{Category,SIDEBAR}};
+use super::{navigation::{controller::*,keymap::{Keymap,InputRouter,Route,Stroke,Key},menu::{Menu,TOOLBAR}},qds::theme::Theme};
 use egui_sdl3::egui;
 use std::time::Instant;
 
@@ -163,7 +163,7 @@ impl SettingsNav{
     }
     pub fn color(&mut self,frame:&NavFrame,ui:&mut egui::Ui,t:&Theme,key:NavId,label:&str,value:&mut [u8;3]){
         if let Some(Value::Color(v))=self.take_value(&key){*value=v;}
-        let r=super::settings::components::color_swatch(ui,t,egui::Color32::from_rgb(value[0],value[1],value[2]),label);
+        let r=super::qds::controls::color_swatch(ui,t,egui::Color32::from_rgb(value[0],value[1],value[2]),label);
         self.track(frame,ui,t,FIELD,key.clone(),TargetKind::Popup,&r);
         self.specs.push((key,Spec{label:label.into(),editor:Editor::Color,value:Value::Color(*value)}));
     }
@@ -290,7 +290,7 @@ mod category_tests{
     // bridge. Distinct IDs per category model the production registration.
     fn control(c:Category,index:usize)->NavId{NavId::dynamic("test-setting",[c.group().0.into(),index.to_string().into()])}
     fn pass(n:&mut SettingsNav,frame:&mut NavFrame,ui:&mut egui::Ui,step:usize,cmd:Option<NavCommand>,mouse:Option<Category>){
-        n.begin();let t=super::super::theme::builtins().remove(0);let c=n.category();
+        n.begin();let t=super::super::qds::theme::builtins().remove(0);let c=n.category();
         ui.push_id(step,|ui|{
             let r=ui.button("Back");n.button(frame,ui,&t,TOOLBAR,id("test-back"),r);
             for category in Category::ALL{n.row(SIDEBAR);let r=ui.button(category.title());n.button(frame,ui,&t,SIDEBAR,category.sidebar_id(),r);}
@@ -330,7 +330,7 @@ mod category_tests{
     #[test]fn gameplay_reset_requires_separate_confirmation_and_preserves_offsets(){
         use super::super::{gameplay::Options,settings::controls};
         egui::__run_test_ui(|ui|{
-            let t=super::super::theme::builtins().remove(0);
+            let t=super::super::qds::theme::builtins().remove(0);
             let mut n=SettingsNav::default();let f=NavFrame::default();
             let mut o=Options::default();o.music_volume=0.31;o.offset_ms=17.;o.visual_offset_ms=-23.;
             let before=o.clone();let mut keys=o.keys.clone();let mut feedback=None;

@@ -1,5 +1,5 @@
 //! Semantic colors, square geometry, and small reusable QDS primitives.
-use egui_sdl3::egui::{self, Color32, Context, RichText, Stroke, Ui, Vec2};
+use egui_sdl3::egui::{self, Color32, Context, Stroke};
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::Path};
 
@@ -102,7 +102,7 @@ pub fn apply(ctx:&Context,t:&Theme){
     for (w,b,edge) in [(&mut v.widgets.noninteractive,t.background,t.border),(&mut v.widgets.inactive,t.surface,t.border),(&mut v.widgets.hovered,t.hover,t.focus),(&mut v.widgets.active,t.selected,t.focus),(&mut v.widgets.open,t.selected,t.focus)] {
         w.corner_radius=egui::CornerRadius::ZERO;w.bg_fill=b;w.weak_bg_fill=b;w.bg_stroke=Stroke::new(1.0_f32,edge);w.fg_stroke=Stroke::new(1.0_f32,t.text);w.expansion=0.0;
     }
-    s.visuals=v;s.spacing.item_spacing=Vec2::new(8.0,8.0);s.spacing.button_padding=Vec2::new(12.0,7.0);s.spacing.interact_size.y=32.0;
+    s.visuals=v;s.spacing.item_spacing=super::tokens::ITEM_SPACING;s.spacing.button_padding=super::tokens::BUTTON_PADDING;s.spacing.interact_size.y=super::tokens::CONTROL_HEIGHT;
     s.spacing.window_margin=egui::Margin::same(16);s.spacing.menu_margin=egui::Margin::same(8);
     s.spacing.scroll.bar_width=8.0;
     // Keep scroll boundaries crisp across all QDS themes.
@@ -110,101 +110,15 @@ pub fn apply(ctx:&Context,t:&Theme){
     // A generous invisible grab area around the thin split-view separators.
     s.interaction.resize_grab_radius_side=6.0;
     s.spacing.slider_width=100.0;
-    for (style,size) in [(egui::TextStyle::Small,13.0),(egui::TextStyle::Body,16.0),(egui::TextStyle::Button,15.0),(egui::TextStyle::Heading,25.0)] {s.text_styles.insert(style,egui::FontId::proportional(size));}
+    for (style,size) in [(egui::TextStyle::Small,super::tokens::SMALL_TEXT),(egui::TextStyle::Body,super::tokens::BODY_TEXT),(egui::TextStyle::Button,super::tokens::BUTTON_TEXT),(egui::TextStyle::Heading,super::tokens::HEADING_TEXT)] {s.text_styles.insert(style,egui::FontId::proportional(size));}
     let mode=if t.dark{egui::Theme::Dark}else{egui::Theme::Light};
     ctx.set_theme(mode);ctx.set_style_of(mode,s);
 }
-/// Use a contrast-safe, square slider without changing the surrounding widget style.
-pub fn slider(ui:&mut Ui,t:&Theme,enabled:bool,value:&mut f32,range:std::ops::RangeInclusive<f32>,step:f64,width:f32)->egui::Response {
-    ui.scope(|ui|{
-        ui.spacing_mut().slider_width=width;
-        let v=ui.visuals_mut();
-        v.extreme_bg_color=t.muted;
-        v.selection.bg_fill=t.accent;
-        v.slider_trailing_fill=true;
-        v.widgets.noninteractive.bg_fill=t.muted;
-        v.widgets.noninteractive.weak_bg_fill=t.muted;
-        for w in [&mut v.widgets.inactive,&mut v.widgets.hovered,&mut v.widgets.active] {
-            w.bg_fill=t.accent;w.weak_bg_fill=t.accent;w.bg_stroke=Stroke::new(1.0_f32,t.text);
-        }
-        ui.add_enabled(enabled,egui::Slider::new(value,range).step_by(step).show_value(false))
-    }).inner
-}
-pub fn section(ui:&mut Ui,t:&Theme,label:&str){ui.label(RichText::new(label).size(11.0).strong().color(t.muted));}
-/// Compact read-only metric with a fixed allocation, so long values cannot widen a split panel.
-pub fn metric(ui:&mut Ui,t:&Theme,width:f32,label:&str,value:&str,help:&str){
-    let (rect,response)=ui.allocate_exact_size(Vec2::new(width,52.0),egui::Sense::hover());
-    let p=ui.painter_at(rect);
-    let left=rect.left()+2.0;
-    p.text(egui::pos2(left,rect.top()+3.0),egui::Align2::LEFT_TOP,label,egui::FontId::proportional(12.0),t.muted);
-    p.text(egui::pos2(left,rect.top()+20.0),egui::Align2::LEFT_TOP,value,egui::FontId::proportional(if label=="MSD"{26.0}else{22.0}),t.text);
-    response.on_hover_text(format!("{label}: {value}\n{help}"));
-}
-/// Snap inward to device pixels, leaving a two-pixel guard at the widget edge.
-/// Work in pixels until both rectangles are computed, so opposite edges have
-/// the same integer thickness even at fractional UI scales.
-fn tile_outline_rects(rect:egui::Rect,scale:f32)->Option<(egui::Rect,egui::Rect)> {
-    if !scale.is_finite() || scale<=0.0 {return None;}
-    let x0=(rect.left()*scale).ceil()+2.0;
-    let y0=(rect.top()*scale).ceil()+2.0;
-    let x1=(rect.right()*scale).floor()-2.0;
-    let y1=(rect.bottom()*scale).floor()-2.0;
-    let border=scale.round().max(1.0);
-    if x1-x0<=2.0*border || y1-y0<=2.0*border {return None;}
-    let make=|l:f32,t:f32,r:f32,b:f32|egui::Rect::from_min_max(egui::pos2(l/scale,t/scale),egui::pos2(r/scale,b/scale));
-    Some((make(x0,y0,x1,y1),make(x0+border,y0+border,x1-border,y1-border)))
-}
-/// Two-line, square selectable tile. The complete label is also available in its tooltip.
-pub fn difficulty_tile(ui:&mut Ui,t:&Theme,width:f32,selected:bool,label:&str,rating:&str,help:&str)->egui::Response {
-    let (rect,response)=ui.allocate_exact_size(Vec2::new(width,58.0),egui::Sense::click());
-    let scale=ui.ctx().pixels_per_point();
-    if let Some((outer,inner))=tile_outline_rects(rect,scale) {
-        // Opaque mesh quads bypass stroke/filled-shape feathering. Use the
-        // parent clip for geometry, not an extra tight per-tile SDL scissor.
-        // Keep clipping to the scroll viewport so partially hidden rows stay hidden.
-        let mut mesh=egui::epaint::Mesh::default();
-        let quad=|l:f32,top:f32,r:f32,b:f32|egui::Rect::from_min_max(egui::pos2(l,top),egui::pos2(r,b));
-        mesh.add_colored_rect(quad(outer.left(),outer.top(),outer.right(),inner.top()),t.border);
-        mesh.add_colored_rect(quad(outer.left(),inner.bottom(),outer.right(),outer.bottom()),t.border);
-        mesh.add_colored_rect(quad(outer.left(),inner.top(),inner.left(),inner.bottom()),t.border);
-        mesh.add_colored_rect(quad(inner.right(),inner.top(),outer.right(),inner.bottom()),t.border);
-        let fill=if response.hovered(){t.hover}else{t.surface};
-        let mark_end=if selected {(inner.left()+((3.0*scale).round().max(1.0)/scale)).min(inner.right())}else{inner.left()};
-        if selected && mark_end>inner.left(){mesh.add_colored_rect(quad(inner.left(),inner.top(),mark_end,inner.bottom()),t.focus);}
-        if mark_end<inner.right(){mesh.add_colored_rect(quad(mark_end,inner.top(),inner.right(),inner.bottom()),fill);}
-        ui.painter().add(egui::Shape::mesh(mesh));
-    }
-    let p=ui.painter_at(rect);
-    let left=rect.left()+10.0;
-    let text=p.with_clip_rect(egui::Rect::from_min_max(egui::pos2(left,rect.top()),egui::pos2((rect.right()-8.0).max(left),rect.bottom())));
-    text.text(egui::pos2(left,rect.top()+7.0),egui::Align2::LEFT_TOP,label,egui::FontId::proportional(13.0),t.muted);
-    text.text(egui::pos2(left,rect.top()+25.0),egui::Align2::LEFT_TOP,rating,egui::FontId::proportional(20.0),t.text);
-    response.on_hover_text(format!("{label}\nMSD {rating}\n{help}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     fn luminance(c:Color32)->f64{let f=|x:u8|{let x=f64::from(x)/255.0;if x<=0.04045{x/12.92}else{((x+0.055)/1.055).powf(2.4)}};0.2126*f(c.r())+0.7152*f(c.g())+0.0722*f(c.b())}
     fn contrast(a:Color32,b:Color32)->f64{let (a,b)=(luminance(a),luminance(b));(a.max(b)+0.05)/(a.min(b)+0.05)}
     #[test]fn readable_presets(){for t in builtins(){for b in [t.background,t.surface,t.hover,t.selected]{assert!(contrast(t.text,b)>=4.5,"{} text",t.name);assert!(contrast(t.muted,b)>=4.5,"{} muted",t.name);}assert!(contrast(t.accent,t.on_accent)>=4.5,"{} accent",t.name);}}
-    #[test]
-    fn tile_edges_are_pixel_aligned_and_inside_allocation(){
-        for scale in [0.75_f32,1.0,1.25,1.5,1.75,2.0,2.5,3.0] {
-            for offset in 0..16 {for width in 100..=680 {
-                let x=13.0+offset as f32/16.0;
-                let rect=egui::Rect::from_min_size(egui::pos2(x,x+0.37),Vec2::new(width as f32/1.7,58.0));
-                let (outer,inner)=tile_outline_rects(rect,scale).unwrap();
-                let eps=0.002;
-                let border=scale.round().max(1.0);
-                for v in [outer.left(),outer.top(),outer.right(),outer.bottom(),inner.left(),inner.top(),inner.right(),inner.bottom()] {
-                    let px=v*scale;assert!((px-px.round()).abs()<eps);
-                }
-                for d in [outer.left()-rect.left(),outer.top()-rect.top(),rect.right()-outer.right(),rect.bottom()-outer.bottom()] {assert!(d*scale>=2.0-eps);}
-                for d in [inner.left()-outer.left(),inner.top()-outer.top(),outer.right()-inner.right(),outer.bottom()-inner.bottom()] {assert!((d*scale-border).abs()<eps);}
-            }}
-        }
-        assert!(tile_outline_rects(egui::Rect::from_min_size(egui::pos2(0.0,0.0),Vec2::splat(2.0)),1.0).is_none());
-    }
     #[test]fn custom_inherits(){let t=custom("user:x".into(),"[meta]\nname='X'\nbase='fog'\n[colors]\naccent='#123456'",&builtins()).unwrap();assert_eq!(t.accent,color(0x123456));assert_eq!(t.background,builtins()[0].background);assert!(parse_color("#oops").is_err());}
 }

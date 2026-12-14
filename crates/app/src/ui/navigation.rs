@@ -9,3 +9,5 @@ pub mod menu;
 pub mod preferences;
 #[allow(dead_code)]
 pub mod widgets;
+
+pub mod surface;

@@ -26,13 +26,14 @@ impl Slot {
     fn retire(&mut self,retired:&mut Vec<JoinHandle<()>>){self.retire_decoder(retired);self.pending=None;self.free_texture();}
     fn free_texture(&mut self){drop(self.texture.take());}
     fn upload(&mut self,canvas:&mut Canvas<Window>,f:Frame)->Result<(),String>{
-        if self.texture.as_ref().is_some_and(|t|{let q=t.get().query();q.width!=f.width||q.height!=f.height}){self.free_texture();}
+        let [w,h]=f.image.size;
+        if self.texture.as_ref().is_some_and(|t|{let q=t.get().query();q.width!=w as u32||q.height!=h as u32}){self.free_texture();}
         if self.texture.is_none(){
             let creator=canvas.texture_creator();
-            let mut t=creator.create_texture_streaming(PixelFormat::RGBA32,f.width,f.height).map_err(|e|e.to_string())?;
+            let mut t=creator.create_texture_streaming(PixelFormat::RGBA32,w as u32,h as u32).map_err(|e|e.to_string())?;
             t.set_scale_mode(ScaleMode::Linear);t.set_blend_mode(BlendMode::Blend);self.texture=Some(OwnedTexture::new(t));
         }
-        self.texture.as_mut().unwrap().get_mut().update(None,&f.rgba,f.width as usize*4).map_err(|e|e.to_string())?;
+        self.texture.as_mut().unwrap().get_mut().update(None,&f.image.rgba,w*4).map_err(|e|e.to_string())?;
         self.pts=Some(f.pts);Ok(())
     }
     /// Only take frames whose PTS has arrived. Drop superseded frames before GPU

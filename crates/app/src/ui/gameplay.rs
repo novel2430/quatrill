@@ -1,5 +1,5 @@
 //! P2-R03: persistent gameplay options, audio-clock transport and presentation.
-use super::{icons::Icon, widgets as qw};
+use super::{qds::icons::Icon, qds::widgets as qw};
 use egui_sdl3::{egui::{self, Align2, Color32, FontId, Pos2, Rect, Vec2}, sdl3::keyboard::Scancode};
 use quatrill_content::LoadedChart;
 use quatrill_core::judgment::Judgment;
@@ -168,7 +168,6 @@ fn label(p:&egui::Painter,pos:Pos2,align:Align2,text:impl ToString,size:f32,colo
     let origin=align.anchor_size(pos,galley.size()).min;
     p.galley(Pos2::new(snap_pixel(origin.x,scale),snap_pixel(origin.y,scale)),galley,color);
 }
-fn judgment_text(j:Judgment)->(&'static str,Color32){let (n,rgb)=match j{Judgment::W1=>("Marvelous",[146,224,242]),Judgment::W2=>("Perfect",[241,219,148]),Judgment::W3=>("Great",[159,216,158]),Judgment::W4=>("Good",[180,175,232]),Judgment::W5=>("Boo",[239,179,130]),Judgment::Miss=>("Miss",[242,129,129]),Judgment::Held=>("Held",[159,216,158]),Judgment::Dropped=>("Dropped",[242,129,129]),Judgment::MineHit=>("Mine",[242,129,129]),Judgment::MineAvoided=>("",[220,230,235])};(n,Color32::from_rgb(rgb[0],rgb[1],rgb[2]))}
 pub fn progress(seconds:f64,start:f64,end:f64)->f32 {if end<=start{0.0}else{((seconds-start)/(end-start)).clamp(0.0,1.0) as f32}}
 /// Row origins in logical points, with gaps between measured text bounds.
 fn feedback_row_offsets(h:[f32;4])->[f32;4]{
@@ -192,7 +191,7 @@ pub fn viewing_rate(recorded:f64,speed:f64)->Option<f64>{
     let rate=recorded*speed;
     (speed.is_finite()&&speed>0.0&&(0.5..=2.0).contains(&rate)).then_some(rate)
 }
-fn replay_dock(ctx:&egui::Context,j:&Game,rate:f64,seconds:f64,transport:Transport,t:&super::theme::Theme,controls:&mut ReplayControls,actions:&mut Actions,nav:&mut SessionNav)->f32{
+fn replay_dock(ctx:&egui::Context,j:&Game,rate:f64,seconds:f64,transport:Transport,t:&super::qds::theme::Theme,controls:&mut ReplayControls,actions:&mut Actions,nav:&mut SessionNav)->f32{
     let source=(seconds-j.chart_seconds(0.0)).clamp(j.start,j.end);
     let enabled=transport.can_seek()&&!j.restart_pending;
     let mut root=egui::Ui::new(ctx.clone(),egui::Id::new("replay-dock-root"),egui::UiBuilder::new().layer_id(egui::LayerId::background()).max_rect(ctx.content_rect()));
@@ -253,7 +252,7 @@ fn replay_dock(ctx:&egui::Context,j:&Game,rate:f64,seconds:f64,transport:Transpo
         });
     }).response.rect.top()
 }
-pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game,o:&Options,rate:f64,msd:Option<f32>,seconds:f64,transport:Transport,library:bool,overlay_key:Scancode,t:&super::theme::Theme,replay_controls:&mut ReplayControls,nav:&mut SessionNav)->Actions {
+pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game,o:&Options,rate:f64,msd:Option<f32>,seconds:f64,transport:Transport,library:bool,overlay_key:Scancode,t:&super::qds::theme::Theme,replay_controls:&mut ReplayControls,nav:&mut SessionNav)->Actions {
     let mut actions=Actions::default();nav.begin();let r=ctx.content_rect();
     let p=ctx.layer_painter(egui::LayerId::new(egui::Order::Background,egui::Id::new("gameplay-hud")));
     let fg=Color32::from_rgb(225,232,239);let muted=Color32::from_rgb(163,179,194);
@@ -261,8 +260,8 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game,o:&Options,rate:f64,msd:Op
     let y=r.top()+margin;let bottom=r.bottom()-margin;let center=r.center();let s=&j.engine.score;
     let text_size=(r.width()*0.018).clamp(11.0,21.0);
     let song_x=if j.replaying(){
-        let back=super::header::replay_back(ctx,t,Pos2::new(x,y),library,|ui,response|nav.track_toolbar(ui,t,SA::Exit,response));
-        back.right()+super::header::GAP
+        let back=super::qds::header::replay_back(ctx,t,Pos2::new(x,y),library,|ui,response|nav.track_toolbar(ui,t,SA::Exit,response));
+        back.right()+super::qds::header::GAP
     }else{x};
     if o.hud==Hud::Standard {
         // Clip song metadata rather than overlap the Back target or accuracy.
@@ -290,7 +289,7 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game,o:&Options,rate:f64,msd:Op
     let layout=|text:String,size:f32,color:Color32|{
         p.layout_no_wrap(text,FontId::proportional(snap_pixel(size,scale).max(1.0/scale)),color)
     };
-    let (name,color)=j.last.map(judgment_text).unwrap_or(("",fg));
+    let (name,color)=j.last.map(super::qds::judgment::hud).unwrap_or(("",fg));
     let now=ticks_ns();
     let running=transport==Transport::Running&&!j.restart_pending;
     let judgment_visual=if !o.hud_animation{JudgmentVisual::STATIC}else if running{
@@ -311,7 +310,7 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game,o:&Options,rate:f64,msd:Op
     let fade=|c:Color32|Color32::from_rgba_unmultiplied(c.r(),c.g(),c.b(),(255.0*judgment_visual.alpha).round() as u8);
     let judge_color=fade(color);let timing_color=fade(muted);
     let rows=[
-        (layout((if name.is_empty(){"Marvelous"}else{name}).into(),judge_size,judge_color),judge_color,!name.is_empty()&&judgment_visual.alpha>0.0),
+        (layout((if name.is_empty(){super::qds::judgment::HEAD_LABELS[0]}else{name}).into(),judge_size,judge_color),judge_color,!name.is_empty()&&judgment_visual.alpha>0.0),
         (layout(s.combo.to_string(),combo_size,fg),fg,true),
         (layout("COMBO".into(),11.0,muted),muted,true),
         (layout(timing.as_deref().unwrap_or("On time +0.0 ms").into(),11.0,timing_color),timing_color,timing.is_some()&&judgment_visual.alpha>0.0),
@@ -320,8 +319,8 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game,o:&Options,rate:f64,msd:Op
     if o.hud_animation {
         // A fixed slot sized for both the peak and the upward release. Do not
         // measure the animated font to position the remaining HUD rows.
-        let base=layout("Marvelous".into(),judge_size,fg).size().y;
-        let peak=layout("Marvelous".into(),judge_size*JudgmentVisual::PEAK_SCALE,fg).size().y;
+        let base=layout(super::qds::judgment::HEAD_LABELS[0].into(),judge_size,fg).size().y;
+        let peak=layout(super::qds::judgment::HEAD_LABELS[0].into(),judge_size*JudgmentVisual::PEAK_SCALE,fg).size().y;
         heights[0]=heights[0].max(base).max(peak).max(base+2.0*JudgmentVisual::MAX_RISE);
     }
     // Reserve the peak height (including the milestone outline) once for this
@@ -371,9 +370,9 @@ pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game,o:&Options,rate:f64,msd:Op
         egui::Window::new(title).id(egui::Id::new("r03-pause")).anchor(Align2::CENTER_CENTER,[0.0,0.0]).collapsible(false).resizable(false).show(ctx,|ui|{
             if let Some(n)=transport.countdown(ticks_ns()){ui.heading(n.to_string());ui.label("Press F3 to cancel");}
             ui.horizontal(|ui|{
-                ui.spacing_mut().item_spacing.x=super::header::GAP;
+                ui.spacing_mut().item_spacing.x=super::qds::header::GAP;
                 nav.row();
-                let response=super::header::back(ui,t,library,true);nav.track(ui,t,SA::Exit,TargetKind::Button,&response);
+                let response=super::qds::header::back(ui,t,library,true);nav.track(ui,t,SA::Exit,TargetKind::Button,&response);
                 let response=qw::toolbar_button(ui,t,Icon::Retry,"(F2)","Retry (F2)",true);nav.track(ui,t,SA::Retry,TargetKind::Button,&response);
                 if transport==Transport::Paused||matches!(transport,Transport::Countdown{..}){
                     let (icon,label)=if transport==Transport::Paused{(Icon::Play,"Resume (F3)")}else{(Icon::Close,"Cancel (F3)")};

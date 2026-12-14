@@ -1,6 +1,6 @@
 //! Library adapter for the shared navigation core. Only ordinary controls are
 //! registered by drawing; virtual rows are queried by index/identity on demand.
-use super::{model::{Preferences,SongRow,Sort},navigation::{controller::*,widgets},theme::Theme};
+use super::{model::{Preferences,SongRow,Sort},navigation::{controller::*,widgets,surface::{Surface,GroupSpec,MouseGesture}},qds::theme::Theme};
 use egui_sdl3::egui;
 use std::{ffi::OsStr,path::PathBuf};
 
@@ -65,34 +65,32 @@ pub enum Edit {
 }
 #[derive(Default)]
 pub struct UiState {
-    toolbar:NavRows<Action>,filters:NavRows<Action>,details:NavRows<Action>,
-    pub mouse:Option<NavId>,pub reveal:bool,pub edit:Option<Edit>,pub native_focus:Option<egui::Id>,pub release_focus:Option<egui::Id>,
+    surface:Surface<Action>,
+    pub reveal:bool,pub edit:Option<Edit>,pub native_focus:Option<egui::Id>,pub release_focus:Option<egui::Id>,
     pub pack_scroll:Option<f32>,pub pack_viewport:usize,pub song_viewport:usize,
 }
 impl UiState {
-    pub fn begin_draw(&mut self){self.toolbar.clear();self.filters.clear();self.details.clear();self.mouse=None;}
+    pub fn begin_draw(&mut self){self.surface.begin();}
+    pub fn take_mouse(&mut self)->Option<NavId>{self.surface.take_mouse()}
     pub fn registry<'a>(&self,packs:&'a Packs<'a>,songs:&'a Songs<'a>,p:&Preferences,cursor:usize)->Registry<'a,Action>{
-        let mut r=Registry::new(Some(SONGS));
-        for (id,v) in [(TOOLBAR,&self.toolbar),(FILTERS,&self.filters)]{r.register(Group{id,default:None,items:GroupItems::Rows(v.clone())});}
-        r.register(Group{id:PACKS,default:pack_id(packs.rows,selected_pack(packs.rows,p)),items:GroupItems::Logical(packs)});
-        r.register(Group{id:SONGS,default:songs.rows.get(cursor).map(song_id),items:GroupItems::Logical(songs)});
-        r.register(Group{id:DETAILS,default:Some(Action::Play.fixed()),items:GroupItems::Rows(self.details.clone())});
-        r
+        self.surface.registry(SONGS,[
+            GroupSpec{id:TOOLBAR,default:None,logical:None,include_empty:true},
+            GroupSpec{id:FILTERS,default:None,logical:None,include_empty:true},
+            GroupSpec{id:PACKS,default:pack_id(packs.rows,selected_pack(packs.rows,p)),logical:Some(packs),include_empty:true},
+            GroupSpec{id:SONGS,default:songs.rows.get(cursor).map(song_id),logical:Some(songs),include_empty:true},
+            GroupSpec{id:DETAILS,default:Some(Action::Play.fixed()),logical:None,include_empty:true},
+        ])
     }
-    /// Start a logical row independently of egui wrapping and target geometry.
-    pub fn start_row(&mut self,group:GroupId){
-        match group{TOOLBAR=>self.toolbar.start_row(),FILTERS=>self.filters.start_row(),DETAILS=>self.details.start_row(),_=>{}}
-    }
-    /// Same response registers focus, paints cursor and reports mouse intent.
-    /// Native sliders/text editors keep their usual mouse behavior.
+    pub fn start_row(&mut self,group:GroupId){self.surface.row(group);}
+    /// Library dispatches edits/clicks itself, but shares registration and mouse observation.
     pub fn track(&mut self,frame:&mut NavFrame,ui:&egui::Ui,t:&Theme,group:GroupId,id:NavId,action:Action,kind:TargetKind,response:&egui::Response){
-        let target=widgets::response_target(id.clone(),kind,action,response,response.enabled());
-        match group{TOOLBAR=>self.toolbar.push_front(target),FILTERS=>self.filters.push(target),DETAILS=>self.details.push(target),_=>{}}
-        self.row(frame,ui,t,&id,response);
+        let gesture=self.surface.track(group,id.clone(),kind,action,response,group==TOOLBAR);
+        if gesture!=MouseGesture::None{frame.hide();}
+        widgets::paint_cursor(ui,frame,&id,response.rect,t);
         if group==DETAILS&&self.reveal&&frame.is_active(&id){response.scroll_to_me(None);}
     }
     pub fn row(&mut self,frame:&mut NavFrame,ui:&egui::Ui,t:&Theme,id:&NavId,response:&egui::Response){
-        if response.enabled()&&(response.clicked()||response.drag_started()) {self.mouse=Some(id.clone());frame.hide();}
+        if self.surface.observe(id,response)!=MouseGesture::None{frame.hide();}
         widgets::paint_cursor(ui,frame,id,response.rect,t);
     }
 }
@@ -108,7 +106,7 @@ mod tests {
         let rows=(0..30).map(|i|SongRow{key:SongKey("/a".into(),"p".into(),format!("song{i}")),charts:vec![i],score:0}).collect::<Vec<_>>();
         let songs=Songs{rows:&rows,viewport:10};let packs=Packs{rows:&[],viewport:5};let p=Preferences::default();
         let target=|action:Action,kind|NavTarget{id:action.fixed(),enabled:true,rect:None,kind,action};
-        let mut ui=UiState::default();ui.toolbar.push(target(Action::Settings,TargetKind::Button));ui.filters.push(target(Action::Search,TargetKind::Search));ui.details.push(target(Action::Play,TargetKind::Button));
+        let mut ui=UiState::default();ui.surface.rows(TOOLBAR).push(target(Action::Settings,TargetKind::Button));ui.surface.rows(FILTERS).push(target(Action::Search,TargetKind::Search));ui.surface.rows(DETAILS).push(target(Action::Play,TargetKind::Button));
         let r=ui.registry(&packs,&songs,&p,12);let mut frame=NavFrame::default();frame.reconcile(&r);
         assert_eq!(frame.active().unwrap().group,SONGS);assert_eq!(frame.active().unwrap().slot.row,12);
         frame.command(&r,NavCommand::HalfPage(1));assert_eq!(frame.active().unwrap().slot.row,17);
@@ -126,12 +124,12 @@ mod tests {
         let prefs=Preferences::default();let packs=Packs{rows:&[],viewport:5};let songs=Songs{rows:&[],viewport:5};
         let target=|action:Action,enabled|NavTarget{id:action.fixed(),enabled,rect:None,kind:TargetKind::Button,action};
         let mut ui=UiState::default();
-        ui.start_row(TOOLBAR);for a in [Action::Settings,Action::Profile,Action::Scores,Action::Refresh]{ui.toolbar.push_front(target(a,true));}
-        ui.start_row(FILTERS);for a in [Action::Search,Action::Clear,Action::Sort]{ui.filters.push(target(a,true));}
-        ui.start_row(FILTERS);for (a,e) in [(Action::Limit,true),(Action::Min,false),(Action::Max,false),(Action::Rate,true),(Action::Random,true)]{ui.filters.push(target(a,e));}
-        ui.start_row(DETAILS);ui.details.push(target(Action::Play,true));
-        ui.start_row(DETAILS);ui.details.push(target(Action::History,false));ui.details.push(target(Action::Replay,false));
-        ui.start_row(DETAILS);ui.details.push(target(Action::Cmod,true));ui.details.push(target(Action::Xmod,true));
+        ui.start_row(TOOLBAR);for a in [Action::Settings,Action::Profile,Action::Scores,Action::Refresh]{ui.surface.rows(TOOLBAR).push_front(target(a,true));}
+        ui.start_row(FILTERS);for a in [Action::Search,Action::Clear,Action::Sort]{ui.surface.rows(FILTERS).push(target(a,true));}
+        ui.start_row(FILTERS);for (a,e) in [(Action::Limit,true),(Action::Min,false),(Action::Max,false),(Action::Rate,true),(Action::Random,true)]{ui.surface.rows(FILTERS).push(target(a,e));}
+        ui.start_row(DETAILS);ui.surface.rows(DETAILS).push(target(Action::Play,true));
+        ui.start_row(DETAILS);ui.surface.rows(DETAILS).push(target(Action::History,false));ui.surface.rows(DETAILS).push(target(Action::Replay,false));
+        ui.start_row(DETAILS);ui.surface.rows(DETAILS).push(target(Action::Cmod,true));ui.surface.rows(DETAILS).push(target(Action::Xmod,true));
         let r=ui.registry(&packs,&songs,&prefs,0);let mut f=NavFrame::default();
         f.apply(&r,FocusTransition::Group(TOOLBAR));assert_eq!(f.active().unwrap().item,Action::Refresh.fixed());
         f.command(&r,NavCommand::Move(Direction::Right));assert_eq!(f.active().unwrap().item,Action::Scores.fixed());

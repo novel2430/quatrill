@@ -89,7 +89,6 @@ impl<A> Default for NavRows<A> {
 }
 impl<A> NavRows<A> {
     pub fn new(vertical: VerticalPolicy) -> Self { Self { vertical, ..Self::default() } }
-    pub fn clear(&mut self) { self.rows.clear(); }
     /// Start a declared logical row, even if all its controls are absent.
     pub fn start_row(&mut self) { self.rows.push(NavRow { items: Vec::new() }); }
     pub fn push(&mut self, target: NavTarget<A>) {

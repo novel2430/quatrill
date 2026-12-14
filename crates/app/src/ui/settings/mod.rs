@@ -1,8 +1,8 @@
 //! Settings shell: only the selected category is drawn and registered.
 use egui_sdl3::egui;
-use super::{navigation::controller::{GroupId,NavFrame,NavId},settings_nav::SettingsNav,theme::{self,Theme}};
+use super::{navigation::controller::{GroupId,NavFrame,NavId},settings_nav::SettingsNav,qds::theme::Theme};
 
-pub mod components;
+use super::qds::controls as components;
 pub mod appearance;
 pub mod library;
 pub mod controls;
@@ -33,7 +33,7 @@ impl Category {
         Self::Appearance=>"Appearance",Self::Library=>"Library",Self::NoteField=>"NoteField",Self::Controls=>"Controls",
         Self::HitFeedback=>"Hit Feedback",Self::AudioDisplay=>"Audio & Display",Self::Timing=>"Timing & Calibration",Self::Navigation=>"Navigation",
     }}
-    pub fn icon(self)->super::icons::Icon{use super::icons::Icon;match self{
+    pub fn icon(self)->super::qds::icons::Icon{use super::qds::icons::Icon;match self{
         Self::Appearance=>Icon::Palette,Self::Library=>Icon::Folder,Self::NoteField=>Icon::Layers,Self::Controls=>Icon::Keyboard,
         Self::HitFeedback=>Icon::Activity,Self::AudioDisplay=>Icon::Monitor,Self::Timing=>Icon::Timer,Self::Navigation=>Icon::Compass,
     }}
@@ -56,7 +56,7 @@ pub fn sidebar(root:&mut egui::Ui,t:&Theme,nav:&mut SettingsNav,frame:&NavFrame)
         .show_inside(root,|ui|{
             ui.set_min_width(ui.available_width());
             egui::ScrollArea::vertical().id_salt("settings-sidebar-scroll").auto_shrink([false,false]).show(ui,|ui|{
-                theme::section(ui,t,"SETTINGS");ui.add_space(8.0);
+                crate::ui::qds::layout::section(ui,t,"SETTINGS");ui.add_space(8.0);
                 ui.spacing_mut().item_spacing.y=4.0;
                 for category in Category::ALL{
                     nav.row(SIDEBAR);
@@ -73,7 +73,7 @@ pub fn sidebar(root:&mut egui::Ui,t:&Theme,nav:&mut SettingsNav,frame:&NavFrame)
 /// Stable per-category ScrollArea IDs retain each category's viewport offset.
 pub fn content(root:&mut egui::Ui,t:&Theme,category:Category,draw:impl FnOnce(&mut egui::Ui)){
     egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.background).inner_margin(egui::Margin::same(24))).show_inside(root,|ui|{
-        super::header::title(ui,t,category.title());ui.add_space(12.0);ui.separator();ui.add_space(12.0);
+        super::qds::header::title(ui,t,category.title());ui.add_space(12.0);ui.separator();ui.add_space(12.0);
         egui::ScrollArea::vertical().id_salt(("settings-content-scroll",category.group().0)).auto_shrink([false,false]).show(ui,|ui|{
             ui.push_id(category.group().0,draw);
         });

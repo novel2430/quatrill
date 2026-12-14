@@ -1,7 +1,10 @@
-//! Small theme-aware Painter charts. Rectangles are square, all scales start
-//! at zero and the exact bucket value is available without reading the axis.
+//! Theme-aware chart components and coordinate primitives. Data and interaction policy stay with the caller.
 use egui_sdl3::egui::{self,Align2,Color32,FontId,Rect,RichText,Sense,Stroke,Ui,Vec2,pos2};
-use crate::ui::theme::Theme;
+use crate::ui::qds::theme::Theme;
+pub mod radar;
+mod plot;
+pub use plot::*;
+pub fn rating_value(v:Option<f32>)->String{v.map_or("—".into(),|v|format!("{v:.2}"))}
 
 pub fn heading(ui:&mut Ui,t:&Theme,label:&str){ui.add_space(12.0);ui.label(RichText::new(label).size(18.0).strong().color(t.text));ui.add_space(5.0);}
 pub fn note(ui:&mut Ui,t:&Theme,label:impl Into<String>){ui.label(RichText::new(label.into()).size(12.0).color(t.muted));}
@@ -23,7 +26,7 @@ pub fn inline_legend(ui:&mut Ui,t:&Theme,items:&[(&str,Color32)],height:f32){
 }
 
 pub struct Bar{pub label:String,pub values:[f64;2],pub tip:String}
-fn axis_top(max:f64)->f64{if !max.is_finite()||max<=0.0{return 1.0;}let step=10_f64.powf((max/4.0).log10().floor());let n=max/step/4.0;let f=if n<=1.0{1.0}else if n<=2.0{2.0}else if n<=5.0{5.0}else{10.0};4.0*f*step}
+fn axis_top(max:f64)->f64{if !max.is_finite()||max<=0.0{return 1.0;}4.0*nice_step(max/4.0,&[1.0,2.0,5.0,10.0])}
 pub fn bars(ui:&mut Ui,t:&Theme,data:&[Bar],colors:[Color32;2],format:impl Fn(f64)->String){
     if data.is_empty(){note(ui,t,"No data for this range.");return;}
     bars_with_height(ui,t,data,colors,190.0,format);
@@ -34,7 +37,7 @@ pub fn bars_with_height(ui:&mut Ui,t:&Theme,data:&[Bar],colors:[Color32;2],heigh
     if rect.width()<100.0{return;}
     let p=ui.painter_at(rect);let plot=Rect::from_min_max(rect.min+egui::vec2(53.0,7.0),rect.max-egui::vec2(5.0,32.0));
     let top=axis_top(data.iter().map(|b|b.values.iter().sum::<f64>()).fold(0.0,f64::max));
-    for i in 0..=4{let v=top*f64::from(i)/4.0;let y=plot.bottom()-plot.height()*i as f32/4.0;p.line_segment([pos2(plot.left(),y),pos2(plot.right(),y)],Stroke::new(1.0_f32,t.border));p.text(pos2(plot.left()-5.0,y),Align2::RIGHT_CENTER,format(v),FontId::proportional(10.0),t.muted);}
+    grid_y(&p,t,plot,(0.0,top),top/4.0,5.0,10.0,false,format);
     let dx=plot.width()/data.len() as f32;let bw=(dx*0.68).min(44.0);let label_stride=(45.0/dx).ceil().max(1.0) as usize;
     let mut hovered=None;
     for (i,b) in data.iter().enumerate(){let x=plot.left()+dx*(i as f32+0.5);let mut y=plot.bottom();for (j,&v) in b.values.iter().enumerate(){let h=(v/top).clamp(0.0,1.0) as f32*plot.height();if h>0.0{p.rect_filled(Rect::from_min_max(pos2(x-bw/2.0,y-h),pos2(x+bw/2.0,y)),0,colors[j]);}y-=h;}

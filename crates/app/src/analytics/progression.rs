@@ -136,7 +136,7 @@ impl History {
         for (&day,stats) in self.pattern_days.range(self.first_day(range)..=self.today){
             let p=&stats.patterns[index];
             let m=match bucket{None=>Some(&p.total),Some(k)=>p.buckets.iter().find(|b|b.lower_rps==k).map(|b|&b.metrics)};
-            if let Some(m)=m.filter(|m|m.notes()>0){grouped.entry(period.start(day)).or_default().merge(m);}
+            if let Some(m)=m.filter(|m|m.heads.notes()>0){grouped.entry(period.start(day)).or_default().merge(m);}
         }
         grouped.into_iter().map(|(day,metrics)|PatternPoint{day,metrics}).collect()
     }
@@ -166,7 +166,7 @@ pub(crate) fn query(conn:&Connection)->Result<History,String>{
     };
     let mut out=build(&rows,today);
     {
-        let sql=format!("SELECT {DAY},p.payload,p.rejection FROM scores s LEFT JOIN score_patterns p ON {} WHERE {} AND {DAY}<=?4 ORDER BY {DAY},s.played_at,s.id",patterns::MATCH,patterns::ELIGIBLE);
+        let sql=format!("SELECT {DAY},p.payload,p.rejection FROM scores s LEFT JOIN score_patterns p ON {} WHERE {} AND {DAY}<=?4 ORDER BY {DAY},s.played_at,s.id",patterns::MATCH,super::attempt::ELIGIBLE);
         let mut q=tx.prepare(&sql).map_err(err)?;let mut cursor=q.query(params![DETECTOR_VERSION,patterns::METRICS_VERSION,ENGINE_VERSION,today]).map_err(err)?;
         while let Some(r)=cursor.next().map_err(err)?{
             let day=r.get(0).map_err(err)?;out.first=out.first.min(day);out.coverage.pattern_eligible+=1;
@@ -178,7 +178,7 @@ pub(crate) fn query(conn:&Connection)->Result<History,String>{
     tx.commit().map_err(err)?;Ok(out)
 }
 
-fn fmt(v:Option<f64>)->String{v.map(|v|format!("{v:.6}")).unwrap_or_else(||"NA".into())}
+fn fmt(v:Option<f64>)->String{super::optional_decimal(v,6)}
 fn rating_fields(v:Option<[f32;8]>)->String{(0..8).map(|i|fmt(v.map(|v|f64::from(v[i])))).collect::<Vec<_>>().join("\t")}
 /// Headless diagnostics, no backfill and no UI/SDL startup.
 pub fn cli()->Result<(),String>{
@@ -197,7 +197,7 @@ pub fn cli()->Result<(),String>{
     for a in &h.attempts{for (i,w) in a.rolling.iter().enumerate(){println!("{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",date_label(a.day),a.played_at,a.id,a.ordinal,fmt(a.ssr.map(f64::from)),fmt(Some(a.accuracy)),fmt(a.msd),fmt(a.peak_ssr.map(f64::from)),WINDOWS[i],fmt(w.ssr.value),w.ssr.samples,fmt(w.accuracy.value),w.accuracy.samples,fmt(w.msd.value),w.msd.samples);}}
     println!("date\tpattern\tbucket_rps\tnotes\taccuracy\tmiss_pct\tdeviation_ms");
     for pattern in Pattern::ALL{for bucket in std::iter::once(None).chain((0..=patterns::MAX_BUCKET).map(Some)){
-        for p in h.pattern_series(Range::All,Period::Daily,pattern,bucket){let m=p.metrics;println!("{}\t{}\t{}\t{}\t{}\t{}\t{}",date_label(p.day),pattern.name(),bucket.map(|k|k.to_string()).unwrap_or_else(||"All".into()),m.notes(),fmt(m.accuracy()),fmt(m.miss_pct()),fmt(m.deviation_ms()));}
+        for p in h.pattern_series(Range::All,Period::Daily,pattern,bucket){let m=p.metrics;println!("{}\t{}\t{}\t{}\t{}\t{}\t{}",date_label(p.day),pattern.name(),bucket.map(|k|k.to_string()).unwrap_or_else(||"All".into()),m.heads.notes(),fmt(m.heads.accuracy()),fmt(m.heads.miss_pct()),fmt(m.heads.deviation_ms()));}
     }}
     Ok(())
 }
@@ -253,7 +253,7 @@ mod tests{
         }
         // Real serialized cache shape, with different sample counts and a stale version.
         for (id,notes,points,version) in [(1,4,8.,patterns::METRICS_VERSION),(2,10,10.,patterns::METRICS_VERSION),(3,20,40.,0)]{
-            let mut s=patterns::Stats::default();let p=&mut s.patterns[0];p.total.counts[0]=notes;p.total.points=points;
+            let mut s=patterns::Stats::default();let p=&mut s.patterns[0];p.total.heads.counts[0]=notes;p.total.heads.points=points;
             // Deserialize an actual Bucket without importing its private module.
             let bucket=toml::from_str(&format!("lower_rps = 5\n[metrics]\ncounts = [{notes},0,0,0,0,0]\npoints = {points:.1}\noffset_sum_ms = 0.0\noffset_sq_ms = 0.0\nrps_sum = 0.0\nnps_sum = 0.0\n")).unwrap();p.buckets.push(bucket);
             let payload=toml::to_string(&s).unwrap();
@@ -262,8 +262,8 @@ mod tests{
         let h=query(&c).unwrap();assert_eq!(h.today,today);assert_eq!((h.coverage.completed,h.coverage.eligible,h.coverage.rated),(4,3,2));assert_eq!((h.coverage.pattern_eligible,h.coverage.pattern_analyzed,h.coverage.pattern_pending()),(4,2,2));
         assert_eq!(h.as_of(today).unwrap().values,rating::query(&c,Range::All).unwrap().player);
         let all=h.pattern_series(Range::All,Period::Daily,Pattern::ALL[0],Some(5));assert_eq!(all.len(),2);
-        let week=h.pattern_series(Range::Days7,Period::Weekly,Pattern::ALL[0],Some(5));assert_eq!(week.len(),1);assert_eq!(week[0].metrics.notes(),10);assert_eq!(week[0].metrics.accuracy(),Some(50.));
-        let mut total=patterns::Metrics::default();for p in all{total.merge(&p.metrics);}assert_eq!(total.notes(),14);assert_eq!(total.accuracy(),Some(100.*18./28.));
+        let week=h.pattern_series(Range::Days7,Period::Weekly,Pattern::ALL[0],Some(5));assert_eq!(week.len(),1);assert_eq!(week[0].metrics.heads.notes(),10);assert_eq!(week[0].metrics.heads.accuracy(),Some(50.));
+        let mut total=patterns::Metrics::default();for p in all{total.merge(&p.metrics);}assert_eq!(total.heads.notes(),14);assert_eq!(total.heads.accuracy(),Some(100.*18./28.));
         assert!(h.pattern_series(Range::All,Period::Daily,Pattern::ALL[0],Some(6)).is_empty());
     }
 }

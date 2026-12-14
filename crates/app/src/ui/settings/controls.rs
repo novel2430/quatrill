@@ -1,7 +1,7 @@
 //! Lane bindings are explicit drafts; gameplay reset has an inline confirmation.
 use egui_sdl3::egui;
-use super::components as c;
-use super::super::{gameplay::Options,icons::Icon,navigation::controller::NavFrame,settings_nav::{self as n,SettingsNav},theme::Theme,widgets as qw};
+use super::super::qds::layout;
+use super::super::{gameplay::Options,qds::icons::Icon,navigation::controller::NavFrame,settings_nav::{self as n,SettingsNav},qds::theme::Theme,qds::widgets as qw};
 
 const KEY_GAP:f32=12.0;
 fn key_columns(width:f32)->usize{(((width+KEY_GAP)/120.0).floor() as usize).clamp(1,4)}
@@ -31,7 +31,7 @@ fn apply_keys(o:&mut Options,draft:&[String;4])->Result<(),String>{
 }
 pub enum Feedback{Keys,Reset,Invalid(String)}
 pub fn draw(ui:&mut egui::Ui,t:&Theme,o:&mut Options,draft:&mut [String;4],feedback:&mut Option<Feedback>,nav:&mut SettingsNav,frame:&NavFrame){
-    c::section(ui,t,"LANE BINDINGS","SDL physical key names, such as D, F, J, K, Left or Space.");
+    layout::described_section(ui,t,"LANE BINDINGS","SDL physical key names, such as D, F, J, K, Left or Space.");
     let available=ui.available_width();
     let cols=key_columns(available);
     let width=key_width(available,cols);
@@ -43,21 +43,21 @@ pub fn draw(ui:&mut egui::Ui,t:&Theme,o:&mut Options,draft:&mut [String;4],feedb
         ui.add_space(6.0);
     }
     nav.row(n::KEYS);
-    c::row(ui,t,"Apply bindings","Esc, F1, F2 and F3 are reserved for session controls.",|ui|{
+    layout::row(ui,t,"Apply bindings","Esc, F1, F2 and F3 are reserved for session controls.",|ui|{
         let r=qw::action_button(ui,t,Icon::Check,"Apply keys",true);
         if nav.button(frame,ui,t,n::KEYS,n::id("apply-keys"),r){*feedback=Some(match apply_keys(o,draft){Ok(())=>Feedback::Keys,Err(e)=>Feedback::Invalid(e)});}
     });
     ui.label(egui::RichText::new("Music rate and autoplay are selected before play.").size(13.0).color(t.muted));
-    ui.add_space(6.0);ui.separator();ui.add_space(c::ROW_GAP);
-    c::section(ui,t,"RESTORE DEFAULTS","");
+    ui.add_space(6.0);ui.separator();ui.add_space(layout::ROW_GAP);
+    layout::described_section(ui,t,"RESTORE DEFAULTS","");
     nav.row(n::KEYS);
-    c::row(ui,t,"Gameplay defaults","Reset gameplay settings including lane keys, appearance, feedback, audio and display. Timing offsets and other library preferences are preserved.",|ui|{
+    layout::row(ui,t,"Gameplay defaults","Reset gameplay settings including lane keys, appearance, feedback, audio and display. Timing offsets and other library preferences are preserved.",|ui|{
         let r=qw::action_button(ui,t,Icon::Retry,"Reset gameplay defaults",true);
         if nav.button(frame,ui,t,n::KEYS,n::id("reset-gameplay"),r){nav.confirm_gameplay_reset=true;ui.ctx().request_repaint();}
     });
     if nav.confirm_gameplay_reset{
         nav.row(n::KEYS);
-        c::row(ui,t,"Confirm reset","This replaces your current gameplay settings.",|ui|{
+        layout::row(ui,t,"Confirm reset","This replaces your current gameplay settings.",|ui|{
             ui.horizontal_wrapped(|ui|{
                 let cancel=qw::action_button(ui,t,Icon::Close,"Cancel",true);
                 if nav.button(frame,ui,t,n::KEYS,n::id("cancel-gameplay-reset"),cancel){nav.confirm_gameplay_reset=false;ui.ctx().request_repaint();}
@@ -71,7 +71,7 @@ pub fn draw(ui:&mut egui::Ui,t:&Theme,o:&mut Options,draft:&mut [String;4],feedb
     use super::*;
     #[test]fn key_columns_follow_available_width(){assert_eq!(key_columns(90.0),1);assert_eq!(key_columns(228.0),2);assert_eq!(key_columns(468.0),4);}
     #[test]fn lane_editors_share_horizontal_baseline(){
-        let t=super::super::super::theme::builtins().remove(0);
+        let t=super::super::super::qds::theme::builtins().remove(0);
         egui::__run_test_ui(|ui|{
             for available in [90.0,228.0,348.0,468.0,640.0]{
                 let cols=key_columns(available);let width=key_width(available,cols);

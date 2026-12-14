@@ -25,7 +25,7 @@ pub fn title(ui:&mut egui::Ui,t:&Theme,text:&str){
     ui.label(RichText::new(text).size(24.0).strong().color(t.text));
 }
 
-pub(super) const WORDMARK:&str="quatrill.";
+pub(crate) const WORDMARK:&str="quatrill.";
 
 pub fn brand(ui:&mut egui::Ui,t:&Theme){
     ui.label(RichText::new(WORDMARK).size(30.0).strong().color(t.text));

@@ -1,5 +1,4 @@
 //! Profile analytics are read-only. Avatar changes are local player preferences.
-mod charts;
 mod skills;
 mod patterns;
 mod timing;
@@ -13,9 +12,16 @@ use quatrill_content::difficulty::SKILLSETS;
 use crate::{analytics::profile::{self as data,Profile,Range,Period,Totals,Count},scores::Store};
 use quatrill_content::library::ChartEntry;
 use egui_sdl3::egui::{self,Align2,FontId,RichText,Rect,Sense,Stroke,Ui,Vec2,pos2};
-use super::{theme::Theme,icons::Icon,widgets as qw,header,navigation::{controller::*,menu::{self as nm,Menu}}};
-use charts::{heading,note,legend,Bar,bars};
-use super::toast::Toasts;
+use super::{qds::theme::Theme,qds::icons::Icon,qds::widgets as qw,qds::header,navigation::{controller::*,menu::{self as nm,Menu}}};
+use super::qds::charts::{self,rating_value,heading,note,legend,Bar,bars};
+use super::qds::toast::Toasts;
+fn rating_coverage(r:Option<&Ratings>,running:bool,all:bool)->String{
+    let scope=if all{"All-time Player Rating (Etterna-style aggregation)"}else{"Peak SSR in selected date range"};
+    if let Some(r)=r{let (done,total)=if all{(r.all_rated,r.all_eligible)}else{(r.rated,r.eligible)};
+        format!("{scope}\n{done}/{total} eligible scores rated\n{}\nMinaCalc v527 · Quatrill J4 Wife3",if running{"Calculating missing ratings"}else if done==total{"Rating cache up to date"}else{"Some ratings unavailable; original chart or calculation missing"})
+    }else{format!("{scope}\n—")}
+}
+
 const FILTER_HEIGHT:f32=32.0;
 const AVATAR:GroupId=GroupId("profile.avatar");
 const AVATAR_FILES:GroupId=GroupId("profile.avatar-files");
@@ -142,7 +148,7 @@ impl Screen{
             Intent::Activate(Action::Period(v))=>self.memory.period=v,Intent::Activate(Action::Day(v))=>self.memory.selected_day=Some(v),Intent::Activate(Action::Skill(k))=>self.memory.skill=k,Intent::Activate(Action::Pattern(k))=>self.memory.patterns.selected=k,Intent::Activate(Action::PatternMetric(compare,m))=>{if compare{self.memory.patterns.compare_metric=m;}else{self.memory.patterns.metric=m;}},Intent::Activate(Action::PatternCompare(k))=>self.memory.patterns.compare[k]=!self.memory.patterns.compare[k],Intent::Activate(Action::TimingLane(v))=>self.memory.timing.lane=v,Intent::Activate(Action::TimingMetric(v))=>self.memory.timing.metric=v,Intent::Activate(Action::Progression(v))=>self.memory.progression.apply(v),Intent::Activate(Action::Avatar(v))=>{self.memory.avatar.apply(v);if self.memory.avatar.picker_open(){self.menu.transition=Some(FocusTransition::Item(Action::Avatar(avatar::Control::Home).id()));root.ctx().request_repaint();}},Intent::Activate(Action::Recorded(id))=>return Some(Outcome::Recorded(id)),_=>{},
         }opened_score.map(Outcome::Recorded)
     }
-    fn tabs(&mut self,ui:&mut Ui,t:&Theme,frame:&NavFrame,vertical:bool){if !vertical{self.menu.row(SIDEBAR);}for tab in [Tab::Overview,Tab::Activity,Tab::Skills,Tab::Patterns,Tab::Timing,Tab::Progression]{if vertical{self.menu.row(SIDEBAR);}let r=if vertical{super::settings::components::sidebar_item(ui,t,match tab{Tab::Overview=>Icon::Activity,Tab::Activity=>Icon::Timer,Tab::Skills=>Icon::Target,Tab::Patterns=>Icon::Layers,Tab::Timing=>Icon::Keyboard,Tab::Progression=>Icon::History},tab.label(),self.memory.tab==tab)}else{ui.add_sized([100.0,32.0],egui::Button::new(tab.label()).selected(self.memory.tab==tab).corner_radius(0))};track(&mut self.menu,frame,ui,t,SIDEBAR,Action::Tab(tab),&r);}}
+    fn tabs(&mut self,ui:&mut Ui,t:&Theme,frame:&NavFrame,vertical:bool){if !vertical{self.menu.row(SIDEBAR);}for tab in [Tab::Overview,Tab::Activity,Tab::Skills,Tab::Patterns,Tab::Timing,Tab::Progression]{if vertical{self.menu.row(SIDEBAR);}let r=if vertical{super::qds::controls::sidebar_item(ui,t,match tab{Tab::Overview=>Icon::Activity,Tab::Activity=>Icon::Timer,Tab::Skills=>Icon::Target,Tab::Patterns=>Icon::Layers,Tab::Timing=>Icon::Keyboard,Tab::Progression=>Icon::History},tab.label(),self.memory.tab==tab)}else{ui.add_sized([100.0,32.0],egui::Button::new(tab.label()).selected(self.memory.tab==tab).corner_radius(0))};track(&mut self.menu,frame,ui,t,SIDEBAR,Action::Tab(tab),&r);}}
 }
 fn track(menu:&mut Menu<Action>,frame:&NavFrame,ui:&Ui,t:&Theme,g:GroupId,a:Action,r:&egui::Response){let id=a.id();if menu.reveal&&frame.is_active(&id)&&matches!(g,nm::ACTIONS|AVATAR_FILES|CALENDAR|nm::LIST|PATTERNS|PATTERN_DETAIL|PATTERN_COMPARE|TIMING_DISTRIBUTION|TIMING_PHASE|PROGRESSION_PERFORMANCE|PROGRESSION_SKILLS|PROGRESSION_EVOLUTION|PROGRESSION_PATTERN){r.scroll_to_me(None);}menu.track(frame,ui,t,g,id,TargetKind::Button,a,r,false);}
 fn duration(ms:u64)->String{let s=ms/1000;if s>=3600{format!("{}h {:02}m",s/3600,s%3600/60)}else if s>=60{format!("{}m {:02}s",s/60,s%60)}else{format!("{s}s")}}
@@ -207,8 +213,7 @@ fn calendar(ui:&mut Ui,t:&Theme,p:&Profile,selected:Option<i64>,menu:&mut Menu<A
     for w in 0..weeks{let day=start+w*7;if w==0||data::date(day).1!=data::date(day-7).1{painter.text(rect.min+egui::vec2(29.0+w as f32*cell,5.0),Align2::LEFT_TOP,data::short_date(day),FontId::proportional(10.0),t.muted);}}
     for d in 0..7{menu.row(CALENDAR);if d%2==0{painter.text(rect.min+egui::vec2(0.0,25.0+(d as f32+0.5)*cell),Align2::LEFT_CENTER,["M","T","W","T","F","S","S"][d as usize],FontId::proportional(10.0),t.muted);}for w in 0..weeks{let day=start+w*7+d;if day<p.first||day>p.today{continue;}
         let a=p.days.get(&day).copied().unwrap_or_default();let min=rect.min+egui::vec2(29.0+w as f32*cell,25.0+d as f32*cell);let r=Rect::from_min_size(min,Vec2::splat(ACTIVITY_CALENDAR_CELL));let response=ui.interact(r,ui.id().with(("profile-day",day)),Sense::click());
-        let level=if a.time()==0{0}else if a.time()<30*60_000{1}else if a.time()<60*60_000{2}else if a.time()<120*60_000{3}else{4};let color=if level==0{t.surface}else{mix(t.surface,t.accent,level as f32/4.0)};painter.rect_filled(r,0,color);
-        if a.unknown>0||a.attempts()>0&&a.time()==0{painter.line_segment([r.left_bottom(),r.right_top()],Stroke::new(1.0_f32,t.warning));}if selected==day||response.hovered(){painter.rect_stroke(r,0,Stroke::new(1.0_f32,t.focus),egui::StrokeKind::Inside);}
+        let level=if a.time()==0{0}else if a.time()<30*60_000{1}else if a.time()<60*60_000{2}else if a.time()<120*60_000{3}else{4};charts::heat_cell(&painter,r,t.surface,t.accent,level as f32/4.0,(a.unknown>0||a.attempts()>0&&a.time()==0).then_some(t.warning),(selected==day||response.hovered()).then_some(t.focus));
         track(menu,frame,ui,t,CALENDAR,Action::Day(day),&response);
         let mut tip=day_tip(day,&a);
         if selected==day{tip.push_str(&format!("\n{} active days · {} current streak · {} longest streak (selected range)",p.days.len(),p.current_streak,p.longest_streak));}
@@ -287,10 +292,9 @@ fn activity(ui:&mut Ui,t:&Theme,p:&Profile,period:Period,selected:Option<i64>,me
     activity_top(ui,t,p,selected,menu,frame,grid,required);
     heading(ui,t,"Play Time");menu.row(nm::ACTIONS);ui.horizontal_wrapped(|ui|{for v in Period::ALL{let r=ui.add_sized([86.0,32.0],egui::Button::new(v.label()).selected(period==v).corner_radius(0));track(menu,frame,ui,t,nm::ACTIONS,Action::Period(v),&r);}});time_chart(ui,t,p,period);
     if let Some(g)=grid{activity_pair(ui,g,|ui|{heading(ui,t,"Rate Distribution");distribution(ui,t,&data::RATE_LABELS,&p.rates,false);},|ui,()|{heading(ui,t,"Difficulty Distribution");distribution(ui,t,&data::DIFFICULTY_LABELS,&p.difficulty,true);});}else{heading(ui,t,"Difficulty Distribution");distribution(ui,t,&data::DIFFICULTY_LABELS,&p.difficulty,true);heading(ui,t,"Rate Distribution");distribution(ui,t,&data::RATE_LABELS,&p.rates,false);}
-    heading(ui,t,"Most Played Packs");let max=p.packs.first().map_or(1,|v|v.1).max(1);for (pack,count) in p.packs.iter().take(8){ui.horizontal_wrapped(|ui|{ui.label(pack);ui.label(RichText::new(format!("{count} plays")).color(t.muted));});let(r,_)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(1.0),8.0),Sense::hover());ui.painter().rect_filled(r,0,t.surface);ui.painter().rect_filled(Rect::from_min_size(r.min,Vec2::new(r.width()*(*count as f64/max as f64) as f32,r.height())),0,t.accent);ui.add_space(5.0);}if p.packs.len()>8{note(ui,t,format!("{} other packs · {} plays",p.packs.len()-8,p.packs.iter().skip(8).map(|v|v.1).sum::<u64>()));}if p.packs.is_empty(){note(ui,t,"No pack data.");}
+    heading(ui,t,"Most Played Packs");let max=p.packs.first().map_or(1,|v|v.1).max(1);for (pack,count) in p.packs.iter().take(8){ui.horizontal_wrapped(|ui|{ui.label(pack);ui.label(RichText::new(format!("{count} plays")).color(t.muted));});let(r,_)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(1.0),8.0),Sense::hover());charts::bar(&ui.painter_at(r),r,(*count as f64/max as f64) as f32,t.surface,t.accent);ui.add_space(5.0);}if p.packs.len()>8{note(ui,t,format!("{} other packs · {} plays",p.packs.len()-8,p.packs.iter().skip(8).map(|v|v.1).sum::<u64>()));}if p.packs.is_empty(){note(ui,t,"No pack data.");}
 }
 
-fn mix(a:egui::Color32,b:egui::Color32,f:f32)->egui::Color32{let v=|x:u8,y:u8|(x as f32+(y as f32-x as f32)*f).round() as u8;egui::Color32::from_rgb(v(a.r(),b.r()),v(a.g(),b.g()),v(a.b(),b.b()))}
 
 #[cfg(test)]mod tests{
     use super::*;
@@ -367,4 +371,8 @@ fn mix(a:egui::Color32,b:egui::Color32,f:f32)->egui::Color32{let v=|x:u8,y:u8|(x
     }
     #[test]fn changing_range_discards_range_specific_cache(){let mut s=Screen::default();s.memory.pattern_summary=Some(Ok(PatternSummary::default()));s.memory.ratings=Some(Ok(Ratings::default()));s.change_range(Range::Days7);assert!(s.memory.pattern_summary.is_none()&&s.memory.ratings.is_none());assert!(s.memory.stale[..4].iter().all(|v|*v));}
     #[test]fn reload_keeps_tab_range_and_scroll(){let mut s=Screen::default();s.memory.tab=Tab::Activity;s.memory.range=Range::Days90;s.memory.scroll=[15.0,70.0,0.0,0.0,0.0,0.0];s.memory.selected_day=Some(42);s.memory.snapshot=Some(Err("fixture".into()));s.enter();assert!(s.memory.stale[0]);assert!(s.memory.tab==Tab::Activity&&s.memory.range==Range::Days90);assert_eq!(s.memory.scroll,[15.0,70.0,0.0,0.0,0.0,0.0]);assert_eq!(s.memory.selected_day,Some(42));}
+}
+
+fn coverage<T>(s:&crate::analytics::attempt::Summary<T>)->String{
+    format!("{} / {} eligible scores analyzed\n{} pending · {} rejected",s.analyzed,s.eligible,s.pending,s.rejected)
 }

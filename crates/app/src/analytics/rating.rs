@@ -183,8 +183,11 @@ impl Worker{
                     let report=|stage,result:Result<usize,String>|{if result.is_err()||!flag.load(Ordering::Relaxed){let _=tx.send((stage,result));}};
                     if !flag.load(Ordering::Relaxed){report(Stage::Rating,calculate(path.clone(),library_db.clone(),&flag));}
                     rating_done.store(true,Ordering::Release);
-                    if !flag.load(Ordering::Relaxed){report(Stage::Patterns,super::patterns::calculate(&path,&library_db,&flag));}
-                    if !flag.load(Ordering::Relaxed){report(Stage::Timing,super::patterns::calculate_timing(&path,&library_db,&flag));}
+                    if !flag.load(Ordering::Relaxed){
+                        let analyzed=super::attempt::calculate(&path,&library_db,&flag,super::attempt::Selection::Both);
+                        report(Stage::Patterns,analyzed.patterns);
+                        report(Stage::Timing,analyzed.timing);
+                    }
                 }).map_err(err)?;Ok(Job{stop,done,handle,results})
             }){Ok(job)=>{self.job=Some(job);},Err(e)=>{self.record(Stage::Worker,Err(e));changed=true;}}
         }

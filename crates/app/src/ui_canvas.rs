@@ -106,8 +106,28 @@ impl Painter {
             if w==0||h==0{return Ok(());}
             if self.premultiplied && !unsafe{SDL_SetRenderDrawBlendMode(self.canvas.raw(),SDL_BLENDMODE_BLEND_PREMULTIPLIED)}{return Err(sdl3::get_error().to_string());}
             let mut last_clip=None;
+            let mut callback_error=None;
             for job in meshes {
-                let egui::epaint::Primitive::Mesh(mesh)=job.primitive else{continue;};
+                let mesh=match job.primitive{
+                    egui::epaint::Primitive::Mesh(mesh)=>mesh,
+                    egui::epaint::Primitive::Callback(callback)=>{
+                        // Only registered, typed native payloads can draw. A
+                        // callback never receives the texture store or renderer
+                        // ownership, and cannot reorder subsequent egui meshes.
+                        let Some(preview)=callback.callback.downcast_ref::<crate::render::PreviewPaint>()else{continue;};
+                        let Some((bounds,clip))=native_region(callback.rect,job.clip_rect,scale,w,h)else{continue;};
+                        self.canvas.set_clip_rect(clip);
+                        self.canvas.set_blend_mode(BlendMode::Blend);
+                        let result=preview.draw(&mut self.canvas,bounds);
+                        // Preview draws absolute pixels and never touches scale,
+                        // viewport or render target. Restore egui's blend mode
+                        // even if native drawing fails; invalidate the clip cache.
+                        if self.premultiplied && !unsafe{SDL_SetRenderDrawBlendMode(self.canvas.raw(),SDL_BLENDMODE_BLEND_PREMULTIPLIED)}{return Err(sdl3::get_error().to_string());}
+                        last_clip=None;
+                        if let Err(e)=result{callback_error.get_or_insert(e);}
+                        continue;
+                    }
+                };
                 if mesh.indices.is_empty()||mesh.vertices.is_empty(){continue;}
                 let Some(clip)=pixel_clip(job.clip_rect,scale,w,h) else{continue;};
                 if last_clip!=Some(clip){self.canvas.set_clip_rect(clip);last_clip=Some(clip);}
@@ -121,7 +141,7 @@ impl Painter {
                 let ok=unsafe{SDL_RenderGeometry(self.canvas.raw(),texture,self.vertices.as_ptr(),self.vertices.len() as i32,mesh.indices.as_ptr().cast(),mesh.indices.len() as i32)};
                 if !ok{return Err(sdl3::get_error().to_string());}
             }
-            Ok(())
+            callback_error.map_or(Ok(()),Err)
         })();
         self.canvas.set_clip_rect(None::<Rect>);
         self.canvas.set_blend_mode(BlendMode::Blend);
@@ -140,9 +160,32 @@ fn pixel_clip(r:egui::Rect,scale:f32,w:u32,h:u32)->Option<Rect>{
     if r<=l||b<=t{None}else{Some(Rect::new(l,t,(r-l) as u32,(b-t) as u32))}
 }
 
+// Keep the original layout bounds even when partially scrolled off screen.
+// Clipping may shrink the visible area but must never resize the playfield.
+fn native_region(rect:egui::Rect,clip:egui::Rect,scale:f32,w:u32,h:u32)->Option<(crate::render::FieldBounds,Rect)>{
+    let [x,y,r,b]=[rect.min.x,rect.min.y,rect.max.x,rect.max.y].map(|v|(v*scale).round());
+    if !scale.is_finite()||scale<=0.0||![x,y,r,b].into_iter().all(f32::is_finite)||r<=x||b<=y{return None;}
+    let visible=pixel_clip(rect.intersect(clip),scale,w,h)?;
+    Some((crate::render::FieldBounds{x,y,w:r-x,h:b-y},visible))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn native_region_preserves_layout_under_partial_clip_and_dpi(){
+        let r=egui::Rect::from_min_max(egui::pos2(10.0,-20.0),egui::pos2(210.0,100.0));
+        let clip=egui::Rect::from_min_max(egui::pos2(30.0,0.0),egui::pos2(180.0,80.0));
+        let (b,c)=native_region(r,clip,1.5,800,600).unwrap();
+        assert_eq!(b,crate::render::FieldBounds{x:15.0,y:-30.0,w:300.0,h:180.0});
+        assert_eq!(c,Rect::new(45,0,225,120));
+    }
+    #[test] fn native_region_rejects_empty_and_invalid(){
+        let r=egui::Rect::from_min_size(egui::pos2(10.0,10.0),egui::vec2(20.0,20.0));
+        let clip=egui::Rect::from_min_size(egui::pos2(100.0,100.0),egui::vec2(20.0,20.0));
+        assert!(native_region(r,clip,1.0,800,600).is_none());
+        assert!(native_region(r,r,f32::NAN,800,600).is_none());
+        assert!(native_region(r,r,0.0,800,600).is_none());
+    }
     #[test] fn clip_rounds_endpoints(){let r=egui::Rect::from_min_max(egui::pos2(10.2,20.7),egui::pos2(100.8,200.7));assert_eq!(pixel_clip(r,1.0,1200,760),Some(Rect::new(10,21,91,180)));}
     #[test] fn clip_clamps_to_framebuffer(){let r=egui::Rect::from_min_max(egui::pos2(-10.0,-2.0),egui::pos2(1000.0,1000.0));assert_eq!(pixel_clip(r,1.25,800,600),Some(Rect::new(0,0,800,600)));}
     #[test] fn clip_skips_empty(){let r=egui::Rect::from_min_max(egui::pos2(900.0,0.0),egui::pos2(1000.0,10.0));assert_eq!(pixel_clip(r,1.0,800,600),None);}

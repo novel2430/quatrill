@@ -4,7 +4,7 @@ use super::*;
 use crate::ui::preview::{self,Artwork};
 use std::{fs,io::{Read,Write},path::{Path,PathBuf},thread::JoinHandle};
 
-const MAX_BYTES:u64=1024*1024*4+512;
+const MAX_BYTES:u64=quatrill_media::frame::Limits::ARTWORK.max_bytes() as u64;
 #[derive(Clone,Copy,Debug)]pub(super) enum Control{Choose,Reset,Parent,Home,Cancel,Entry(usize)}
 struct Entry{path:PathBuf,dir:bool}
 struct Picker{dir:PathBuf,entries:Vec<Entry>}

@@ -102,7 +102,7 @@ pub(super) enum Step { Continue, Finished }
 #[must_use = "finish a started session before destroying its renderer"]
 pub(super) struct Session {
     args: Args,
-    entry: Option<(ChartEntry, ui::theme::Theme)>,
+    entry: Option<(ChartEntry, ui::qds::theme::Theme)>,
     driver: String,
     renderer: String,
     loaded: Option<LoadedChart>,
@@ -141,14 +141,14 @@ pub(super) struct Session {
     replay_controls: ui::gameplay::ReplayControls,
     was_results: bool,
     tracker: Option<analytics::Tracker>,
-    fallback_theme: ui::theme::Theme,
+    fallback_theme: ui::qds::theme::Theme,
     result_art: Option<ui::preview::ResultArt>,
     results: AttemptResults,
 }
 
 impl Session {
     /// None means a Library replay was rejected and its error already toasted.
-    pub(super) fn start(mut args: Args,g:&mut EguiCanvas,driver:&str,entry:Option<(&ChartEntry,&Options,&ui::theme::Theme)>,score_store:Option<&mut scores::Store>,result_art:Option<ui::preview::ResultArt>,replay_record:Option<replay::Record>,navigation:ui::navigation::preferences::Preferences,toasts:&mut ui::toast::Toasts) -> Result<Option<Self>,String> {
+    pub(super) fn start(mut args: Args,g:&mut EguiCanvas,driver:&str,entry:Option<(&ChartEntry,&Options,&ui::qds::theme::Theme)>,score_store:Option<&mut scores::Store>,result_art:Option<ui::preview::ResultArt>,replay_record:Option<replay::Record>,navigation:ui::navigation::preferences::Preferences,toasts:&mut ui::qds::toast::Toasts) -> Result<Option<Self>,String> {
         let loaded=if let Some((c,_,_))=entry{Some(c.load()?)}else{args.simfile.as_deref().map(Simfile::open).transpose()?.as_ref().map(|f|f.compile(args.chart)).transpose()?};
         if loaded.is_none() && (args.autoplay || args.offset_ms!=0.0 || args.xmod.is_some() || args.exit_on_complete) {return Err("--autoplay, --offset-ms, --xmod and --exit-on-complete require --simfile".into());}
         let scroll_index=loaded.as_ref().map(scroll::ScrollIndex::new);
@@ -271,7 +271,7 @@ impl Session {
         let tracker=if production&&!preview_results&&!capture&&score_store.is_some()&&game.as_ref().is_some_and(|j|!j.assisted()){
             entry.and_then(|(c,_,_)|scores::path().ok().map(|path|analytics::Tracker::new(c,audio_rate,msd.as_ref().and_then(|r|r.as_ref().ok()).map(|v|v[0]),path)))
         }else{None};
-        let fallback_theme=ui::theme::builtins().into_iter().find(|t|t.id=="graphite").expect("built-in Graphite");
+        let fallback_theme=ui::qds::theme::builtins().into_iter().find(|t|t.id=="graphite").expect("built-in Graphite");
         let entry=entry.map(|(c,_,t)|(c.clone(),t.clone()));
         Ok(Some(Self {
             args, entry, driver:driver.to_owned(), renderer, loaded, scroll_index,
@@ -296,7 +296,7 @@ impl Session {
 
     /// Exactly one iteration of the existing session loop, including its
     /// current wait/present policy, executed through the application frame driver.
-    pub(super) fn step(&mut self,g:&mut EguiCanvas,driver:&mut FrameDriver<'_>,mut score_store:Option<&mut scores::Store>,toasts:&mut ui::toast::Toasts) -> Result<Step,String> {
+    pub(super) fn step(&mut self,g:&mut EguiCanvas,driver:&mut FrameDriver<'_>,mut score_store:Option<&mut scores::Store>,toasts:&mut ui::qds::toast::Toasts) -> Result<Step,String> {
         let production=self.input.production;
         let capture=self.args.capture.is_some();
         if self.input.exit.is_some() || self.args.seconds.is_some_and(|s|self.started.elapsed().as_secs_f64()>=s) {return Ok(Step::Finished);}
@@ -423,7 +423,7 @@ impl Session {
 
     /// Advance judgment from the audio clock, then persist a newly completed
     /// attempt. This boundary still checks health both before and after update.
-    fn advance_attempt(&mut self,mut score_store:Option<&mut scores::Store>,toasts:&mut ui::toast::Toasts) -> Result<bool,String> {
+    fn advance_attempt(&mut self,mut score_store:Option<&mut scores::Store>,toasts:&mut ui::qds::toast::Toasts) -> Result<bool,String> {
         let production=self.input.production;
         let entry=self.entry.as_ref().map(|(c,t)|(c,t));
         if let (Some(a),Some(j))=(self.audio.as_ref(),self.attempt.as_mut()){
@@ -471,7 +471,7 @@ impl Session {
 
     /// Production HUD/results and the existing CLI lab controls share the
     /// same owned session. This is a UI pass, not another event loop.
-    fn draw_ui(&mut self,ctx:&egui::Context,score_store:Option<&mut scores::Store>,toasts:&mut ui::toast::Toasts,showing_results:bool,(ww,wh):(u32,u32),(pw,ph):(u32,u32)) {
+    fn draw_ui(&mut self,ctx:&egui::Context,score_store:Option<&mut scores::Store>,toasts:&mut ui::qds::toast::Toasts,showing_results:bool,(ww,wh):(u32,u32),(pw,ph):(u32,u32)) {
         let production=self.input.production;
         let overlay_key=self.overlay_key;
         let entry=self.entry.as_ref().map(|(c,t)|(c,t));
@@ -479,7 +479,7 @@ impl Session {
         let renderer=&self.renderer;
         let vsync_status=&self.vsync_status;
         if production {
-            if self.theme_pending{if entry.is_none(){ui::theme::install_fonts(ctx);}ui::theme::apply(ctx,entry.map(|(_,t)|t).unwrap_or(&self.fallback_theme));self.theme_pending=false;}
+            if self.theme_pending{if entry.is_none(){ui::qds::theme::install_fonts(ctx);}ui::qds::theme::apply(ctx,entry.map(|(_,t)|t).unwrap_or(&self.fallback_theme));self.theme_pending=false;}
             if let (Some(c),Some(j))=(self.loaded.as_ref(),self.attempt.as_ref()) {
                 let rating=self.msd.as_ref().and_then(|v|v.as_ref().ok()).map(|v|v[0]);
                 if !self.input.focused{self.replay_controls.clear_draft();}

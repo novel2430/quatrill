@@ -1,7 +1,7 @@
 //! R06-R1-D: one top-level driver for all interactive activities.
 //! Each activity still controls the order of its own input, clock and draw
 //! operations. The runtime owns the event queue, present and frame pacer.
-use super::{activity::{Activity, ActivityStack, Kind}, library::{BrowseFrame, BrowseStep, Launch, BrowseState}, toast::Toasts};
+use super::{activity::{Activity, ActivityStack, Kind}, library::{BrowseFrame, BrowseStep, Launch, BrowseState}, qds::toast::Toasts};
 use crate::{Args, pacing::Pacer, replay, scores, session::{Session, SessionExit, Step}, ui_canvas::EguiCanvas};
 use egui_sdl3::sdl3::{self, event::{Event, WindowEvent}};
 use std::{collections::VecDeque, time::{Duration, Instant}};

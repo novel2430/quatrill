@@ -1,5 +1,5 @@
 //! Session menus share the controller without involving the gameplay event journal.
-use super::{gameplay::{Actions,Transport,viewing_rate},navigation::{controller::*,keymap::{InputRouter,Route,Stroke,Key},preferences::{self,Preferences},menu::{Menu,ACTIONS,TOOLBAR}},theme::Theme};
+use super::{gameplay::{Actions,Transport,viewing_rate},navigation::{controller::*,keymap::{InputRouter,Route,Stroke,Key},preferences::{self,Preferences},menu::{Menu,ACTIONS,TOOLBAR}},qds::theme::Theme};
 use crate::game::Game;
 use egui_sdl3::egui;
 use std::time::Instant;
@@ -93,8 +93,8 @@ impl SessionNav{
     #[test]fn disabled_vim_keeps_standard_and_help(){let mut n=SessionNav{surface:Surface::Replay,..Default::default()};n.configure(Preferences{vim:false,indicator:false});assert!(!n.route(press(Key::Char('j'))));assert!(n.route(press(Key::Down)));assert_eq!(n.menu.commands.pop_front(),Some(NavCommand::Move(Direction::Down)));assert!(n.route(press(Key::F1)));assert!(n.help_open());assert!(n.route(press(Key::Escape)));assert!(!n.help_open());}
     #[test]fn replay_routes_arrows_and_esc_cancels_draft(){let mut n=SessionNav{surface:Surface::Replay,..Default::default()};assert!(n.route(press(Key::Left)));assert_eq!(n.menu.commands.pop_front(),Some(NavCommand::Move(Direction::Left)));n.draft=Some(Draft::Timeline(2.0));assert!(n.route(press(Key::Escape)));assert!(matches!(n.edit_commands.as_slice(),[EditCommand::Cancel]));assert!(n.menu.commands.is_empty());}
     #[test]fn session_header_is_separate_and_actions_keep_default(){
-        use super::super::{header,icons::Icon,widgets};
-        let t=super::super::theme::builtins().remove(0);
+        use super::super::{qds::header,qds::icons::Icon,qds::widgets};
+        let t=super::super::qds::theme::builtins().remove(0);
         for (surface,default) in [(Surface::Replay,Action::Toggle),(Surface::Results,Action::Retry)]{
             egui::__run_test_ui(|ui|{
                 let mut n=SessionNav{surface,..Default::default()};let mut actions=Actions::default();
@@ -109,10 +109,10 @@ impl SessionNav{
         }
     }
     #[test]fn preview_results_falls_back_to_header(){
-        let t=super::super::theme::builtins().remove(0);
+        let t=super::super::qds::theme::builtins().remove(0);
         egui::__run_test_ui(|ui|{
             let mut n=SessionNav{surface:Surface::Results,..Default::default()};let mut actions=Actions::default();
-            n.begin();let back=super::super::header::back(ui,&t,true,false);n.track_toolbar(ui,&t,Action::Exit,&back);n.row();
+            n.begin();let back=super::super::qds::header::back(ui,&t,true,false);n.track_toolbar(ui,&t,Action::Exit,&back);n.row();
             n.finish(ui.ctx(),&mut actions,0.0,0.0,0.0,1.0,1.0,false);
             assert_eq!(n.frame.active().unwrap().group,TOOLBAR);assert_eq!(n.frame.active().unwrap().item,Action::Exit.id());
         });

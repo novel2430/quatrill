@@ -53,7 +53,7 @@ fn pair(ui:&mut Ui,left:f32,right:f32,gap:f32,a:impl FnOnce(&mut Ui),b:impl FnOn
 }
 fn cards(ui:&mut Ui,t:&Theme,p:&Profile,ratings:Option<&Ratings>,running:bool,height:f32){
     let a=&p.total;
-    let values=[("Player Rating",skills::value(ratings.and_then(|r|r.player.map(|v|v[0]))),skills::coverage(ratings,running,true)),("Peak SSR",skills::value(ratings.and_then(|r|r.peak)),skills::coverage(ratings,running,false)),("Play Time",if a.time()==0&&a.unknown>0{"—".into()}else{duration(a.time())},format!("{} recorded · {} estimated\n{} legacy plays with unknown duration{}",duration(a.recorded),duration(a.estimated),a.unknown,if a.unknown>0{"; total is incomplete"}else{""})),("Best Combo",a.combo.to_string(),"Selected date range".into())];
+    let values=[("Player Rating",rating_value(ratings.and_then(|r|r.player.map(|v|v[0]))),rating_coverage(ratings,running,true)),("Peak SSR",rating_value(ratings.and_then(|r|r.peak)),rating_coverage(ratings,running,false)),("Play Time",if a.time()==0&&a.unknown>0{"—".into()}else{duration(a.time())},format!("{} recorded · {} estimated\n{} legacy plays with unknown duration{}",duration(a.recorded),duration(a.estimated),a.unknown,if a.unknown>0{"; total is incomplete"}else{""})),("Best Combo",a.combo.to_string(),"Selected date range".into())];
     let w=ui.available_width().max(1.0);let n=if w>=260.0{2}else{1};let tile_w=(w-(n-1) as f32*TILE_GAP)/n as f32;let tile_h=height;
     let rows=(values.len()+n-1)/n;
     // One allocation with explicit tile rectangles: the visual block height
@@ -61,11 +61,8 @@ fn cards(ui:&mut Ui,t:&Theme,p:&Profile,ratings:Option<&Ratings>,running:bool,he
     let (block,allocation)=ui.allocate_exact_size(Vec2::new(w,rows as f32*tile_h+(rows-1) as f32*TILE_GAP),Sense::hover());
     for (i,(label,value,tip)) in values.iter().enumerate(){
         let min=block.min+egui::vec2((i%n) as f32*(tile_w+TILE_GAP),(i/n) as f32*(tile_h+TILE_GAP));
-        let r=Rect::from_min_size(min,Vec2::new(tile_w,tile_h));let res=ui.interact(r,allocation.id.with(i),Sense::hover());let painter=ui.painter_at(r);painter.rect_filled(r,0,t.surface);
-        let x=r.left()+12.0;let center=r.center().y;let label_font=14.0;let value_font=28.0;
-        painter.text(pos2(x,center-value_font*0.65),Align2::LEFT_BOTTOM,*label,FontId::proportional(label_font),t.muted);
-        let g=painter.layout_no_wrap(value.clone(),FontId::proportional(value_font),t.text);let fit=((tile_w-24.0).max(1.0)/g.size().x.max(1.0)).min(1.0);
-        painter.text(pos2(x,center+4.0),Align2::LEFT_CENTER,value,FontId::proportional(value_font*fit),t.text);res.on_hover_text(tip);
+        let r=Rect::from_min_size(min,Vec2::new(tile_w,tile_h));
+        crate::ui::qds::metric::placed_card(ui,t,r,allocation.id.with(i),label,value,tip);
     }
 }
 // A fresh child starts at the same y in either column. Suppress incidental
@@ -74,7 +71,7 @@ fn top_offset(ui:&mut Ui,offset:f32){
     if offset>0.0{let spacing=ui.spacing().item_spacing.y;ui.spacing_mut().item_spacing.y=0.0;ui.add_space(offset);ui.spacing_mut().item_spacing.y=spacing;}
 }
 fn radar_in_body(ui:&mut Ui,t:&Theme,r:Option<[f32;8]>,height:f32){
-    skills::overview_radar(ui,t,r,height);
+    charts::radar::overview_radar(ui,t,r,height);
 }
 fn chart_heading(ui:&mut Ui,t:&Theme,label:&str){
     ui.label(RichText::new(label).size(18.0).strong().color(t.text));ui.add_space(5.0);
@@ -97,10 +94,10 @@ fn dividers(g:Grid,top:Rect,bottom:Rect)->[[egui::Pos2;2];2]{
 fn stacked(ui:&mut Ui,t:&Theme,p:&Profile,ratings:Option<&Ratings>,running:bool,avatar:&avatar::State){
     let width=ui.available_width().max(1.0);
     let a=(width*0.65).clamp(1.0,AVATAR_MAX);
-    skills::centered_chart(ui,a,|ui|avatar.picture(ui,t,a));ui.add_space(16.0);
-    skills::centered_chart(ui,width.min(560.0),|ui|cards(ui,t,p,ratings,running,TILE_HEIGHT));
+    crate::ui::qds::layout::centered(ui,a,|ui|avatar.picture(ui,t,a));ui.add_space(16.0);
+    crate::ui::qds::layout::centered(ui,width.min(560.0),|ui|cards(ui,t,p,ratings,running,TILE_HEIGHT));
     ui.add_space(SECTION_GAP);
-    let height=(width/skills::RADAR_WIDTH*skills::CHART_HEIGHT).clamp(CHART_HEIGHT_MIN,CHART_HEIGHT_MAX);
+    let height=(width/charts::radar::RADAR_WIDTH*charts::radar::CHART_HEIGHT).clamp(CHART_HEIGHT_MIN,CHART_HEIGHT_MAX);
     heading(ui,t,"Skill Profile");radar_in_body(ui,t,ratings.and_then(|r|r.player),height);ui.add_space(20.0);
     heading(ui,t,"Daily Play Time");if width>=250.0{time_chart_sized(ui,t,p,Period::Daily,Some(height));}else{time_chart(ui,t,p,Period::Daily);}
 }
@@ -108,10 +105,10 @@ pub(super) fn draw(ui:&mut Ui,t:&Theme,p:&Profile,ratings:Option<&Ratings>,runni
     let start=y(ui);let width=ui.available_width().max(1.0);
     let Some(g)=grid(width) else{stacked(ui,t,p,ratings,running,avatar);return;};
     let h=header(viewport_height);
-    skills::centered_chart(ui,g.width(),|ui|{
+    crate::ui::qds::layout::centered(ui,g.width(),|ui|{
         let top=pair(ui,g.left,g.right,g.gap,|ui|{
             top_offset(ui,h.image_top());
-            skills::centered_chart(ui,h.avatar,|ui|{
+            crate::ui::qds::layout::centered(ui,h.avatar,|ui|{
                 avatar.picture(ui,t,h.avatar);
             });
         },|ui|{

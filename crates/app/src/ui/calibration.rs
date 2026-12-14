@@ -1,7 +1,7 @@
 //! P3-R03-R3: a single page owns its transient audio session. It has no score
 //! store, chart, replay, or library writes; only explicit Apply updates prefs.
-use super::{icons::Icon, widgets as qw};
-use super::{gameplay::Options, theme::Theme,navigation::{controller::*,menu::{self as nm,Menu}}};
+use super::{qds::icons::Icon, qds::widgets as qw};
+use super::{gameplay::Options, qds::theme::Theme,navigation::{controller::*,menu::{self as nm,Menu}}};
 use crate::calibration::{self as protocol, Mode, Report, Sampler};
 use egui_sdl3::{egui::{self, RichText}, sdl3::{event::{Event, WindowEvent}, keyboard::Scancode}};
 use quatrill_media::{Audio, Command, Source, Snapshot};
@@ -124,7 +124,7 @@ impl Screen {
         if let Err(e) = result { self.fail(format!("Visual calibration renderer: {e}")); }
     }
     pub fn fail(&mut self, message: String) { self.state = State::Ready; self.feedback=Some(("Calibration interrupted.",message,false)); }
-    pub(super) fn feedback(&mut self,toasts:&mut super::toast::Toasts){if let Some((message,detail,warning))=self.feedback.take(){if warning{toasts.warn_detail(message,&detail);}else{toasts.error(message,&detail);}}}
+    pub(super) fn feedback(&mut self,toasts:&mut super::qds::toast::Toasts){if let Some((message,detail,warning))=self.feedback.take(){if warning{toasts.warn_detail(message,&detail);}else{toasts.error(message,&detail);}}}
     fn start(&mut self, options: &Options) {
         self.ready();
         match Run::new(options, self.mode) { Ok(run) => self.state = State::Running(run), Err(e) => {self.fail(e);if let Some((message,_,_))=&mut self.feedback{*message="Unable to start calibration.";}} }
@@ -263,7 +263,7 @@ impl Screen {
                                 let (cols, cell) = metric_columns(ui.available_width());
                                 for group in metrics.chunks(cols) {
                                     centered_row(ui, cell * group.len() as f32 + GAP * (group.len() - 1) as f32, |ui| {
-                                        for &(label, value, help) in group { metric(ui, t, cell, label, value, help, t.text); }
+                                        for &(label, value, help) in group { crate::ui::qds::metric::fixed(ui, t, cell, label, value, help,crate::ui::qds::metric::FixedStyle::Centered{color:t.text}); }
                                     });
                                 }
                                 ui.add_space(20.0);
@@ -279,16 +279,16 @@ impl Screen {
                                 let offset_width = 240.0;
                                 if ui.available_width() >= 2.0 * offset_width + 32.0 + 2.0 * GAP {
                                     centered_row(ui, 2.0 * offset_width + 32.0 + 2.0 * GAP, |ui| {
-                                        metric(ui, t, offset_width, current_label, &current, "Used during this test", t.text);
+                                        crate::ui::qds::metric::fixed(ui, t, offset_width, current_label, &current, "Used during this test",crate::ui::qds::metric::FixedStyle::Centered{color:t.text});
                                         let (rect, _) = ui.allocate_exact_size(egui::vec2(32.0, 66.0), egui::Sense::hover());
                                         ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, "→", egui::FontId::proportional(23.0), t.muted);
-                                        metric(ui, t, offset_width, suggested_label, &suggested, suggestion_help, t.accent);
+                                        crate::ui::qds::metric::fixed(ui, t, offset_width, suggested_label, &suggested, suggestion_help,crate::ui::qds::metric::FixedStyle::Centered{color:t.accent});
                                     });
                                 } else {
                                     let w = ui.available_width().clamp(1.0, offset_width);
-                                    metric(ui, t, w, current_label, &current, "Used during this test", t.text);
+                                    crate::ui::qds::metric::fixed(ui, t, w, current_label, &current, "Used during this test",crate::ui::qds::metric::FixedStyle::Centered{color:t.text});
                                     ui.label(RichText::new("↓").size(20.0).color(t.muted));
-                                    metric(ui, t, w, suggested_label, &suggested, suggestion_help, t.accent);
+                                    crate::ui::qds::metric::fixed(ui, t, w, suggested_label, &suggested, suggestion_help,crate::ui::qds::metric::FixedStyle::Centered{color:t.accent});
                                 }
                                 if let Some(warning) = report.warning() { ui.label(RichText::new(warning).size(18.0).color(t.warning)); }
                                 ui.label(RichText::new(match report.mode {
@@ -346,13 +346,6 @@ fn metric_columns(available: f32) -> (usize, f32) {
     let cols = if available >= 4.0 * 160.0 + 3.0 * GAP { 4 } else if available >= 2.0 * 160.0 + GAP { 2 } else { 1 };
     let width = ((available - (cols - 1) as f32 * GAP) / cols as f32).clamp(1.0, 190.0);
     (cols, width)
-}
-fn metric(ui: &mut egui::Ui, t: &Theme, width: f32, label: &str, value: &str, help: &str, color: egui::Color32) {
-    let (r, response) = ui.allocate_exact_size(egui::vec2(width, 66.0), egui::Sense::hover());
-    let p = ui.painter_at(r);
-    p.text(egui::pos2(r.center().x, r.top()+4.0), egui::Align2::CENTER_TOP, label, egui::FontId::proportional(14.0), t.muted);
-    p.text(egui::pos2(r.center().x, r.top()+25.0), egui::Align2::CENTER_TOP, value, egui::FontId::proportional(27.0), color);
-    response.on_hover_text(format!("{label}: {value}\n{help}"));
 }
 fn histogram(ui: &mut egui::Ui, t: &Theme, report: &Report) {
     let (bins, step) = report.histogram();

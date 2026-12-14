@@ -1,15 +1,15 @@
 //! Bounded, cancellable FFmpeg background decoder. No audio or SDL work here.
-use std::{io::{BufRead, BufReader, Read}, path::PathBuf, process::{Command, Stdio}, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc::{self, Receiver, TryRecvError}}, thread::{self,JoinHandle}, time::Duration};
+use std::{io::{BufRead, BufReader}, path::PathBuf, process::{Command, Stdio}, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc::{self, Receiver, TryRecvError}}, thread::{self,JoinHandle}, time::Duration};
+
+use crate::frame::{self,Limits,RgbaFrame};
 
 pub const FPS:f64=30.0;
 pub const QUEUE:usize=3;
-const MAX_W:usize=960;
-const MAX_H:usize=540;
 // Normalize source PTS and resample by timestamp, not by original frame index.
 // PAM has per-frame dimensions; its CFR presentation time is index / FPS.
 const SCALE:&str="scale=w='max(1,trunc(iw*if(gt(sar,0),sar,1)*min(1,min(960/(iw*if(gt(sar,0),sar,1)),540/ih))))':h='max(1,trunc(ih*min(1,min(960/(iw*if(gt(sar,0),sar,1)),540/ih))))',setsar=1";
 const VIDEO_FILTER:&str="setpts=PTS-STARTPTS,fps=30:start_time=0,scale=w='max(1,trunc(iw*if(gt(sar,0),sar,1)*min(1,min(960/(iw*if(gt(sar,0),sar,1)),540/ih))))':h='max(1,trunc(ih*min(1,min(960/(iw*if(gt(sar,0),sar,1)),540/ih))))',setsar=1";
-pub struct Frame {pub width:u32,pub height:u32,pub rgba:Vec<u8>,pub pts:f64}
+pub struct Frame {pub image:RgbaFrame,pub pts:f64}
 
 pub struct Decoder {rx:Option<Receiver<Result<Frame,String>>>,cancel:Arc<AtomicBool>,supervisor:Option<JoinHandle<()>>}
 impl Decoder {
@@ -72,21 +72,7 @@ impl Drop for Decoder {
 }
 
 fn read_frame(input:&mut impl BufRead,pts:f64)->Result<Option<Frame>,String>{
-    let mut header=Vec::with_capacity(128);
-    // Limit header length even if a malformed stream has no newline.
-    loop {
-        let n=(&mut *input).take((512-header.len()) as u64).read_until(b'\n',&mut header).map_err(|e|e.to_string())?;
-        if n==0{return if header.is_empty(){Ok(None)}else{Err("incomplete PAM header".into())};}
-        if header.ends_with(b"ENDHDR\n"){break;}
-        if header.len()>=512{return Err("oversized PAM header".into());}
-    }
-    let text=std::str::from_utf8(&header).map_err(|e|e.to_string())?;let mut lines=text.lines();
-    if lines.next()!=Some("P7"){return Err("invalid PAM magic".into());}
-    let (mut w,mut h,mut depth,mut max)=(0usize,0usize,0usize,0usize);
-    for line in lines{let mut f=line.split_whitespace();let value=match f.next(){Some("WIDTH")=>&mut w,Some("HEIGHT")=>&mut h,Some("DEPTH")=>&mut depth,Some("MAXVAL")=>&mut max,_=>continue};*value=f.next().and_then(|v|v.parse().ok()).ok_or("invalid PAM field")?;}
-    if w==0||h==0||w>MAX_W||h>MAX_H||depth!=4||max!=255{return Err("invalid background frame dimensions or format".into());}
-    let mut rgba=vec![0;w*h*4];input.read_exact(&mut rgba).map_err(|e|e.to_string())?;
-    Ok(Some(Frame{width:w as u32,height:h as u32,rgba,pts}))
+    Ok(frame::read(input,Limits::VIDEO)?.map(|image|Frame{image,pts}))
 }
 
 #[cfg(test)]
@@ -111,5 +97,5 @@ mod tests {
         let decoder=Decoder{rx:Some(rx),cancel:stop.clone(),supervisor:Some(supervisor)};
         let handle=decoder.retire().unwrap();assert!(stop.load(Ordering::Relaxed));handle.join().unwrap();
     }
-    #[test] fn frame_header_and_bounds(){let mut bytes=b"P7\nWIDTH 2\nHEIGHT 1\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n".to_vec();bytes.extend_from_slice(&[0;8]);let mut reader=std::io::Cursor::new(bytes);let f=read_frame(&mut reader,0.25).unwrap().unwrap();assert_eq!((f.width,f.height,f.pts),(2,1,0.25));assert!(read_frame(&mut reader,0.3).unwrap().is_none());let mut bad=std::io::Cursor::new(b"P7\nWIDTH 9999\nHEIGHT 1\nDEPTH 4\nMAXVAL 255\nENDHDR\n");assert!(read_frame(&mut bad,0.).is_err());}
+    #[test] fn frame_header_and_bounds(){let mut bytes=b"P7\nWIDTH 2\nHEIGHT 1\nDEPTH 4\nMAXVAL 255\nTUPLTYPE RGB_ALPHA\nENDHDR\n".to_vec();bytes.extend_from_slice(&[0;8]);let mut reader=std::io::Cursor::new(bytes);let f=read_frame(&mut reader,0.25).unwrap().unwrap();assert_eq!((f.image.size,f.pts),([2,1],0.25));assert!(read_frame(&mut reader,0.3).unwrap().is_none());let mut bad=std::io::Cursor::new(b"P7\nWIDTH 9999\nHEIGHT 1\nDEPTH 4\nMAXVAL 255\nENDHDR\n");assert!(read_frame(&mut bad,0.).is_err());}
 }
