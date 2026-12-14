@@ -2,9 +2,9 @@
 //! Each activity still controls the order of its own input, clock and draw
 //! operations. The runtime owns the event queue, present and frame pacer.
 use super::{activity::{Activity, ActivityStack, Kind}, library::{BrowseFrame, BrowseStep, Launch, BrowseState}, qds::toast::Toasts};
-use crate::{Args, pacing::Pacer, replay, scores, session::{Session, SessionExit, Step}, ui_canvas::EguiCanvas};
+use crate::{ pacing::Pacer, replay, scores, session::{Session, SessionExit, Step, request::{Presentation, SessionRequest, PlayMode}}, ui_canvas::EguiCanvas};
 use egui_sdl3::sdl3::{self, event::{Event, WindowEvent}};
-use std::{collections::VecDeque, time::{Duration, Instant}};
+use std::{path::PathBuf, collections::VecDeque, time::{Duration, Instant}};
 
 fn is_quit(e: &Event) -> bool {
     matches!(e, Event::Quit { .. } | Event::Window { win_event: WindowEvent::CloseRequested, .. })
@@ -83,8 +83,6 @@ enum Root {
     Direct { activities: ActivityStack<()>, toasts: Toasts },
 }
 
-#[derive(Clone, Copy)]
-struct Presentation { vsync: Option<bool>, fps: Option<u32> }
 impl Presentation {
     fn restore(self, g: &mut EguiCanvas) { let _ = crate::set_vsync(g, self.vsync.unwrap_or(true)); }
 }
@@ -114,17 +112,19 @@ fn start_gameplay(screen: &mut BrowseState, launch: Launch, g: &mut EguiCanvas, 
             Err(e) => { screen.error("Unable to open replay.", e); return Ok(None); }
         }
     } else { None };
-    let args = Args {
-        offset_ms: record.as_ref().map_or(launch.options.offset_ms, |r| r.offset_ms),
-        song_offset_ms: launch.song_offset_ms,
-        rate: Some(record.as_ref().map_or(launch.rate, |r| r.rate)),
-        music: chart.music.clone(), simfile: Some(chart.simfile.clone()), chart: chart.chart_index,
-        autoplay: launch.autoplay && record.is_none(), fps: presentation.fps,
-        vsync_off: presentation.vsync == Some(false), vsync_on: presentation.vsync == Some(true),
-        ..Args::default()
+    let mut request = SessionRequest::chart(chart.simfile.clone(), chart.chart_index);
+    request.offset_ms = launch.options.offset_ms;
+    request.song_offset_ms = launch.song_offset_ms;
+    request.rate = launch.rate;
+    request.music = chart.music.clone();
+    request.presentation = presentation;
+    request.mode = match record {
+        Some(record) => PlayMode::Replay(record),
+        None if launch.autoplay => PlayMode::Autoplay,
+        None => PlayMode::Manual,
     };
     let theme = screen.theme().clone();
-    let mut session = Session::start(args, g, video_driver, Some((&chart, &launch.options, &theme)), screen.scores.as_mut(), Some(launch.artwork), record, launch.navigation, &mut screen.toasts)?;
+    let mut session = Session::start(request, g, video_driver, Some((&chart, &launch.options, &theme)), screen.scores.as_mut(), Some(launch.artwork), launch.navigation, &mut screen.toasts)?;
     if let Some(session) = session.as_mut() { session.set_initial_focus(focused); }
     Ok(session)
 }
@@ -140,19 +140,36 @@ fn resume_browse(screen: &mut BrowseState, g: &mut EguiCanvas, driver: &mut Fram
     screen.enter_browse(g)
 }
 
-pub(crate) fn run(args: Args, library_mode: bool, g: &mut EguiCanvas, events: &mut sdl3::EventPump, video_driver: &str) -> Result<(), String> {
-    let presentation = Presentation { vsync: args.vsync_override(), fps: args.fps };
+/// Explicit root selection, shared by any launch frontend.
+#[derive(Debug, Default)]
+pub(crate) struct LibraryRequest {
+    pub songs: Vec<PathBuf>,
+    pub library_db: Option<PathBuf>,
+    pub presentation: Presentation,
+}
+#[derive(Debug)]
+pub(crate) enum LaunchRequest {
+    Library(LibraryRequest),
+    Direct(SessionRequest),
+}
+
+pub(crate) fn run(request: LaunchRequest, g: &mut EguiCanvas, events: &mut sdl3::EventPump, video_driver: &str) -> Result<(), String> {
     let mut driver = FrameDriver::new(events);
-    let mut root = if library_mode {
-        let db = args.library_db.clone().map(Ok).unwrap_or_else(quatrill_content::library::default_db_path)?;
-        let mut screen = Box::new(BrowseState::new(db, args.songs.clone())?);
-        presentation.restore(g);
-        let frame = screen.enter_browse(g);
-        Root::Browse { screen, frame }
-    } else {
-        let mut toasts = Toasts::default();
-        let Some(session) = Session::start(args, g, video_driver, None, None, None, None, Default::default(), &mut toasts)? else { return Ok(()); };
-        Root::Direct { activities: ActivityStack::direct(session), toasts }
+    let (mut root, presentation) = match request {
+        LaunchRequest::Library(request) => {
+            let db = request.library_db.map(Ok).unwrap_or_else(quatrill_content::library::default_db_path)?;
+            let mut screen = Box::new(BrowseState::new(db, request.songs)?);
+            let presentation = request.presentation;
+            presentation.restore(g);
+            let frame = screen.enter_browse(g);
+            (Root::Browse { screen, frame }, presentation)
+        },
+        LaunchRequest::Direct(request) => {
+            let presentation = request.presentation;
+            let mut toasts = Toasts::default();
+            let Some(session) = Session::start(request, g, video_driver, None, None, None, Default::default(), &mut toasts)? else { return Ok(()); };
+            (Root::Direct { activities: ActivityStack::direct(session), toasts }, presentation)
+        },
     };
     // The only application loop. Neither BrowseState nor Session drives itself.
     let result=loop {

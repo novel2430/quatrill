@@ -9,10 +9,12 @@ simfile=$(realpath -- "$1"); chart=$2; rate=$3; out=$(realpath -m -- "$4"); seco
 [[ -f "$simfile" && "$chart" =~ ^[0-9]+$ ]] || { echo 'Invalid simfile or chart index' >&2; exit 2; }
 [[ ! -e "$out" ]] || { echo 'Choose a new output directory' >&2; exit 2; }
 cd "$(dirname "$0")/.."
+source tools/lib/cargo.sh
 cargo build --release -p quatrill-app --locked
+bin=$(cargo_release_bin quatrill)
 mkdir -p -- "$out"
 printf 'simfile=%s\nchart=%s\nrate=%s\nseconds=%s\n' "$simfile" "$chart" "$rate" "$seconds" > "$out/session.txt"
-args=(--simfile "$simfile" --chart "$chart" --rate "$rate" --autoplay --seconds "$seconds" --exit-on-complete)
+args=(dev capture gameplay "$simfile" --chart "$chart" --rate "$rate" --autoplay --seconds "$seconds" --exit-on-complete)
 for mode in vsync fixed60 fixed120 fixed144; do
     case "$mode" in
         vsync) flags=(--vsync --fps 0);;
@@ -22,7 +24,7 @@ for mode in vsync fixed60 fixed120 fixed144; do
     esac
     mkdir -p -- "$out/$mode"
     echo "Run $mode: keep game focused, do not toggle overlay or resize."
-    target/release/quatrill "${args[@]}" "${flags[@]}" --capture "$out/$mode" 2>&1 | tee "$out/$mode/run.log"
+    "$bin" "${args[@]}" "${flags[@]}" --output "$out/$mode" 2>&1 | tee "$out/$mode/run.log"
     python3 tools/summarize.py "$out/$mode" > /dev/null
 done
 python3 - "$out" <<'PY'

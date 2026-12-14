@@ -1,6 +1,6 @@
 # Testing and measurements
 
-R06-R2.5-A: use task names, not the phase that first introduced a test.
+R06-R2.5: use task names, not the phase that first introduced a test.
 Commands below run from the repository root. The tools require the normal Rust
 and native build prerequisites in README. Use a new output directory per run;
 relative output paths are relative to the repository root. No new dependency is
@@ -13,8 +13,8 @@ required. Python tools use the standard library.
 ```
 
 This is the normal headless gate: `cargo test --locked --workspace`, the locked
-application release build, and `quatrill --help` from the effective Cargo target
-directory. Tests run once, not again per subsystem. Logs and a final status are
+application release build, and headless CLI process checks from the effective Cargo target
+directory (`tools/check-cli.sh`: help, version, chart listing, exit codes, isolated analytics). Tests run once, not again per subsystem. Logs and a final status are
 written to the output directory. It requires neither a display nor an audio
 device and does not launch gameplay. XDG config/data/cache paths are isolated
 inside the output directory. A missing tool, test failure, build failure or CLI
@@ -70,6 +70,10 @@ Chart and library checks build only their required headless executable. Run
 comparison; they do not certify full parser/score parity. They require a local
 Etterna v527 source tree and a C++20 compiler. Default reference root is
 `references/etterna`. No real Songs files are changed by these checks.
+
+See [CLI reference](CLI.md) for the supported command tree. All active scripts
+resolve the effective Cargo target directory using `tools/lib/cargo.sh` when
+invoking a release binary; historical reports retain their original commands.
 
 ## Short smoke capture (not a correctness gate)
 

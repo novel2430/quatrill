@@ -7,6 +7,7 @@ for root in "$@"; do
     roots+=("$root")
 done
 cd "$(dirname "$0")/.."
+source tools/lib/cargo.sh
 # Separate throwaway database; never writes inside the user's song directories.
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
@@ -14,8 +15,7 @@ out=$(realpath -m -- "${QUATRILL_CHECK_LIBRARY_OUTPUT:-benchmark-output/library-
 mkdir -p -- "$(dirname "$out")"
 mkdir -- "$out" || { echo 'Choose a new output directory' >&2; exit 2; }
 cargo build --release -p quatrill-content --bin librarycheck --locked
-target=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
-bin="$target/release/librarycheck"
+bin=$(cargo_release_bin librarycheck)
 "$bin" --db "$work/library.db" scan "${roots[@]}" | tee "$out/cold.tsv"
 "$bin" --db "$work/library.db" scan | tee "$out/warm.tsv"
 "$bin" --db "$work/library.db" list | tee "$out/charts.tsv" >/dev/null

@@ -6,6 +6,7 @@ if [[ $# -gt 1 ]]; then
     echo "Usage: $0 [NEW_OUTPUT_DIR]" >&2; exit 2
 fi
 cd "$(dirname "$0")/.."
+source tools/lib/cargo.sh
 out=$(realpath -m -- "${1:-benchmark-output/smoke-$(date +%Y%m%d-%H%M%S)-$$}")
 mkdir -p -- "$(dirname "$out")"
 mkdir -- "$out" || { echo 'Choose a new output directory' >&2; exit 2; }
@@ -38,9 +39,7 @@ stage=release
 cargo build --locked --release -p quatrill-app 2>&1 | tee "$out/release-build.log"
 stage=capture-prerequisites
 # Resolve the effective Cargo target directory (including .cargo/config overrides).
-target=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
-bin="$target/release/quatrill"
-[[ -x "$bin" ]]
+bin=$(cargo_release_bin quatrill)
 command -v timeout >/dev/null
 command -v ffmpeg >/dev/null
 mkdir -p "$out/fixture" "$out/renderer" "$out/gameplay"
@@ -58,10 +57,10 @@ with wave.open(str(p/'baseline.wav'),'wb') as w:
 PY
 printf 'Keep the window focused; do not resize, pause or change OBS/desktop conditions. Two short captures; no key presses needed.\n'
 stage=renderer
-timeout -k 5s 90s "$bin" --capture "$out/renderer" --seconds 20 --no-vsync --fps 120 2>&1 | tee "$out/renderer/run.log"
+timeout -k 5s 90s "$bin" dev capture renderer --output "$out/renderer" --seconds 20 --no-vsync --fps 120 2>&1 | tee "$out/renderer/run.log"
 python3 tools/summarize.py "$out/renderer" > "$out/renderer/summary.stdout.json"
 stage=gameplay
-timeout -k 5s 90s "$bin" --simfile "$out/fixture/baseline.sm" --chart 0 --rate 1.0 --autoplay --seconds 20 --capture "$out/gameplay" --capture-options "$out/fixture/options.toml" --no-vsync --fps 120 2>&1 | tee "$out/gameplay/run.log"
+timeout -k 5s 90s "$bin" dev capture gameplay "$out/fixture/baseline.sm" --chart 0 --rate 1.0 --autoplay --seconds 20 --output "$out/gameplay" --capture-options "$out/fixture/options.toml" --no-vsync --fps 120 2>&1 | tee "$out/gameplay/run.log"
 python3 tools/summarize.py "$out/gameplay" > "$out/gameplay/summary.stdout.json"
 python3 tools/summarize-audio.py "$out/gameplay" > "$out/gameplay/audio-summary.json"
 stage=capture-quality

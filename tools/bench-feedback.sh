@@ -13,9 +13,11 @@ simfile=$(realpath -- "$1"); chart=$2; rate=$3; out=$(realpath -m -- "$4"); kind
 [[ ! -e "$out" ]] || { echo 'Choose a new output directory' >&2; exit 2; }
 mkdir -p -- "$out"
 cd "$repo"
+source tools/lib/cargo.sh
 # Build once, so every mode runs the identical binary.
 cargo build --release --locked -p quatrill-app
-args=(--simfile "$simfile" --chart "$chart" --rate "$rate" --buffer 128 --exit-on-complete)
+bin=$(cargo_release_bin quatrill)
+args=(dev capture gameplay "$simfile" --chart "$chart" --rate "$rate" --buffer 128 --exit-on-complete)
 if [[ "$kind" == auto ]]; then args+=(--autoplay); fi
 printf 'simfile=%s\nchart=%s\nrate=%s\nkind=%s\n' "$simfile" "$chart" "$rate" "$kind" > "$out/session.txt"
 for mode in H0 H1 H2 H3; do
@@ -24,7 +26,7 @@ for mode in H0 H1 H2 H3; do
         printf '\n%s: press Enter here to start; play the entire chart without retrying or resizing.\n' "$mode"
         read -r
     fi
-    QUATRILL_FEEDBACK_MODE="$mode" target/release/quatrill "${args[@]}" --capture "$out/$mode" | tee "$out/$mode/run.log"
+    QUATRILL_FEEDBACK_MODE="$mode" "$bin" "${args[@]}" --output "$out/$mode" | tee "$out/$mode/run.log"
     grep -qx 'complete=true' "$out/$mode/judgment-summary.txt" || { echo "$mode incomplete; comparison stopped" >&2; exit 1; }
     python3 tools/summarize.py "$out/$mode" > /dev/null
     python3 tools/summarize-audio.py "$out/$mode" > "$out/$mode/audio-summary.json"

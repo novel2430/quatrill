@@ -27,8 +27,8 @@ pub type Summary=attempt::Summary<Stats>;
 pub(crate) fn query(conn:&Connection,range:Range)->Result<Summary,String>{
     attempt::query::<Stats>(conn,range,attempt::Stage::Patterns,|out,s|{out.merge(&s);Ok(())})
 }
-/// Headless diagnostics. --pattern-summary only reads derived data after Store
-/// initialization; --pattern-backfill first runs the same worker synchronously.
+/// Headless diagnostics. analytics summary patterns only reads derived data after Store
+/// initialization; analytics backfill patterns first runs the same worker synchronously.
 pub fn cli(library_db:Option<PathBuf>,backfill:bool)->Result<(),String>{
     let path=crate::scores::path()?;let store=crate::scores::Store::open(&path)?;
     if backfill {let library=library_db.map(Ok).unwrap_or_else(quatrill_content::library::default_db_path)?;let n=attempt::calculate(&path,&library,&AtomicBool::new(false),Selection::Patterns).patterns?;eprintln!("Newly analyzed scores: {n}");}

@@ -123,7 +123,7 @@ flowchart TD
 示例开发入口（规划接口，非已实现命令）：
 
 ```bash
-cargo run --release -- --simfile /path/to/song/chart.sm
+cargo run --release -- play /path/to/song/chart.sm
 ```
 
 **交付：** v0.1.0 Engine Prototype。

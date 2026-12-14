@@ -9,10 +9,12 @@ simfile=$(realpath -- "$1"); chart=$2; rate=$3; out=$(realpath -m -- "$4"); seco
 [[ ! -e "$out" ]] || { echo 'Choose a new output directory' >&2; exit 2; }
 case "$suite" in smoke|full) ;; *) echo 'suite: smoke|full' >&2; exit 2;; esac
 cd "$(dirname "$0")/.."
+source tools/lib/cargo.sh
 mkdir -p -- "$out"
 stage=build
 trap 'rc=$?; if (( rc != 0 )); then printf "FAILED: %s (exit %s)\n" "$stage" "$rc" > "$out/status.txt"; fi' EXIT
 cargo build --release --locked -p quatrill-app 2>&1 | tee "$out/build.log"
+bin=$(cargo_release_bin quatrill)
 { printf 'simfile=%s\nchart=%s\nrate=%s\nseconds=%s\nsuite=%s\n' "$simfile" "$chart" "$rate" "$seconds" "$suite"; git rev-parse HEAD; git status --short; uname -sm; rustc -Vv; } > "$out/session.txt"
 # Do not let debug environment override the per-case settings.
 unset QUATRILL_FEEDBACK_MODE QUATRILL_DEBUG_RESULTS
@@ -39,7 +41,7 @@ TOML
         *) return 2;;
     esac
     printf '\n=== %s ===\n' "$name"
-    target/release/quatrill --simfile "$simfile" --chart "$chart" --rate "$rate" --autoplay --seconds "$seconds" --exit-on-complete --capture "$dir" --capture-options "$dir/options.toml" "${flags[@]}" 2>&1 | tee "$dir/run.log"
+    "$bin" dev capture gameplay "$simfile" --chart "$chart" --rate "$rate" --autoplay --seconds "$seconds" --exit-on-complete --output "$dir" --capture-options "$dir/options.toml" "${flags[@]}" 2>&1 | tee "$dir/run.log"
     python3 tools/summarize.py "$dir" > /dev/null
 }
 styles=(block-flat circle-flat arrow-flat classic)

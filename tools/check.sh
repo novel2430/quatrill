@@ -3,6 +3,7 @@
 set -euo pipefail
 if [[ $# -gt 1 ]]; then echo "Usage: $0 [NEW_OUTPUT_DIR]" >&2; exit 2; fi
 cd "$(dirname "$0")/.."
+source tools/lib/cargo.sh
 out=$(realpath -m -- "${1:-benchmark-output/check-$(date +%Y%m%d-%H%M%S)-$$}")
 mkdir -p -- "$(dirname "$out")"
 mkdir -- "$out" || { echo 'Choose a new output directory' >&2; exit 2; }
@@ -16,6 +17,7 @@ cargo test --locked --workspace 2>&1 | tee "$out/workspace-tests.log"
 stage=release
 cargo build --locked --release -p quatrill-app 2>&1 | tee "$out/release-build.log"
 stage=cli-help
-target=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
-"$target/release/quatrill" --help | tee "$out/help.txt"
-printf 'PASS: workspace tests, application release build and CLI help; no GUI or performance capture.\n' | tee "$out/status.txt"
+bin=$(cargo_release_bin quatrill)
+"$bin" --help | tee "$out/help.txt"
+bash tools/check-cli.sh "$bin" "$out"
+printf 'PASS: workspace tests, application release build and headless CLI checks; no GUI or performance capture.\n' | tee "$out/status.txt"

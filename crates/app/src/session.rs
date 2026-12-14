@@ -1,7 +1,9 @@
 //! R06-R1-C: owned gameplay / lab session, advanced one iteration at a time.
 //! The application runtime owns the loop and frame driver. No service borrows
 //! are stored here; the score store and canvas are supplied for each call.
-use crate::{Args, ticks_ns, set_vsync, analytics, background, feedback, game, metrics, performance, render, replay, scores, scroll, timing, ui, ui_canvas::{EguiCanvas,OwnedTexture}};
+pub(crate) mod request;
+use request::{SessionRequest, PlayMode, RunPolicy};
+use crate::{ ticks_ns, set_vsync, analytics, background, feedback, game, metrics, performance, render, scores, scroll, timing, ui, ui_canvas::{EguiCanvas,OwnedTexture}};
 use egui_sdl3::{egui, sdl3};
 use sdl3::{event::{Event, WindowEvent}, keyboard::Scancode, render::FRect};
 use quatrill_core::{LaneState, pulse};
@@ -101,7 +103,7 @@ pub(super) enum Step { Continue, Finished }
 /// `finish` must run before the renderer is destroyed, even after a step error.
 #[must_use = "finish a started session before destroying its renderer"]
 pub(super) struct Session {
-    args: Args,
+    policy: RunPolicy,
     entry: Option<(ChartEntry, ui::qds::theme::Theme)>,
     driver: String,
     renderer: String,
@@ -148,50 +150,52 @@ pub(super) struct Session {
 
 impl Session {
     /// None means a Library replay was rejected and its error already toasted.
-    pub(super) fn start(mut args: Args,g:&mut EguiCanvas,driver:&str,entry:Option<(&ChartEntry,&Options,&ui::qds::theme::Theme)>,score_store:Option<&mut scores::Store>,result_art:Option<ui::preview::ResultArt>,replay_record:Option<replay::Record>,navigation:ui::navigation::preferences::Preferences,toasts:&mut ui::qds::toast::Toasts) -> Result<Option<Self>,String> {
-        let loaded=if let Some((c,_,_))=entry{Some(c.load()?)}else{args.simfile.as_deref().map(Simfile::open).transpose()?.as_ref().map(|f|f.compile(args.chart)).transpose()?};
-        if loaded.is_none() && (args.autoplay || args.offset_ms!=0.0 || args.xmod.is_some() || args.exit_on_complete) {return Err("--autoplay, --offset-ms, --xmod and --exit-on-complete require --simfile".into());}
+    pub(super) fn start(mut request: SessionRequest,g:&mut EguiCanvas,driver:&str,entry:Option<(&ChartEntry,&Options,&ui::qds::theme::Theme)>,score_store:Option<&mut scores::Store>,result_art:Option<ui::preview::ResultArt>,navigation:ui::navigation::preferences::Preferences,toasts:&mut ui::qds::toast::Toasts) -> Result<Option<Self>,String> {
+        let chart_index=request.chart_index();
+        let audio_rate=request.effective_rate();
+        let offset_ms=request.effective_offset();
+        let autoplay=matches!(&request.mode,PlayMode::Autoplay);
+        let replaying=matches!(&request.mode,PlayMode::Replay(_));
+        let loaded=if let Some((c,_,_))=entry{Some(c.load()?)}else{request.chart_path().map(Simfile::open).transpose()?.as_ref().map(|f|f.compile(chart_index)).transpose()?};
         let scroll_index=loaded.as_ref().map(scroll::ScrollIndex::new);
         if let Some(c)=loaded.as_ref() {
-            if args.idle {return Err("--idle is for the synthetic renderer only".into());}
-            if args.music.is_none() {args.music=c.music.clone();}
-            if args.music.is_none() {return Err("chart has no MUSIC tag; specify --music FILE".into());}
-            args.audio=true;
-            if args.buffer.is_none() {args.buffer=Some(128);}
+            if request.music.is_none() {request.music=c.music.clone();}
+            if request.music.is_none() {return Err("chart has no MUSIC tag; specify --music FILE".into());}
+            if request.buffer.is_none() {request.buffer=Some(128);}
             println!("Chart: {} / {} | {} | {} | {} notes",c.title,c.artist,c.info.index,c.info.difficulty,c.chart.notes().len());
         }
         // Compute once before audio/SDL starts, never in an audio callback or frame loop.
-        let msd=if let Some((c,_,_))=entry{c.msd.as_ref().map(|table|table.at_rate(args.rate.unwrap_or(1.0) as f32))}else{loaded.as_ref().map(|c|Calculator::new().and_then(|calc|calc.calculate(c)).and_then(|table|table.at_rate(args.rate.unwrap_or(1.0) as f32)))};
+        let msd=if let Some((c,_,_))=entry{c.msd.as_ref().map(|table|table.at_rate(audio_rate as f32))}else{loaded.as_ref().map(|c|Calculator::new().and_then(|calc|calc.calculate(c)).and_then(|table|table.at_rate(audio_rate as f32)))};
         match &msd {
-            Some(Ok(scores))=>println!("MinaCalc v527 | {:.2}x | {}",args.rate.unwrap_or(1.0),SKILLSETS.iter().zip(scores).map(|(k,v)|format!("{k}={v:.2}")).collect::<Vec<_>>().join(" | ")),
+            Some(Ok(scores))=>println!("MinaCalc v527 | {:.2}x | {}",audio_rate,SKILLSETS.iter().zip(scores).map(|(k,v)|format!("{k}={v:.2}")).collect::<Vec<_>>().join(" | ")),
             Some(Err(e))=>eprintln!("MSD unavailable (gameplay continues): {e}"),
             None=>{}
         }
         let mut settings=Settings::default();
-        let production=loaded.is_some()&&!args.lab;
+        let production=request.production();
         // Opt-in UI preview only; do not interfere with capture or automated tests.
-        let preview_results=replay_record.is_none()&&production&&args.capture.is_none()&&!args.exit_on_complete
+        let preview_results=!replaying&&production&&request.capture.output.is_none()&&!request.capture.exit_on_complete
             &&std::env::var_os("QUATRILL_DEBUG_RESULTS").as_deref()==Some(std::ffi::OsStr::new("1"));
         let mut options=entry.map(|(_,o,_)|o.clone()).unwrap_or_default();
-        if let Some(path)=args.capture_options.as_ref(){
+        if let Some(path)=request.capture.options.as_ref(){
             let text=std::fs::read_to_string(path).map_err(|e|format!("Capture options: {e}"))?;
             options=toml::from_str::<Options>(&text).map_err(|e|format!("Capture options: {e}"))?;
             options.normalize();
         }
-        let timing=if replay_record.is_some(){timing::TimingContext::recorded(args.offset_ms,options.visual_offset_ms)}else{timing::TimingContext::live(args.offset_ms,args.song_offset_ms,options.visual_offset_ms,args.rate.unwrap_or(1.0))};
-        args.offset_ms=timing.effective_ms();
-        if let Some(x)=args.xmod{options.xmod=true;options.x_multiplier=x;}
+        let timing=if replaying{timing::TimingContext::recorded(offset_ms,options.visual_offset_ms)}else{timing::TimingContext::live(offset_ms,request.song_offset_ms,options.visual_offset_ms,audio_rate)};
+        let offset_ms=timing.effective_ms();
+        if let Some(x)=request.xmod{options.xmod=true;options.x_multiplier=x;}
         let feedback_mode=match std::env::var("QUATRILL_FEEDBACK_MODE"){
             Ok(v)=>feedback::Mode::parse(&v).ok_or("QUATRILL_FEEDBACK_MODE must be H0, H1, H2 or H3")?,
             Err(std::env::VarError::NotPresent)=>options.feedback_mode(),
             Err(e)=>return Err(e.to_string()),
         };
         options.apply(&mut settings);settings.production=production;
-        (settings.vsync,settings.fps_limit)=args.presentation(&options);
-        settings.animate=!args.idle;
+        (settings.vsync,settings.fps_limit)=request.presentation.resolve(&options);
+        settings.animate=!request.idle();
         let vsync_status=match set_vsync(g,settings.vsync) {Ok(())=>format!("requested {}: accepted",settings.vsync),Err(e)=>format!("request failed: {e}")};
         let renderer=g.painter.canvas.renderer_name.to_string();
-        println!("Quatrill | P3-R01 | feedback={feedback_mode:?} | video={driver} renderer={renderer} | {vsync_status}");
+        println!("Quatrill {} | feedback={feedback_mode:?} | video={driver} renderer={renderer} | {vsync_status}",env!("CARGO_PKG_VERSION"));
         let mut input=Input{library_session:entry.is_some(),production,keys:options.bindings()?,..Default::default()};input.nav.configure(navigation);
         let overlay_key=performance::shortcut(&input.keys);
         println!("Performance overlay: {overlay_key:?} (off by default)");
@@ -199,9 +203,9 @@ impl Session {
         let overlay_stats=metrics::OverlayStats::default();
         let text_input_active=false;
         let metrics=Metrics::default();
-        let capture=args.capture.is_some();
-        let mut game=loaded.as_ref().map(|c|game::Game::with_timing(&c.chart,args.rate.unwrap_or(1.0),args.autoplay||preview_results,timing,feedback_mode,options.hit_sound.enabled()));
-        if let Some(record)=replay_record{
+        let capture=request.capture.output.is_some();
+        let mut game=loaded.as_ref().map(|c|game::Game::with_timing(&c.chart,audio_rate,autoplay||preview_results,timing,feedback_mode,options.hit_sound.enabled()));
+        if let PlayMode::Replay(record)=std::mem::take(&mut request.mode){
             let chart=&loaded.as_ref().ok_or("Replay requires a chart")?.chart;
             let prepared=record.prepare(chart).and_then(|r|game.as_mut().ok_or_else(||"Replay requires a game".to_string())?.set_replay(r));
             if let Err(e)=prepared{if entry.is_some(){toasts.session_error("Unable to open replay.",&e);return Ok(None);}return Err(e);}
@@ -210,15 +214,15 @@ impl Session {
         // Resolve the song-level background only when entering real gameplay. Start
         // image decoding before audio initialization; neither decoder touches CPAL.
         let background=if production&&!preview_results {
-            let path=entry.map(|(c,_,_)|c.simfile.as_path()).or(args.simfile.as_deref());
+            let path=entry.map(|(c,_,_)|c.simfile.as_path()).or(request.chart_path());
             let plan=if options.background_brightness>0.0 {path.and_then(|p|match Simfile::open(p).and_then(|s|s.background_plan()) {Ok(plan)=>Some(plan),Err(e)=>{eprintln!("Quatrill background: {e}");None}}).unwrap_or_default()}else{Default::default()};
             Some(background::Background::new(plan,options.background_brightness,options.background_video))
         }else{None};
-        let audio = if args.audio&&!preview_results {
-            let source = match &args.music { Some(path) => Source::decode(path)?, None => Source::Metronome };
+        let audio = if request.audio_enabled()&&!preview_results {
+            let source = match &request.music { Some(path) => Source::decode(path)?, None => Source::Metronome };
             if let Some(j)=game.as_mut(){if let Some(d)=source.duration(){j.end=j.end.max(d);}}
-            let a = if let Some(j)=game.as_ref() {Audio::open_range(source,args.buffer,args.rate.unwrap_or(1.0),ticks_ns,args.capture.as_deref(),j.start,Some(j.end))?}
-                else {Audio::open(source,args.buffer,args.rate.unwrap_or(1.0),ticks_ns,args.capture.as_deref())?};
+            let a = if let Some(j)=game.as_ref() {Audio::open_range(source,request.buffer,audio_rate,ticks_ns,request.capture.output.as_deref(),j.start,Some(j.end))?}
+                else {Audio::open(source,request.buffer,audio_rate,ticks_ns,request.capture.output.as_deref())?};
             println!("Audio: {} | duration={:?}", a.description, a.duration);
             let volume=if options.hit_sound.enabled()&&(loaded.is_none()||feedback_mode.audio()){options.hit_volume}else{0.0};
             a.send(Command::HitVolume(volume));
@@ -239,7 +243,6 @@ impl Session {
         Some(native_texture)};
         drop(creator);
         let audio_snapshot=Snapshot::default();
-        let audio_rate=args.rate.unwrap_or(1.0);
         let music_volume=options.music_volume;
         let hit_volume=if options.hit_sound.enabled()&&(loaded.is_none()||feedback_mode.audio()){options.hit_volume}else{0.0};
         let playing=true;
@@ -274,7 +277,7 @@ impl Session {
         let fallback_theme=ui::qds::theme::builtins().into_iter().find(|t|t.id=="graphite").expect("built-in Graphite");
         let entry=entry.map(|(c,_,t)|(c.clone(),t.clone()));
         Ok(Some(Self {
-            args, entry, driver:driver.to_owned(), renderer, loaded, scroll_index,
+            policy: RunPolicy { capture:request.capture.output, seconds:request.capture.seconds, exit_on_complete:request.capture.exit_on_complete, chart:chart_index, offset_ms, autoplay }, entry, driver:driver.to_owned(), renderer, loaded, scroll_index,
             msd, settings, options, feedback_mode, vsync_status,
             input, overlay_key, display, overlay_stats, text_input_active,
             metrics, attempt:game, background, audio, native_texture, audio_snapshot,
@@ -298,8 +301,8 @@ impl Session {
     /// current wait/present policy, executed through the application frame driver.
     pub(super) fn step(&mut self,g:&mut EguiCanvas,driver:&mut FrameDriver<'_>,mut score_store:Option<&mut scores::Store>,toasts:&mut ui::qds::toast::Toasts) -> Result<Step,String> {
         let production=self.input.production;
-        let capture=self.args.capture.is_some();
-        if self.input.exit.is_some() || self.args.seconds.is_some_and(|s|self.started.elapsed().as_secs_f64()>=s) {return Ok(Step::Finished);}
+        let capture=self.policy.capture.is_some();
+        if self.input.exit.is_some() || self.policy.seconds.is_some_and(|s|self.started.elapsed().as_secs_f64()>=s) {return Ok(Step::Finished);}
         let frame_start=Instant::now();
         if let Some(a)=self.audio.as_mut() {
             let polled=a.poll(ticks_ns());
@@ -463,7 +466,7 @@ impl Session {
                     self.results.epoch=j.attempt_epoch();
                     self.results.status=Some(status);
                 }
-                if self.args.exit_on_complete{return Ok(true);}
+                if self.policy.exit_on_complete{return Ok(true);}
             }
         }
         Ok(false)
@@ -526,8 +529,8 @@ impl Session {
                     ui.collapsing("MinaCalc skillsets",|ui|{for (name,value) in SKILLSETS.iter().zip(scores){ui.label(format!("{name}: {value:.2}"));}});
                 } else if let Some(Err(e))=&self.msd {ui.small(format!("MSD unavailable: {e}"));}
                 ui.monospace(format!("Beat {:.3} | Song {:.3}s",c.beat_at(self.sim_seconds),self.sim_seconds));
-                ui.small(format!("{}-style scroll; J4; offset {:+.1} ms",if self.settings.xmod{"X"}else{"C"},self.args.offset_ms));
-                if self.args.autoplay{ui.heading("AUTOPLAY — UNRANKED");}
+                ui.small(format!("{}-style scroll; J4; offset {:+.1} ms",if self.settings.xmod{"X"}else{"C"},self.policy.offset_ms));
+                if self.policy.autoplay{ui.heading("AUTOPLAY — UNRANKED");}
             }
             ui.label(format!("Video: {driver} / renderer: {renderer}"));
             ui.label(format!("Window {ww}×{wh} | Output {pw}×{ph}"));
@@ -604,30 +607,30 @@ impl Session {
         // An open manual attempt is finalized as Interrupted below.
         if !self.audio_failed{self.track(score_store.as_deref_mut());}
         if let Some(art)=self.result_art.as_mut(){art.suspend();}
-        let Self { mut tracker, attempt:game, input, mut audio, native_texture, mut background, args, text_input_active, metrics, driver, renderer, vsync_status, settings, feedback_mode, audio_rate, hit_volume, options, .. }=self;
+        let Self { mut tracker, attempt:game, input, mut audio, native_texture, mut background, policy, text_input_active, metrics, driver, renderer, vsync_status, settings, feedback_mode, audio_rate, hit_volume, options, .. }=self;
         let terminal=if result.is_err(){analytics::Outcome::Interrupted}else{analytics::Outcome::Abandoned};
         // Stop real-time media and input before waiting for background work or
         // attempting any fallible report writes. Capture failure cannot skip cleanup.
         if text_input_active { unsafe {sdl3::sys::keyboard::SDL_StopTextInput(g.painter.canvas.window().raw());} }
         if let Some(a)=audio.take() {
-            if let Err(e)=a.finish(ticks_ns(),args.capture.as_deref()) { if result.is_ok() {result=Err(e);} }
+            if let Err(e)=a.finish(ticks_ns(),policy.capture.as_deref()) { if result.is_ok() {result=Err(e);} }
         }
         drop(native_texture);
-        let background_report=background.as_ref().filter(|_|args.capture.is_some()).map(|bg|bg.report());
+        let background_report=background.as_ref().filter(|_|policy.capture.is_some()).map(|bg|bg.report());
         drop(background.take());
         if let (Some(t),Some(store))=(tracker.as_mut(),score_store.as_deref_mut()){t.end(terminal,store);}
         // Closing the checkpoint queue drains already accepted writes. The
         // terminal row is protected from late checkpoints by the storage UPSERT.
         drop(tracker.take());
-        if let (Some(dir),Some(report))=(args.capture.as_ref(),background_report){
+        if let (Some(dir),Some(report))=(policy.capture.as_ref(),background_report){
             std::fs::write(dir.join("background-summary.txt"),report).map_err(|e|e.to_string())?;
         }
-        if let Some(dir)=args.capture {
+        if let Some(dir)=policy.capture {
             metrics.write(&dir).map_err(|e|e.to_string())?;
             if let Some(j)=game.as_ref(){j.write(&dir)?;}
             let display=performance::DisplayInfo::query(g);
             std::fs::write(dir.join("environment.txt"),format!("actual_vsync={:?}\ndisplay_refresh_hz={:?}\nframe_pacer=absolute_deadline\nwork_ms_scope=full_loop_before_present\nnote_render_ms_scope=cpu_wall_time_render_draw_only\nvideo_driver={driver}\nrenderer={renderer}\nrequested_vsync={}\nvsync_status={vsync_status}\nfps_cap={}\nanimate={}\nwindow_session={}\n",display.vsync,display.refresh_hz,settings.vsync,settings.fps_limit,settings.animate,std::env::var("XDG_SESSION_TYPE").unwrap_or_default())).map_err(|e|e.to_string())?;
-            std::fs::write(dir.join("feedback-settings.txt"),format!("mode={feedback_mode:?}\nrate={audio_rate}\nchart_index={}\noffset_ms={}\nautoplay={}\nvisual_intensity={}\nhit_volume={}\nhit_sound={:?}\nscroll_speed={}\nxmod={}\nx_multiplier={}\nfield_width={}\nreverse={}\nstyle={:?}\nhud_animation={}\ndynamic_feedback={}\nbackground_video={}\nbackground_brightness={}\n",args.chart,args.offset_ms,args.autoplay,settings.intensity,hit_volume,options.hit_sound,settings.speed,settings.xmod,settings.x_multiplier,settings.width,settings.reverse,settings.style,options.hud_animation,feedback_mode.dynamic(),options.background_video,options.background_brightness)).map_err(|e|e.to_string())?;
+            std::fs::write(dir.join("feedback-settings.txt"),format!("mode={feedback_mode:?}\nrate={audio_rate}\nchart_index={}\noffset_ms={}\nautoplay={}\nvisual_intensity={}\nhit_volume={}\nhit_sound={:?}\nscroll_speed={}\nxmod={}\nx_multiplier={}\nfield_width={}\nreverse={}\nstyle={:?}\nhud_animation={}\ndynamic_feedback={}\nbackground_video={}\nbackground_brightness={}\n",policy.chart,policy.offset_ms,policy.autoplay,settings.intensity,hit_volume,options.hit_sound,settings.speed,settings.xmod,settings.x_multiplier,settings.width,settings.reverse,settings.style,options.hud_animation,feedback_mode.dynamic(),options.background_video,options.background_brightness)).map_err(|e|e.to_string())?;
             println!("Capture: {} ({} frames, {} lane events)",dir.display(),metrics.captured.len(),metrics.input_events.len());
         }
         result.map(|_|input.exit.unwrap_or(SessionExit::Quit))

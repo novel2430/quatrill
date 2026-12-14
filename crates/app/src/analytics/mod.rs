@@ -22,3 +22,20 @@ pub(crate) use session::{Metadata,Counts};
 fn optional_decimal(v:Option<f64>,precision:usize)->String{
     v.map(|v|format!("{v:.precision$}")).unwrap_or_else(||"NA".into())
 }
+
+/// Combined headless backfill with an independent status row for each cache.
+pub(crate) fn backfill_all(library_db:Option<std::path::PathBuf>)->Result<(),String>{
+    let path=crate::scores::path()?;
+    let _store=crate::scores::Store::open(&path)?;
+    let library=library_db.map(Ok).unwrap_or_else(quatrill_content::library::default_db_path)?;
+    let result=attempt::calculate(&path,&library,&std::sync::atomic::AtomicBool::new(false),attempt::Selection::Both);
+    println!("stage\tstatus\tnewly_analyzed");
+    let mut errors=Vec::new();
+    for (stage,outcome) in [("patterns",result.patterns),("timing",result.timing)]{
+        match outcome {
+            Ok(n)=>println!("{stage}\tok\t{n}"),
+            Err(e)=>{println!("{stage}\terror\tNA");errors.push(format!("{stage}: {e}"));},
+        }
+    }
+    if errors.is_empty(){Ok(())}else{Err(errors.join("; "))}
+}

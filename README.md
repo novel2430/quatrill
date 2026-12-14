@@ -4,12 +4,12 @@
 
 A lightweight, low-latency 4K rhythm game written in Rust, focused on precise timing, responsive hit feedback, and keyboard-first interaction. Linux first; reads Etterna-compatible SM/SSC charts.
 
-**Status:** Phase 3 R06-R2.5-A test consolidation (local verification pending). R1/R2 automated checks and short captures passed locally. R05 features are implemented, including cross-pack search, NoteSkins, local scores, Replay, calibration and player analytics. The application uses one runtime and owning Activity Stack, shared QDS and charts, one SDL NoteField renderer, and a shared attempt-analysis pipeline. See [R06-R1 architecture notes](reports/P3/R06/round1-f.md) and [R06-R2 consolidation notes](reports/P3/R06/round2-d.md). Release/performance validation and full Etterna parity remain pending. Reference repositories are not build dependencies.
+**Status:** Phase 3 R06-R2.5-B CLI consolidation (local verification pending). R1/R2 automated checks and short captures passed locally. R05 features are implemented, including cross-pack search, NoteSkins, local scores, Replay, calibration and player analytics. The application uses one runtime and owning Activity Stack, shared QDS and charts, one SDL NoteField renderer, and a shared attempt-analysis pipeline. See [R06-R1 architecture notes](reports/P3/R06/round1-f.md) and [R06-R2 consolidation notes](reports/P3/R06/round2-d.md). Release/performance validation and full Etterna parity remain pending. Reference repositories are not build dependencies.
 
 Quick start (after setup):
 
 ```bash
-cargo run --release -p quatrill-app -- --simfile /path/to/chart.sm --chart 0 --buffer 128
+cargo run --release -p quatrill-app -- play /path/to/chart.sm --chart 0 --buffer 128
 ```
 
 Executable: `target/release/quatrill`. Headless diagnostic: `target/release/chartcheck`.
@@ -18,11 +18,12 @@ Default XDG paths: `~/.config/quatrill/`, `~/.local/share/quatrill/`, `~/.cache/
 ## Verification and maintenance
 
 ```bash
-./tools/check.sh                       # tests + release build + CLI help
+./tools/check.sh                       # tests + release build + CLI checks
 ./tools/check-media.sh                 # optional FFmpeg fixtures
 ./tools/smoke.sh                       # optional short graphical/audio capture
 ```
 
+See [CLI reference](docs/CLI.md) for the supported commands and migration from old flags.
 See [Testing and benchmark tools](docs/Testing.md) and [R2.5-A report](reports/P3/R06/round2.5-a.md) for targeted tests, real-library checks, reference oracles, and the mapping from historical phase scripts. Performance capture is not a substitute for correctness or manual UI acceptance. The remaining phase-numbered sections and reports record historical development context.
 
 ## P2-R01 — Local library (headless)
@@ -111,7 +112,7 @@ bash tools/bench.sh auto 144 30 no-vsync
 bash tools/bench.sh auto 0 30 idle
 ```
 
-If a session isn't available, leave that check pending. Test at the actual monitor refresh (144 Hz if supported). Use a real X11 session to claim native X11 validation. For a manual capture with no time limit, run `cargo run --release -p quatrill-app -- --capture benchmark-output/manual`, then exit normally.
+If a session isn't available, leave that check pending. Test at the actual monitor refresh (144 Hz if supported). Use a real X11 session to claim native X11 validation. For a manual capture with no time limit, run `cargo run --release -p quatrill-app -- dev capture renderer --output benchmark-output/manual`, then exit normally.
 
 The output directory includes frames.csv, inputs.csv, summary.json, capture.txt, environment.txt, run.log and build-environment.txt. Frame interval = time between consecutive frame starts, work = CPU-side time before present, present = time spent in the present call. None of these are GPU completion timestamps or physical input-to-display latency. Input event age = SDL monotonic now minus SDL event timestamp, and is not end-to-end latency. Captures are bounded and dropped rows are counted. For controlled FPS runs leave the animation and rendering settings unchanged; use separate captures for each setting. Idle summaries are not comparable to continuous-animation FPS.
 
@@ -135,11 +136,11 @@ API references: https://docs.rs/egui-sdl3/0.4.0/egui_sdl3/ ; https://docs.rs/sdl
 
 ## P1-R02 Audio Lab
 
-See [R02 test protocol](reports/P1/R02/report.md). Install FFmpeg and CPAL Linux build dependencies, then `cargo run --release -p quatrill-app -- --audio` or `--music /path/song.ogg`. `--buffer 128` is an optional device buffer request. R01 remains available without audio flags.
+See [R02 test protocol](reports/P1/R02/report.md). Install FFmpeg and CPAL Linux build dependencies, then `cargo run --release -p quatrill-app -- dev lab --audio` or `quatrill dev lab --music /path/song.ogg`. `--buffer 128` is an optional device buffer request. R01 remains available without audio flags.
 
 ## P1-R04: real gameplay and scoring
 
-See `reports/P1/R04/report.md` for implementation and initial validation. Use `cargo run --release -p quatrill-app -- --simfile /path/to/chart.sm --chart 0 --buffer 128` for gameplay. DFJK judges notes, F2 retries, F1 switches input mode, Esc quits in game mode. `--rate` fixes rate for an attempt, `--capture DIR` exports judgment/input/score logs on exit. The audio and render labs remain available without a simfile. R04 was compiled and a complete manual gameplay session was validated locally; full parity is pending.
+See `reports/P1/R04/report.md` for implementation and initial validation. Use `cargo run --release -p quatrill-app -- play /path/to/chart.sm --chart 0 --buffer 128` for gameplay. DFJK judges notes, F2 retries, F1 switches input mode, Esc quits in game mode. `--rate` fixes rate for an attempt, `dev capture gameplay FILE --output DIR` exports judgment/input/score logs on exit. The audio and render labs remain available without a simfile. R04 was compiled and a complete manual gameplay session was validated locally; full parity is pending.
 
 ## P1-R05: chart difficulty (MinaCalc v527)
 
@@ -157,9 +158,9 @@ Gameplay shows MSD at its fixed music rate, with an expandable breakdown of eigh
 ## P1-R06: Engine integration
 
 ```sh
-cargo run --release -p quatrill-app -- --simfile "$SM_FILE" --chart 0 --buffer 128
-cargo run --release -p quatrill-app -- --simfile "$SM_FILE" --chart 0 --autoplay --xmod 2.0
-cargo run --release -p quatrill-app -- --simfile "$SM_FILE" --chart 0 --offset-ms 20
+cargo run --release -p quatrill-app -- play "$SM_FILE" --chart 0 --buffer 128
+cargo run --release -p quatrill-app -- play "$SM_FILE" --chart 0 --autoplay --xmod 2.0
+cargo run --release -p quatrill-app -- play "$SM_FILE" --chart 0 --offset-ms 20
 cargo run --release -p quatrill-content --bin chartcheck -- auto "$SM_FILE" 0 1.0
 bash tools/check-charts.sh "$HOME/.local/share/etterna/Songs" 500
 ```
@@ -168,15 +169,15 @@ F3 pauses/resumes; F2 retries. C-Mod remains default; X-Mod uses beat-based RSSP
 SCROLLS/SPEEDS. Positive `--offset-ms` advances chart time relative to audio in
 real milliseconds. Autoplay is unranked, does not play hit sounds, and exercises
 the same judge rather than forcing a score. `--exit-on-complete` is useful with
-`--capture DIR` for unattended single-chart integration checks. CPAL tries an
+`dev capture gameplay FILE --output DIR` for unattended single-chart integration checks. CPAL tries an
 explicit requested buffer first, then larger standard sizes and backend default
 on stream creation/start failure; inspect the selected and actual size in logs.
 See `reports/P1/R06/report.md` for scope and outstanding validation.
 
 ## P2-R02 — Library UI and QDS
 
-Default `quatrill` opens the Library. `--lab` opens the original synthetic renderer;
-existing `--simfile`/capture commands still run directly. Start with:
+Default `quatrill` opens the Library. `dev lab` opens the original synthetic renderer;
+`play FILE` and `dev capture` run directly. Start with:
 
 ```sh
 cargo run --release -p quatrill-app -- --songs "$HOME/Games/etterna/Songs"
@@ -198,7 +199,7 @@ bash tools/check-media.sh
 
 ## P2-R03 — Gameplay Presentation & Control
 
-Normal Library play and direct `--simfile` play now use a centered NoteField and
+Normal Library play and direct `play FILE` now use a centered NoteField and
 Standard/Minimal HUD. Library Settings exposes note shape, lane/beat colors,
 width, opacity, reverse and four SDL scancode bindings. Settings persist in
 `library-ui.toml`; C-Mod/X-Mod, rate and autoplay are chosen before launching.
@@ -207,8 +208,8 @@ exits. Focus loss pauses. Held keys are cleared on pause; re-grip after resume.
 No Fail remains the sole mode, and autoplay is unranked. The full results screen,
 background media and formal hit-feedback system are later rounds.
 
-Use `--lab` with `--simfile` to retain the previous diagnostic windows and F1
-input-mode switch. `--capture DIR` records timing/score logs in either mode.
+Use `dev lab --simfile FILE` to retain the diagnostic windows and F1
+input-mode switch. `--output DIR` records timing/score logs for `dev lab` or `dev capture`.
 See `reports/P2/R03/report.md` for scope and the local acceptance checklist.
 
 ## P2-R09 — Frame stability (local acceptance pending)
