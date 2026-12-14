@@ -1,5 +1,6 @@
 //! Transient, theme-aware feedback for explicit failures and worker faults.
 //! A shared queue survives transitions between Library and Results.
+use crate::terminal::{self, Style as TermStyle};
 use super::theme::Theme;
 use egui_sdl3::egui::{self,Align2,RichText,Stroke};
 use std::{collections::VecDeque,time::{Duration,Instant}};
@@ -17,13 +18,13 @@ pub(crate) struct Toasts{
 }
 impl Toasts{
     pub fn error(&mut self,message:&'static str,detail:&str){
-        eprintln!("Quatrill: {message} {detail}");
+        eprintln!("{} {message} {detail}",terminal::stderr().paint(TermStyle::Error,"Quatrill:"));
         self.push(message);
     }
     pub fn push(&mut self,message:&'static str){self.enqueue(Kind::Error,message);}
     pub fn success(&mut self,message:&'static str){self.enqueue(Kind::Success,message);}
     pub fn warning(&mut self,message:&'static str){self.enqueue(Kind::Warning,message);}
-    pub fn warn_detail(&mut self,message:&'static str,detail:&str){eprintln!("Quatrill: {message} {detail}");self.warning(message);}
+    pub fn warn_detail(&mut self,message:&'static str,detail:&str){eprintln!("{} {message} {detail}",terminal::stderr().paint(TermStyle::Warning,"Quatrill:"));self.warning(message);}
     fn enqueue(&mut self,kind:Kind,text:&'static str){
         let message=Message{kind,text};
         if self.active.is_some_and(|(m,_)|m==message)||self.pending.contains(&message){return;}
@@ -32,7 +33,7 @@ impl Toasts{
     }
     // Session failures take precedence over old background notifications.
     pub fn session_error(&mut self,text:&'static str,detail:&str){
-        eprintln!("Quatrill: {text} {detail}");let message=Message{kind:Kind::Error,text};
+        eprintln!("{} {text} {detail}",terminal::stderr().paint(TermStyle::Error,"Quatrill:"));let message=Message{kind:Kind::Error,text};
         if self.active.is_some_and(|(m,_)|m==message){return;}
         self.active=None;self.pending.retain(|m|*m!=message);
         if self.pending.len()==MAX_PENDING{self.pending.pop_back();}

@@ -1,6 +1,7 @@
 //! R06-R1-C: owned gameplay / lab session, advanced one iteration at a time.
 //! The application runtime owns the loop and frame driver. No service borrows
 //! are stored here; the score store and canvas are supplied for each call.
+use crate::terminal::{self, Style as TermStyle};
 pub(crate) mod request;
 use request::{SessionRequest, PlayMode, RunPolicy};
 use crate::{ ticks_ns, set_vsync, analytics, background, feedback, game, metrics, performance, render, scores, scroll, timing, ui, ui_canvas::{EguiCanvas,OwnedTexture}};
@@ -162,13 +163,16 @@ impl Session {
             if request.music.is_none() {request.music=c.music.clone();}
             if request.music.is_none() {return Err("chart has no MUSIC tag; specify --music FILE".into());}
             if request.buffer.is_none() {request.buffer=Some(128);}
-            println!("Chart: {} / {} | {} | {} | {} notes",c.title,c.artist,c.info.index,c.info.difficulty,c.chart.notes().len());
+            println!("{} {} / {} | {} | {} | {} notes",terminal::stdout().paint(TermStyle::Heading,"Chart:"),c.title,c.artist,c.info.index,c.info.difficulty,c.chart.notes().len());
         }
         // Compute once before audio/SDL starts, never in an audio callback or frame loop.
         let msd=if let Some((c,_,_))=entry{c.msd.as_ref().map(|table|table.at_rate(audio_rate as f32))}else{loaded.as_ref().map(|c|Calculator::new().and_then(|calc|calc.calculate(c)).and_then(|table|table.at_rate(audio_rate as f32)))};
         match &msd {
-            Some(Ok(scores))=>println!("MinaCalc v527 | {:.2}x | {}",audio_rate,SKILLSETS.iter().zip(scores).map(|(k,v)|format!("{k}={v:.2}")).collect::<Vec<_>>().join(" | ")),
-            Some(Err(e))=>eprintln!("MSD unavailable (gameplay continues): {e}"),
+            Some(Ok(scores))=>{
+                let p=terminal::stdout();
+                println!("{} | {} | {}",p.paint(TermStyle::Heading,"MinaCalc v527"),p.paint(TermStyle::Numeric,format_args!("{audio_rate:.2}x")),SKILLSETS.iter().zip(scores).map(|(k,v)|format!("{k}={}",p.paint(TermStyle::Numeric,format_args!("{v:.2}")))).collect::<Vec<_>>().join(" | "));
+            },
+            Some(Err(e))=>eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Warning,"MSD unavailable (gameplay continues):")),
             None=>{}
         }
         let mut settings=Settings::default();
@@ -195,10 +199,10 @@ impl Session {
         settings.animate=!request.idle();
         let vsync_status=match set_vsync(g,settings.vsync) {Ok(())=>format!("requested {}: accepted",settings.vsync),Err(e)=>format!("request failed: {e}")};
         let renderer=g.painter.canvas.renderer_name.to_string();
-        println!("Quatrill {} | feedback={feedback_mode:?} | video={driver} renderer={renderer} | {vsync_status}",env!("CARGO_PKG_VERSION"));
+        println!("{} {} | feedback={feedback_mode:?} | video={driver} renderer={renderer} | {vsync_status}",terminal::stdout().paint(TermStyle::Heading,"Quatrill"),env!("CARGO_PKG_VERSION"));
         let mut input=Input{library_session:entry.is_some(),production,keys:options.bindings()?,..Default::default()};input.nav.configure(navigation);
         let overlay_key=performance::shortcut(&input.keys);
-        println!("Performance overlay: {overlay_key:?} (off by default)");
+        println!("{} {overlay_key:?} (off by default)",terminal::stdout().paint(TermStyle::Muted,"Performance overlay:"));
         let display=performance::DisplayInfo::query(g);
         let overlay_stats=metrics::OverlayStats::default();
         let text_input_active=false;
@@ -215,7 +219,7 @@ impl Session {
         // image decoding before audio initialization; neither decoder touches CPAL.
         let background=if production&&!preview_results {
             let path=entry.map(|(c,_,_)|c.simfile.as_path()).or(request.chart_path());
-            let plan=if options.background_brightness>0.0 {path.and_then(|p|match Simfile::open(p).and_then(|s|s.background_plan()) {Ok(plan)=>Some(plan),Err(e)=>{eprintln!("Quatrill background: {e}");None}}).unwrap_or_default()}else{Default::default()};
+            let plan=if options.background_brightness>0.0 {path.and_then(|p|match Simfile::open(p).and_then(|s|s.background_plan()) {Ok(plan)=>Some(plan),Err(e)=>{eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Warning,"Quatrill background:"));None}}).unwrap_or_default()}else{Default::default()};
             Some(background::Background::new(plan,options.background_brightness,options.background_video))
         }else{None};
         let audio = if request.audio_enabled()&&!preview_results {
@@ -223,7 +227,7 @@ impl Session {
             if let Some(j)=game.as_mut(){if let Some(d)=source.duration(){j.end=j.end.max(d);}}
             let a = if let Some(j)=game.as_ref() {Audio::open_range(source,request.buffer,audio_rate,ticks_ns,request.capture.output.as_deref(),j.start,Some(j.end))?}
                 else {Audio::open(source,request.buffer,audio_rate,ticks_ns,request.capture.output.as_deref())?};
-            println!("Audio: {} | duration={:?}", a.description, a.duration);
+            println!("{} {} | duration={:?}",terminal::stdout().paint(TermStyle::Heading,"Audio:"), a.description, a.duration);
             let volume=if options.hit_sound.enabled()&&(loaded.is_none()||feedback_mode.audio()){options.hit_volume}else{0.0};
             a.send(Command::HitVolume(volume));
             a.send(Command::MusicVolume(options.music_volume));
@@ -392,7 +396,7 @@ impl Session {
         if let Some(bg)=self.background.as_mut(){
             // Raw audio source time (not chart offset or wall time); epoch resets video on retry.
             let clock=self.audio.as_ref().and_then(|a|a.song_at(ticks_ns()));
-            if let Err(e)=bg.draw(&mut g.painter.canvas,clock,pw,ph){eprintln!("Quatrill background disabled: {e}");bg.disable();}
+            if let Err(e)=bg.draw(&mut g.painter.canvas,clock,pw,ph){eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Warning,"Quatrill background disabled:"));bg.disable();}
         }
         // Sample the already-polled audio clock immediately before drawing notes.
         // No additional audio poll, engine update, offset change or extrapolation.
@@ -631,7 +635,7 @@ impl Session {
             let display=performance::DisplayInfo::query(g);
             std::fs::write(dir.join("environment.txt"),format!("actual_vsync={:?}\ndisplay_refresh_hz={:?}\nframe_pacer=absolute_deadline\nwork_ms_scope=full_loop_before_present\nnote_render_ms_scope=cpu_wall_time_render_draw_only\nvideo_driver={driver}\nrenderer={renderer}\nrequested_vsync={}\nvsync_status={vsync_status}\nfps_cap={}\nanimate={}\nwindow_session={}\n",display.vsync,display.refresh_hz,settings.vsync,settings.fps_limit,settings.animate,std::env::var("XDG_SESSION_TYPE").unwrap_or_default())).map_err(|e|e.to_string())?;
             std::fs::write(dir.join("feedback-settings.txt"),format!("mode={feedback_mode:?}\nrate={audio_rate}\nchart_index={}\noffset_ms={}\nautoplay={}\nvisual_intensity={}\nhit_volume={}\nhit_sound={:?}\nscroll_speed={}\nxmod={}\nx_multiplier={}\nfield_width={}\nreverse={}\nstyle={:?}\nhud_animation={}\ndynamic_feedback={}\nbackground_video={}\nbackground_brightness={}\n",policy.chart,policy.offset_ms,policy.autoplay,settings.intensity,hit_volume,options.hit_sound,settings.speed,settings.xmod,settings.x_multiplier,settings.width,settings.reverse,settings.style,options.hud_animation,feedback_mode.dynamic(),options.background_video,options.background_brightness)).map_err(|e|e.to_string())?;
-            println!("Capture: {} ({} frames, {} lane events)",dir.display(),metrics.captured.len(),metrics.input_events.len());
+            println!("{} {} ({} frames, {} lane events)",terminal::stdout().paint(TermStyle::Success,"Capture:"),dir.display(),metrics.captured.len(),metrics.input_events.len());
         }
         result.map(|_|input.exit.unwrap_or(SessionExit::Quit))
     }

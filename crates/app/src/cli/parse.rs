@@ -1,4 +1,5 @@
 use super::{AnalyticsCommand, Backfill, Command, Summary, Topic};
+use crate::terminal::ColorMode;
 use crate::{session::request::{PlayMode, Presentation, SessionRequest, SessionSource}, ui::runtime::{LaunchRequest, LibraryRequest}};
 use std::{collections::{HashSet, VecDeque}, ffi::OsString, path::PathBuf, str::FromStr};
 
@@ -151,5 +152,17 @@ pub(crate) fn parse(args:impl IntoIterator<Item=OsString>)->Result<Command,Strin
         Some("analytics")=>{c.args.pop_front();analytics(&mut c)},
         Some("dev")=>{c.args.pop_front();dev(&mut c)},
         _=>library(&mut c),
+    }
+}
+
+// Consume only a leading global option, never scan command arguments or paths.
+pub(crate) fn color_mode(args: &mut std::iter::Peekable<impl Iterator<Item=OsString>>) -> Result<ColorMode,String> {
+    if args.peek().and_then(|a| a.to_str()) != Some("--color") { return Ok(ColorMode::Auto); }
+    args.next();
+    match args.next().as_deref().and_then(|a| a.to_str()) {
+        Some("auto") => Ok(ColorMode::Auto),
+        Some("always") => Ok(ColorMode::Always),
+        Some("never") => Ok(ColorMode::Never),
+        _ => Err("--color requires auto, always or never".into()),
     }
 }

@@ -7,7 +7,7 @@ mod tests;
 
 use crate::ui::runtime::LaunchRequest;
 use std::path::PathBuf;
-pub(crate) use parse::parse;
+pub(crate) use parse::{parse, color_mode};
 pub(crate) use dispatch::run;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

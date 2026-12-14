@@ -1,6 +1,7 @@
 //! R06-R1-D: one top-level driver for all interactive activities.
 //! Each activity still controls the order of its own input, clock and draw
 //! operations. The runtime owns the event queue, present and frame pacer.
+use crate::terminal::{self, Style as TermStyle};
 use super::{activity::{Activity, ActivityStack, Kind}, library::{BrowseFrame, BrowseStep, Launch, BrowseState}, qds::toast::Toasts};
 use crate::{ pacing::Pacer, replay, scores, session::{Session, SessionExit, Step, request::{Presentation, SessionRequest, PlayMode}}, ui_canvas::EguiCanvas};
 use egui_sdl3::sdl3::{self, event::{Event, WindowEvent}};
@@ -188,7 +189,7 @@ pub(crate) fn run(request: LaunchRequest, g: &mut EguiCanvas, events: &mut sdl3:
                         SessionProgress::Active => {},
                         SessionProgress::Ended(result) => {
                             if should_quit_browse(driver.closing(), &result) {
-                                if let Err(e) = result { eprintln!("Session shutdown: {e}"); }
+                                if let Err(e) = result { eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Error,"Session shutdown:")); }
                                 break Ok(());
                             }
                             match result {

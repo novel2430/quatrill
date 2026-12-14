@@ -1,4 +1,5 @@
 //! R06: native SDL background pass, clock-driven frame selection, fail-soft media.
+use crate::terminal::{self, Style as TermStyle};
 use std::{path::PathBuf,sync::mpsc::TryRecvError,thread::JoinHandle,time::{Duration,Instant}};
 use egui_sdl3::sdl3::{pixels::{Color,PixelFormat},rect::Rect,render::{BlendMode,Canvas,FRect,ScaleMode},video::Window};
 use quatrill_content::background::Plan;
@@ -19,7 +20,7 @@ impl Slot {
         Self{decoder:Some(Decoder::start(path,movie,repeat)),texture:None,pending:None,pts:None,finished:false,failed:false,last_progress:Instant::now()}
     }
     fn fail(&mut self,error:&str,stats:&mut Stats,retired:&mut Vec<JoinHandle<()>>){
-        eprintln!("Quatrill background fallback: {error}");stats.failures+=1;
+        eprintln!("{} {error}",terminal::stderr().paint(TermStyle::Warning,"Quatrill background fallback:"));stats.failures+=1;
         self.failed=true;self.retire(retired);
     }
     fn retire_decoder(&mut self,retired:&mut Vec<JoinHandle<()>>){if let Some(decoder)=self.decoder.take(){if let Some(handle)=decoder.retire(){retired.push(handle);}}}
@@ -78,11 +79,11 @@ pub struct Background {
 impl Background {
     pub fn new(plan:Plan,brightness:f32,video_enabled:bool)->Self{
         let base=if brightness>0.0{plan.image.clone().map(|p|Slot::new(p,false,false))}else{None};
-        eprintln!("Quatrill background: image={} cues={} video={} brightness={:.2}",plan.image.is_some(),plan.cues.len(),video_enabled,brightness);
+        eprintln!("{} image={} cues={} video={} brightness={:.2}",terminal::stderr().paint(TermStyle::Heading,"Quatrill background:"),plan.image.is_some(),plan.cues.len(),video_enabled,brightness);
         Self{plan,brightness,video_enabled,base,still:None,movie:None,stats:Stats::default(),retired:Vec::new()}
     }
     fn reap(&mut self){
-        let mut i=0;while i<self.retired.len(){if self.retired[i].is_finished(){let h=self.retired.swap_remove(i);if h.join().is_err(){eprintln!("Background supervisor panicked");}}else{i+=1;}}
+        let mut i=0;while i<self.retired.len(){if self.retired[i].is_finished(){let h=self.retired.swap_remove(i);if h.join().is_err(){eprintln!("{}",terminal::stderr().paint(TermStyle::Error,"Background supervisor panicked"));}}else{i+=1;}}
     }
     fn retire_slots(&mut self){
         if let Some(mut s)=self.base.take(){s.retire(&mut self.retired);}
@@ -142,7 +143,7 @@ impl Drop for Background {
         // First cancel every producer and disconnect all queues. Only then wait.
         // Background is dropped at a session boundary, not on a video cue.
         self.retire_slots();
-        for handle in self.retired.drain(..){if handle.join().is_err(){eprintln!("Background supervisor panicked");}}
+        for handle in self.retired.drain(..){if handle.join().is_err(){eprintln!("{}",terminal::stderr().paint(TermStyle::Error,"Background supervisor panicked"));}}
     }
 }
 #[cfg(test)]

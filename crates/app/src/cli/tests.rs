@@ -67,3 +67,23 @@ fn direct(args:&[&str])->SessionRequest{
     request.mode=PlayMode::Replay(replay::Record{id:1,rate:0.8,offset_ms:-14.0,engine_version:String::new(),journal:None,inputs:String::new(),clears:String::new(),judgments:String::new(),accuracy:0.0,points:0.0,combo:0,late_edges:0});
     assert_eq!(request.effective_rate(),0.8);assert_eq!(request.effective_offset(),-14.0);
 }
+
+#[test]
+fn global_color_is_consumed_only_at_the_boundary() {
+    use crate::terminal::ColorMode;
+    for (value,mode) in [("auto",ColorMode::Auto),("always",ColorMode::Always),("never",ColorMode::Never)] {
+        let mut args=["--color",value,"play","x.sm"].map(OsString::from).into_iter().peekable();
+        assert_eq!(color_mode(&mut args).unwrap(),mode);
+        assert!(matches!(parse(args).unwrap(),Command::Launch(LaunchRequest::Direct(_))));
+    }
+    for values in [&["--color"][..],&["--color","blue"]] {
+        let mut args=values.iter().map(|&s|OsString::from(s)).peekable();
+        assert!(color_mode(&mut args).is_err());
+    }
+    let mut args=["charts","--","--color"].map(OsString::from).into_iter().peekable();
+    assert_eq!(color_mode(&mut args).unwrap(),ColorMode::Auto);
+    assert!(matches!(parse(args).unwrap(),Command::Charts(p) if p==PathBuf::from("--color")));
+    let mut args=["--color","always","--color","never"].map(OsString::from).into_iter().peekable();
+    assert_eq!(color_mode(&mut args).unwrap(),ColorMode::Always);
+    assert!(parse(args).is_err());
+}

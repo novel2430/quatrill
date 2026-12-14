@@ -1,6 +1,7 @@
 //! SDL canvas bridge for egui's premultiplied RGBA output.
 //! Keep egui-sdl3's event/platform handling and frame collection; own only
 //! texture uploads and the geometry pass, whose blend mode must match egui.
+use crate::terminal::{self, Style as TermStyle};
 use std::{collections::HashMap, time::Duration};
 use egui_sdl3::{egui, sdl3, EguiRunOutput, State};
 use sdl3::{pixels::{Color, PixelFormat}, rect::Rect, render::{BlendMode, Canvas, Texture}, video::Window};
@@ -32,7 +33,7 @@ impl EguiCanvas {
         let meshes=self.ctx.tessellate(shapes,scale);
         match self.painter.paint(scale,delta,meshes) {
             Ok(())=>self.paint_error=None,
-            Err(e)=>{if self.paint_error.as_ref()!=Some(&e){eprintln!("Quatrill UI paint: {e}");}self.paint_error=Some(e);}
+            Err(e)=>{if self.paint_error.as_ref()!=Some(&e){eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Warning,"Quatrill UI paint:"));}self.paint_error=Some(e);}
         }
     }
     pub fn present(&mut self) {self.painter.canvas.present();}
@@ -70,7 +71,7 @@ impl Painter {
             }
         };
         canvas.set_blend_mode(BlendMode::Blend);
-        eprintln!("Quatrill UI: alpha={}",if supported{"premultiplied"}else if legacy{"legacy (requested)"}else{"legacy (renderer unsupported)"});
+        eprintln!("{} alpha={}",terminal::stderr().paint(TermStyle::Heading,"Quatrill UI:"),if supported{"premultiplied"}else if legacy{"legacy (requested)"}else{"legacy (renderer unsupported)"});
         Self{canvas,textures:HashMap::new(),vertices:Vec::new(),upload:Vec::new(),premultiplied:supported}
     }
     fn free(&mut self,id:egui::TextureId){drop(self.textures.remove(&id));}

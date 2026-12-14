@@ -1,4 +1,5 @@
 //! Semantic colors, square geometry, and small reusable QDS primitives.
+use crate::terminal::{self, Style as TermStyle};
 use egui_sdl3::egui::{self, Color32, Context, Stroke};
 use serde::Deserialize;
 use std::{collections::BTreeMap, path::Path};
@@ -87,9 +88,9 @@ pub fn install_fonts(ctx:&Context){
         let family=fonts.families.entry(egui::FontFamily::Proportional).or_default();
         if primary{family.insert(0,name.into());}else{family.push(name.into());}
         if !primary{fonts.families.entry(egui::FontFamily::Monospace).or_default().push(name.into());}
-        eprintln!("Quatrill font {name}: {path} (face {index})");
+        eprintln!("{} {name}: {path} (face {index})",terminal::stderr().paint(TermStyle::Muted,"Quatrill font"));
     }
-    if seen.is_empty(){eprintln!("Quatrill: using bundled fonts; install fontconfig, fonts-noto-core and fonts-noto-cjk for broader glyph coverage");}
+    if seen.is_empty(){eprintln!("{} using bundled fonts; install fontconfig, fonts-noto-core and fonts-noto-cjk for broader glyph coverage",terminal::stderr().paint(TermStyle::Warning,"Quatrill:"));}
     ctx.set_fonts(fonts);
 }
 pub fn apply(ctx:&Context,t:&Theme){

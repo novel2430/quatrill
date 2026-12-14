@@ -18,6 +18,8 @@ mod analytics;
 mod test_support;
 
 mod cli;
+mod terminal;
+use terminal::Style;
 
 use egui_sdl3::sdl3;
 use ui_canvas::EguiCanvas;
@@ -35,15 +37,22 @@ fn set_vsync(g:&mut EguiCanvas,on:bool) -> Result<(),String> {
 struct StderrLogger;
 impl log::Log for StderrLogger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool { metadata.level() <= log::Level::Warn }
-    fn log(&self, record: &log::Record<'_>) { if self.enabled(record.metadata()) { eprintln!("{} {}: {}",record.level(),record.target(),record.args()); } }
+    fn log(&self, record: &log::Record<'_>) { if self.enabled(record.metadata()) { let style=if record.level()==log::Level::Error {Style::Error}else{Style::Warning}; eprintln!("{} {}: {}",terminal::stderr().paint(style,record.level()),record.target(),record.args()); } }
     fn flush(&self) {}
 }
 static LOGGER: StderrLogger=StderrLogger;
+fn fail(code:i32, error:&str) -> ! {
+    eprintln!("{} {error}",terminal::stderr().paint(Style::Error,"quatrill:"));
+    std::process::exit(code);
+}
 fn main() {
-    let _=log::set_logger(&LOGGER); log::set_max_level(log::LevelFilter::Warn);
-    let command=match cli::parse(std::env::args_os().skip(1)) {
-        Ok(command)=>command,
-        Err(e)=>{eprintln!("quatrill: {e}");std::process::exit(2);}
+    let mut args=std::env::args_os().skip(1).peekable();
+    let mode=match cli::color_mode(&mut args) {
+        Ok(mode)=>mode,
+        Err(e)=>{terminal::init(terminal::ColorMode::Auto);fail(2,&e);}
     };
-    if let Err(e)=cli::run(command){eprintln!("quatrill: {e}");std::process::exit(1);}
+    terminal::init(mode);
+    let _=log::set_logger(&LOGGER); log::set_max_level(log::LevelFilter::Warn);
+    let command=match cli::parse(args) { Ok(command)=>command, Err(e)=>fail(2,&e) };
+    if let Err(e)=cli::run(command){fail(1,&e);}
 }

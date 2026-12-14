@@ -1,3 +1,4 @@
+use crate::terminal::{self, Style as TermStyle};
 use super::{AnalyticsCommand, Backfill, Command, Summary, help};
 use crate::{analytics, ui::runtime::{self, LaunchRequest}, ui_canvas::EguiCanvas};
 use egui_sdl3::sdl3;
@@ -6,7 +7,7 @@ use quatrill_content::Simfile;
 pub(crate) fn run(command:Command)->Result<(),String>{
     match command {
         Command::Help(topic)=>{help::print(topic);Ok(())},
-        Command::Version=>{println!("quatrill {}",env!("CARGO_PKG_VERSION"));Ok(())},
+        Command::Version=>{println!("{} {}",terminal::stdout().paint(TermStyle::Heading,"quatrill"),env!("CARGO_PKG_VERSION"));Ok(())},
         Command::Charts(path)=>{
             let f=Simfile::open(&path)?;
             for c in f.charts()?{println!("{} | {} | {} | {}",c.index,c.difficulty,c.meter,c.description);}

@@ -1,4 +1,5 @@
 //! R07: durable local attempts, separate from rebuildable library/media caches.
+use crate::terminal::{self, Style as TermStyle};
 use crate::{game::Game,ui::gameplay::Options};
 use quatrill_core::chart::CompiledChart;
 use rusqlite::{Connection,OptionalExtension,TransactionBehavior,params};
@@ -107,7 +108,7 @@ impl Store {
     pub fn open(path:&Path)->Result<Self,String>{
         if let Some(parent)=path.parent().filter(|p|!p.as_os_str().is_empty()){std::fs::create_dir_all(parent).map_err(err)?;}
         let store=Self::init(Connection::open(path).map_err(err)?)?;
-        if let Err(e)=crate::analytics::recover(&store.conn){eprintln!("Analytics recovery: {e}");}
+        if let Err(e)=crate::analytics::recover(&store.conn){eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Warning,"Analytics recovery:"));}
         Ok(store)
     }
     fn init(mut conn:Connection)->Result<Self,String>{
@@ -124,7 +125,7 @@ impl Store {
         if version<6 {tx.execute_batch(crate::analytics::timing::SCHEMA).map_err(err)?;}
         tx.commit().map_err(err)?;Ok(Self{conn})
     }
-    pub(crate) fn persist_attempt(&self,a:&crate::analytics::Attempt){if let Err(e)=crate::analytics::write(&self.conn,a,None){eprintln!("Analytics attempt save: {e}");}}
+    pub(crate) fn persist_attempt(&self,a:&crate::analytics::Attempt){if let Err(e)=crate::analytics::write(&self.conn,a,None){eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Warning,"Analytics attempt save:"));}}
     pub fn activity(&self,charts:&[quatrill_content::library::ChartEntry],from_ms:i64,to_ms:i64)->Result<crate::analytics::Activity,String>{crate::analytics::activity_query(&self.conn,charts,from_ms,to_ms)}
     pub fn profile(&self,charts:&[quatrill_content::library::ChartEntry],range:crate::analytics::profile::Range)->Result<crate::analytics::profile::Profile,String>{crate::analytics::profile::query(&self.conn,charts,range)}
     pub fn progression(&self)->Result<crate::analytics::progression::History,String>{crate::analytics::progression::query(&self.conn)}
@@ -207,7 +208,7 @@ impl Store {
         let id=tx.last_insert_rowid();
         if let Some(a)=attempt {
             // A failed analytics statement must not discard an otherwise valid score.
-            if let Err(e)=crate::analytics::write(&tx,a,Some(id)){eprintln!("Analytics score link: {e}");}
+            if let Err(e)=crate::analytics::write(&tx,a,Some(id)){eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Warning,"Analytics score link:"));}
         }
         tx.commit().map_err(err)?;
         if std::env::var_os("QUATRILL_REPLAY_DIAGNOSTICS").as_deref()==Some(std::ffi::OsStr::new("1")){

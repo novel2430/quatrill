@@ -1,5 +1,6 @@
 //! Browse activities and shared browse services. The application runtime drives
 //! one iteration at a time; LibraryActivity owns the actual root view state.
+use crate::terminal::{self, Style as TermStyle};
 use super::{qds::icons::Icon, qds::widgets as qw};
 use super::{model::{self,Filter,Preferences,SongRow,Sort},qds::theme::{self,Theme},preview::Preview,navigation::{controller::{Direction,EditKind,InputMode,NavCommand,NavFrame,NavId,Intent,FocusTransition,TargetKind,ActionOutcome,Registry},keymap::{InputRouter,Route},sdl as nav_sdl}};
 use egui_sdl3::{egui::{self,RichText,Vec2},sdl3};
@@ -131,7 +132,7 @@ impl BrowseState {
         self.activities.library.pb_key=None;self.refresh_recent();self.theme_dirty=true;self.activities.library.search_focus=false;self.activities.library.search_request=false;self.preview.stop();
     }
     pub fn error(&mut self,message:&'static str,e:String){self.toasts.session_error(message,&e);}
-    fn refresh_recent(&mut self){if let Some(db)=&self.scores{match db.recent(){Ok(ids)=>{self.prefs.recent=ids;self.activities.library.dirty=true;},Err(e)=>eprintln!("Recent scores: {e}")}}}
+    fn refresh_recent(&mut self){if let Some(db)=&self.scores{match db.recent(){Ok(ids)=>{self.prefs.recent=ids;self.activities.library.dirty=true;},Err(e)=>eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Warning,"Recent scores:"))}}}
     fn save(&mut self)->bool{match self.prefs.save(&self.pref_path){Ok(())=>true,Err(e)=>{self.toasts.error("Unable to save preferences.",&e);false}}}
     fn reload(&mut self)->Result<(),String>{let db=Library::open_reader(&self.db)?;self.roots=db.roots()?;self.charts=db.charts()?;self.activities.profile_memory().invalidate();self.rating_worker.request();self.available=self.charts.iter().filter(|c|Self::can_play(c)).map(|c|c.chart_id.clone()).collect();self.hay=model::haystacks(&self.charts);self.packs=self.charts.iter().map(|c|(c.root.clone(),c.pack.clone())).collect::<std::collections::BTreeSet<_>>().into_iter().collect();self.activities.library.selected=None;self.activities.library.correction_key=None;self.activities.library.offset_focus=false;self.activities.library.dirty=true;Ok(())}
     fn start_refresh(&mut self,manual:bool){
@@ -146,7 +147,7 @@ impl BrowseState {
         Ok(ScanEvent::RootStarted(p))=>self.status=format!("Scanning {}",p.display()),
         Ok(ScanEvent::File{done,total,..})=>self.status=format!("Scanning {done}/{total} files"),
         Ok(ScanEvent::RootFailed{path,message})=>{eprintln!("Songs root {}: {message}",path.display());if !self.refresh_partial{self.toasts.warning("Some Songs directories are unavailable.");}self.refresh_partial=true;},
-        Ok(ScanEvent::Finished(r))=>{finished=true;match r{Ok(r)=>{reload=true;eprintln!("Scan: {} files · {} compiled · {} reused · {} diagnostics",r.files_seen,r.charts_compiled,r.files_reused,r.diagnostics_new);},Err(e)=>self.toasts.error("Unable to refresh library.",&e)}break;},
+        Ok(ScanEvent::Finished(r))=>{finished=true;match r{Ok(r)=>{reload=true;eprintln!("{} {} files · {} compiled · {} reused · {} diagnostics",terminal::stderr().paint(TermStyle::Success,"Scan:"),r.files_seen,r.charts_compiled,r.files_reused,r.diagnostics_new);},Err(e)=>self.toasts.error("Unable to refresh library.",&e)}break;},
         Err(TryRecvError::Disconnected)=>{finished=true;self.toasts.error("Unable to refresh library.","Scan worker disconnected");break;},Err(TryRecvError::Empty)=>break,
     }}}if finished{self.refresh=None;self.status.clear();}if reload{self.preview.stop();match self.reload(){Ok(())=>{if self.refresh_manual&&!self.refresh_partial&&self.refresh_saved{self.toasts.success("Library refreshed.");}},Err(e)=>self.toasts.error("Unable to load refreshed library.",&e)}}}
     fn rebuild(&mut self){if !self.activities.library.dirty{return;}self.activities.library.dirty=false;let old=self.activities.library.selected;let old_id=self.prefs.selected.clone();self.activities.library.rows=model::query(&self.charts,&self.hay,&self.activities.library.filter,&self.prefs);
@@ -629,7 +630,7 @@ impl BrowseState {
             button!(self,ui,&t,ln::DETAILS,A::Play,qw::primary_button(ui,&t,Icon::Play,"Play",can_play,play_size));
             let key=(c.chart_id.clone(),crate::scores::rate_key(f64::from(self.activities.library.filter.rate)));
             if self.activities.library.pb_key.as_ref()!=Some(&key){
-                self.activities.library.pb_label=match &self.scores{Some(db)=>match db.best(&key.0,f64::from(self.activities.library.filter.rate)){Ok(Some(b))=>format!("Personal best · {} · {:.2}% · {} combo",b.grade,b.accuracy,b.combo),Ok(None)=>"Personal best —".into(),Err(e)=>{eprintln!("Personal best: {e}");"Personal best —".into()}},None=>"Personal best unavailable".into()};self.activities.library.pb_replays=self.scores.as_ref().and_then(|db|db.top_five(&key.0,f64::from(self.activities.library.filter.rate)).ok()).unwrap_or_default();self.activities.library.pb_count=self.scores.as_ref().and_then(|db|db.chart_count(&key.0).ok()).unwrap_or(0);self.activities.library.pb_key=Some(key);
+                self.activities.library.pb_label=match &self.scores{Some(db)=>match db.best(&key.0,f64::from(self.activities.library.filter.rate)){Ok(Some(b))=>format!("Personal best · {} · {:.2}% · {} combo",b.grade,b.accuracy,b.combo),Ok(None)=>"Personal best —".into(),Err(e)=>{eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Warning,"Personal best:"));"Personal best —".into()}},None=>"Personal best unavailable".into()};self.activities.library.pb_replays=self.scores.as_ref().and_then(|db|db.top_five(&key.0,f64::from(self.activities.library.filter.rate)).ok()).unwrap_or_default();self.activities.library.pb_count=self.scores.as_ref().and_then(|db|db.chart_count(&key.0).ok()).unwrap_or(0);self.activities.library.pb_key=Some(key);
             }
             ui.label(RichText::new(&self.activities.library.pb_label).size(12.0).color(t.muted));
             self.activities.library.nav_ui.start_row(ln::DETAILS);
@@ -802,13 +803,13 @@ impl BrowseState {
         if replay_id.is_some()||self.prefs.song_offsets.is_empty(){return 0.0;}
         match quatrill_content::Simfile::open(&c.simfile).and_then(|f|f.song_offset_key(c.chart_index)){
             Ok(key)=>self.prefs.song_correction(&key),
-            Err(e)=>{eprintln!("Song offset unavailable: {e}");0.0}
+            Err(e)=>{eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Warning,"Song offset unavailable:"));0.0}
         }
     }
     /// Activate browse presentation without constructing another runtime.
     pub(super) fn enter_browse(&mut self,g:&mut EguiCanvas)->BrowseFrame {
         let (ww,wh)=g.painter.canvas.window().size();
-        eprintln!("Quatrill UI: window={ww}x{wh}, renderer output={:?}",g.painter.canvas.output_size());
+        eprintln!("{} window={ww}x{wh}, renderer output={:?}",terminal::stderr().paint(TermStyle::Heading,"Quatrill UI:"),g.painter.canvas.output_size());
         self.launch=false;self.replay_id=None;self.history_launch=None;self.theme_dirty=true;
         self.rating_worker.request();
         BrowseFrame::default()
@@ -852,7 +853,7 @@ impl BrowseState {
             if boundary{break;}
         }
         if self.activities.current()==Kind::Calibration{self.activities.calibration().0.tick();}self.preview.select(if self.activities.current()!=Kind::Library{None}else{self.activities.library.selected.map(|i|&self.charts[i])},self.prefs.preview);self.preview.tick();
-        g.run(|ctx|{if !frame.dpi_logged{eprintln!("Quatrill UI: egui pixels_per_point={}",ctx.pixels_per_point());frame.dpi_logged=true;}let profile=self.activities.current()==Kind::Profile;self.activities.profile_memory().avatar_feedback(ctx,&mut self.toasts,profile);self.draw(ctx);super::navigation::preferences::help(ctx,&mut self.help,self.prefs.navigation);let profile=self.activities.current()==Kind::Profile;self.activities.profile_memory().avatar_feedback(ctx,&mut self.toasts,profile);if let Some(p)=self.activities.active_calibration(){p.feedback(&mut self.toasts);}if !self.activities.calibration_running(){let t=self.theme().clone();self.toasts.draw(ctx,&t);}});
+        g.run(|ctx|{if !frame.dpi_logged{eprintln!("{} egui pixels_per_point={}",terminal::stderr().paint(TermStyle::Heading,"Quatrill UI:"),ctx.pixels_per_point());frame.dpi_logged=true;}let profile=self.activities.current()==Kind::Profile;self.activities.profile_memory().avatar_feedback(ctx,&mut self.toasts,profile);self.draw(ctx);super::navigation::preferences::help(ctx,&mut self.help,self.prefs.navigation);let profile=self.activities.current()==Kind::Profile;self.activities.profile_memory().avatar_feedback(ctx,&mut self.toasts,profile);if let Some(p)=self.activities.active_calibration(){p.feedback(&mut self.toasts);}if !self.activities.calibration_running(){let t=self.theme().clone();self.toasts.draw(ctx,&t);}});
         let want_text=driver.focused()&&match self.activities.current(){Kind::Library=>self.activities.library.search_focus||self.activities.library.offset_focus,Kind::Scores=>self.activities.active_scores().is_some_and(|p|p.search_focus),Kind::Settings=>self.activities.settings().0.wants_text(),Kind::ChartHistory|Kind::RecordedResults|Kind::Calibration|Kind::Profile=>false,Kind::Gameplay=>unreachable!("browse step during session")};if frame.text!=want_text{unsafe{if want_text{sdl3::sys::keyboard::SDL_StartTextInput(g.painter.canvas.window().raw());}else{sdl3::sys::keyboard::SDL_StopTextInput(g.painter.canvas.window().raw());}}frame.text=want_text;}
         // The visual test shares the gameplay frame pacing, not the idle
         // Library's 30 Hz polling. Restore Library VSync on every exit.
@@ -867,7 +868,7 @@ impl BrowseState {
                     let _=crate::set_vsync(g,vsync_override.unwrap_or(true));
                     frame.visual_paced=false;
                 },
-                Err(e)=>{eprintln!("Restore Library VSync: {e}");frame.visual_paced=false;},
+                Err(e)=>{eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Warning,"Restore Library VSync:"));frame.visual_paced=false;},
             }
         }
         if frame.visual_paced {

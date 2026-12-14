@@ -9,6 +9,29 @@ and value tokens; paths with spaces must be quoted. The parser preserves OS
 path bytes; downstream simfile/library/media support for a particular path is
 not guaranteed by the parser. Use `./` for paths beginning with option tokens.
 
+## Terminal colors
+
+The global option `--color auto|always|never` must precede the command and
+other options. The default is `auto`: color is selected independently for
+stdout and stderr when the stream is a capable terminal, `TERM` is not `dumb`,
+and `NO_COLOR` is absent or empty. Explicit `always`/`never` override the
+environment; `always` deliberately emits ANSI even when redirected. Windows
+auto mode requires an already VT-enabled console; no console state is changed.
+
+```sh
+quatrill --help
+quatrill --color never play song.sm
+NO_COLOR=1 quatrill dev lab
+quatrill --color always dev capture gameplay --help
+```
+
+Colors use the terminal's standard ANSI palette, not a fixed RGB theme.
+Help, version, app diagnostic labels and errors are styled; no charts or
+cursor-control UI. `charts` and Analytics stdout, all capture data files,
+and debug/benchmark records remain plain even with `--color always`.
+Underlying media-library diagnostics are unchanged. This is transient process
+presentation, not a saved game setting.
+
 ## Player commands
 
 | Command | Purpose |

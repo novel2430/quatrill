@@ -1,4 +1,5 @@
 //! Profile analytics are read-only. Avatar changes are local player preferences.
+use crate::terminal::{self, Style as TermStyle};
 mod skills;
 mod patterns;
 mod timing;
@@ -58,7 +59,7 @@ impl Memory{
     pub(super) fn invalidate(&mut self){self.stale=[true;5];}
     pub(super) fn invalidate_ratings(&mut self){self.stale[1..].fill(true);}
     pub(super) fn avatar_feedback(&mut self,ctx:&egui::Context,toasts:&mut Toasts,visible:bool){
-        if self.avatar.loaded()||(visible&&self.tab==Tab::Overview){self.avatar.poll(ctx);}if let Some(message)=self.avatar.take_success(){toasts.success(message);}if let Some((e,interactive))=self.avatar.take_error(){if interactive{toasts.error("Avatar operation failed.",&e);}else{eprintln!("Profile avatar: {e}");}}
+        if self.avatar.loaded()||(visible&&self.tab==Tab::Overview){self.avatar.poll(ctx);}if let Some(message)=self.avatar.take_success(){toasts.success(message);}if let Some((e,interactive))=self.avatar.take_error(){if interactive{toasts.error("Avatar operation failed.",&e);}else{eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Warning,"Profile avatar:"));}}
     }
     pub(super) fn leave(&mut self){self.avatar.close_picker();}
 }

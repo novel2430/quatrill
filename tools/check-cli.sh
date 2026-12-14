@@ -64,4 +64,77 @@ run timing 0 analytics summary timing
 run combined 0 analytics backfill all
 printf 'stage\tstatus\tnewly_analyzed\npatterns\tok\t0\ntiming\tok\t0\n' > "$out/combined.expected"
 cmp "$out/combined.expected" "$out/combined.stdout"
-printf 'PASS: headless CLI dispatch, error codes and isolated analytics\n'
+# Compare presentation with and without SGR, and protect machine-readable stdout.
+run color-help 0 --color always --help
+run plain-help 0 --color never --help
+run color-version 0 --color always --version
+run color-error 2 --color always --fps 1001
+run bad-color 2 --color blue
+run missing-color 2 --color
+run duplicate-color 2 --color always --color never
+run color-charts 0 --color always charts "$out/test chart.sm"
+run color-combined 0 --color always analytics backfill all
+run color-patterns 0 --color always analytics summary patterns
+run color-timing 0 --color always analytics summary timing
+python3 - "$bin" "$out" <<'PYTEST'
+import errno, os, pathlib, pty, re, subprocess, sys
+binary, root = sys.argv[1], pathlib.Path(sys.argv[2])
+esc = b"\x1b["
+sgr = re.compile(rb"\x1b\[[0-9;]+m")
+def read(case, stream="stdout"):
+    return (root / f"{case}.{stream}").read_bytes()
+for colored, plain, stream in [("color-help", "help", "stdout"), ("color-version", "version", "stdout"), ("color-error", "invalid-fps", "stderr")]:
+    assert esc in read(colored, stream), colored
+    assert esc not in read(plain, stream), plain
+    assert sgr.sub(b"", read(colored, stream)) == read(plain, stream), colored
+assert read("plain-help") == read("help")
+# A grouped flag must be styled too, not merely some part of the help.
+assert b"\x1b[33m--vsync | --no-vsync\x1b[0m" in read("color-help")
+for name in ("charts", "combined", "patterns", "timing"):
+    assert esc not in read("color-" + name), name
+    assert read("color-" + name) == read(name), name
+
+# Real PTY for the selected stream, pipe for the other; no SDL or audio needed.
+def terminal(args, stream="stdout", no_color=None, term="xterm-256color", code=0):
+    env = dict(os.environ, TERM=term)
+    env.pop("NO_COLOR", None)
+    if no_color is not None:
+        env["NO_COLOR"] = no_color
+    master, slave = pty.openpty()
+    try:
+        try:
+            result = subprocess.run([binary, *args], stdout=slave if stream == "stdout" else subprocess.PIPE,
+                                    stderr=slave if stream == "stderr" else subprocess.PIPE,
+                                    env=env, timeout=10)
+        finally:
+            os.close(slave)
+        output = bytearray()
+        while True:
+            try:
+                chunk = os.read(master, 4096)
+            except OSError as e:
+                if e.errno == errno.EIO:
+                    break
+                raise
+            if not chunk:
+                break
+            output.extend(chunk)
+        assert result.returncode == code, (args, result.returncode)
+        return bytes(output), result
+    finally:
+        os.close(master)
+assert esc in terminal(["--help"])[0]
+assert esc in terminal(["--help"], no_color="")[0]
+assert esc not in terminal(["--help"], no_color="1")[0]
+assert esc not in terminal(["--help"], term="dumb")[0]
+assert esc not in terminal(["--color", "never", "--help"])[0]
+assert esc in terminal(["--color", "always", "--help"], no_color="1", term="dumb")[0]
+assert esc in terminal(["--fps", "1001"], "stderr", code=2)[0]
+# stdout is a TTY but stderr is a pipe: the error must remain plain.
+_, result = terminal(["--fps", "1001"], code=2)
+assert esc not in result.stderr
+# stderr is a TTY but stdout is a pipe: help must remain plain.
+_, result = terminal(["--help"], "stderr")
+assert esc not in result.stdout
+PYTEST
+printf 'PASS: headless CLI dispatch, error codes, isolated analytics and terminal colors\n'

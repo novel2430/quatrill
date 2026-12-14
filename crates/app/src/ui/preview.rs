@@ -1,4 +1,5 @@
 //! A single in-flight preview worker. Selection changes cancel stale work; no decoding in a UI frame.
+use crate::terminal::{self, Style as TermStyle};
 use quatrill_content::library::ChartEntry;
 use super::media_cache::{self as cache,ByteLru,CacheKey,Discovery,ART_BUDGET,PCM_BUDGET};
 use sha2::{Digest,Sha256};
@@ -225,14 +226,14 @@ impl ResultArt {
         // History/recorded results start it on the first visible frame.
         if self.job.is_none(){if let Some((req,db))=self.request.clone(){
             match Job::spawn(&self.reaper,"quatrill-result-art",move|stop|cached_artwork(&req,&db,&[],stop)){
-                Ok(job)=>self.job=Some(job),Err(e)=>{self.request=None;eprintln!("Result artwork worker: {e}");},
+                Ok(job)=>self.job=Some(job),Err(e)=>{self.request=None;eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Warning,"Result artwork worker:"));},
             }
         }}
         let Some(result)=self.job.as_mut().and_then(Job::poll) else{if self.loading(){ctx.request_repaint_after(Duration::from_millis(33));}return;};
         self.job=None;self.request=None;
         match result.and_then(|v|v){
             Ok(Some(ArtFrame::Fresh(_,art)))=>self.texture=Some(ctx.load_texture("result-art",egui::ColorImage::from_rgba_unmultiplied(art.size,&art.rgba),egui::TextureOptions::LINEAR)),
-            Err(e)=>eprintln!("Result artwork: {e}"),_=>{},
+            Err(e)=>eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Warning,"Result artwork:")),_=>{},
         }
     }
     pub fn loading(&self)->bool{self.request.is_some()||self.job.is_some()}
@@ -269,23 +270,23 @@ impl Preview {
         // Even a failed/panicking retired worker belongs to its old request.
         // It must not mark a new selection settled or clear its loading state.
         if self.generation!=generation{return;}
-        let d=match result{Ok(d)=>d,Err(e)=>{eprintln!("Preview worker: {e}");self.status.clear();self.settled=self.desired.clone();return;}};
+        let d=match result{Ok(d)=>d,Err(e)=>{eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Warning,"Preview worker:"));self.status.clear();self.settled=self.desired.clone();return;}};
         self.settled=self.desired.clone();self.status.clear();
-        match d.art{Ok(v)=>self.pending_art=v,Err(e)=>eprintln!("Preview artwork: {e}")};
-        match d.audio{Ok(Some(s))=>match Audio::open(s.looped(),Some(256),1.0,crate::ticks_ns,None){Ok(a)=>{a.send(Command::MusicVolume(0.55));self.audio=Some(a);},Err(e)=>{eprintln!("Preview audio: {e}");self.status.clear();}},Ok(None)=>{},Err(e)=>{eprintln!("Preview audio: {e}");self.status.clear();}}
+        match d.art{Ok(v)=>self.pending_art=v,Err(e)=>eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Warning,"Preview artwork:"))};
+        match d.audio{Ok(Some(s))=>match Audio::open(s.looped(),Some(256),1.0,crate::ticks_ns,None){Ok(a)=>{a.send(Command::MusicVolume(0.55));self.audio=Some(a);},Err(e)=>{eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Warning,"Preview audio:"));self.status.clear();}},Ok(None)=>{},Err(e)=>{eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Warning,"Preview audio:"));self.status.clear();}}
     }
     pub fn tick(&mut self){
         if let Some((generation,result))=self.job.as_mut().and_then(|(generation,job)|job.poll().map(|result|(*generation,result))){
             self.job=None;
             self.accept(generation,result);
         }
-        if let Some(a)=self.audio.as_mut(){match a.poll(crate::ticks_ns()){Ok(s)=>{if s.stream_errors>0{self.audio=None;eprintln!("Preview audio stream error");self.status.clear();}},Err(e)=>{self.audio=None;eprintln!("Preview audio: {e}");self.status.clear();}}}
+        if let Some(a)=self.audio.as_mut(){match a.poll(crate::ticks_ns()){Ok(s)=>{if s.stream_errors>0{self.audio=None;eprintln!("Preview audio stream error");self.status.clear();}},Err(e)=>{self.audio=None;eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Warning,"Preview audio:"));self.status.clear();}}}
         if self.job.is_none() && self.desired!=self.settled && self.changed.elapsed()>=Duration::from_millis(220){if let Some(key)=self.desired.clone(){
             self.status="Loading preview".into();
             let generation=self.generation;let textures=self.textures.keys();let pcm=Arc::clone(&self.pcm);let db_path=self.db_path.clone();
             match Job::spawn(&self.reaper,"quatrill-preview",move|stop|{
                 let audio=cached_audio(&key,&pcm,stop);let art=cached_artwork(&key.art,&db_path,&textures,stop);Decoded{audio,art}
-            }){Ok(job)=>self.job=Some((generation,job)),Err(e)=>{self.settled=self.desired.clone();eprintln!("Preview worker: {e}");self.status.clear();}}
+            }){Ok(job)=>self.job=Some((generation,job)),Err(e)=>{self.settled=self.desired.clone();eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Warning,"Preview worker:"));self.status.clear();}}
 
         }}
     }
