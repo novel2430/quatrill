@@ -1,3 +1,4 @@
+use crate::test_support::TempDir;
 use super::*;
 use crate::analytics::{patterns::{Stats,METRICS_VERSION,SCHEMA},profile::Range};
 use quatrill_core::patterns::Pattern;
@@ -88,9 +89,8 @@ fn insert(c:&Connection,id:i64,day:i64,engine:&str,raw:&str,e:&Expected){
     }
 }
 #[test]fn timing_worker_reuses_geometry_and_caches_independently(){
-    use std::{fs,time::{SystemTime,UNIX_EPOCH}};
-    let dir=std::env::temp_dir().join(format!("quatrill-timing-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
-    fs::create_dir(&dir).unwrap();let path=dir.join("scores.db");let library=dir.join("absent.db");
+    let dir=TempDir::new("timing");
+    let path=dir.path().join("scores.db");let library=dir.path().join("absent.db");
     let c=db();c.execute_batch(timing::SCHEMA).unwrap();
     let chart=jack();let g=Geometry::build(&chart).unwrap();let(raw,e)=played(&chart,1.0);
     for(id,day,engine)in [(1,0,ENGINE_VERSION),(2,-100,ENGINE_VERSION),(3,0,ENGINE_VERSION),(4,0,"old")]{insert(&c,id,day,engine,if id==3{"bad header"}else{&raw},&e);}
@@ -103,17 +103,15 @@ fn insert(c:&Connection,id:i64,day:i64,engine:&str,raw:&str,e:&Expected){
     assert_eq!((week.eligible,week.analyzed,week.rejected,week.pending),(2,1,1,0));assert_eq!((all.eligible,all.analyzed,all.rejected,all.pending),(3,2,1,0));assert_eq!(all.stats.total.moments.heads.notes(),12);
     assert_eq!(c.query_row("SELECT COUNT(*) FROM score_patterns",[],|r|r.get::<_,i64>(0)).unwrap(),0);
     c.execute("UPDATE score_timing SET timing_version=0 WHERE score_id=1",[]).unwrap();assert_eq!(pending(&c,Stage::Timing).unwrap().len(),1);drop(c);
-    assert_eq!(calculate(&path,&library,&stop,Selection::Timing).timing.unwrap(),1);fs::remove_dir_all(dir).unwrap();
+    assert_eq!(calculate(&path,&library,&stop,Selection::Timing).timing.unwrap(),1);
 }
 
 // Use a real on-disk DB to exercise the production background entrypoint.
-struct Fixture{dir:std::path::PathBuf,path:std::path::PathBuf,library:std::path::PathBuf}
+struct Fixture{_dir:TempDir,path:std::path::PathBuf,library:std::path::PathBuf}
 impl Fixture{
     fn new()->Self{
-        use std::{fs,time::{SystemTime,UNIX_EPOCH}};
-        let dir=std::env::temp_dir().join(format!("quatrill-attempt-{}-{}",std::process::id(),SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()));
-        fs::create_dir(&dir).unwrap();
-        let out=Self{path:dir.join("scores.db"),library:dir.join("absent.db"),dir};
+        let dir=TempDir::new("attempt");
+        let out=Self{path:dir.path().join("scores.db"),library:dir.path().join("absent.db"),_dir:dir};
         let c=db();c.execute_batch(timing::SCHEMA).unwrap();
         let chart=jack();let g=Geometry::build(&chart).unwrap();let(raw,e)=played(&chart,1.0);
         for id in 1..=5{insert(&c,id,0,if id==5{"old"}else{ENGINE_VERSION},if id==3{"bad header"}else{&raw},&e);}
@@ -125,7 +123,6 @@ impl Fixture{
     fn open(&self)->Connection{Connection::open(&self.path).unwrap()}
     fn calculate(&self,s:Selection)->AnalysisResults{calculate(&self.path,&self.library,&AtomicBool::new(false),s)}
 }
-impl Drop for Fixture{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.dir);}}
 fn payloads(c:&Connection,stage:Stage)->Vec<(i64,Option<String>,Option<String>)>{
     let mut q=c.prepare(&format!("SELECT score_id,payload,rejection FROM {} ORDER BY score_id",stage.table())).unwrap();
     let rows=q.query_map([],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).unwrap();

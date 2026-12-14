@@ -83,6 +83,7 @@ impl Discovery{
 #[cfg(test)]
 mod tests{
     use super::*;
+    use crate::test_support::TempDir;
     #[test]fn lru_hits_replace_and_evict_by_bytes(){
         let mut c=ByteLru::new(10);let a=[1;32];let b=[2;32];let d=[3;32];
         c.insert(a,1,4);c.insert(b,2,4);assert_eq!(c.get(&a),Some(1));
@@ -91,14 +92,13 @@ mod tests{
         c.insert(a,5,11);assert_eq!(c.get(&a),None);assert_eq!(c.bytes(),5);
     }
     #[test]fn discovery_survives_reopen_and_rejects_changed_fingerprint(){
-        let dir=std::env::temp_dir().join(format!("quatrill-media-db-{}",std::process::id()));
-        fs::create_dir_all(&dir).unwrap();let p=dir.join("media.db");let _=fs::remove_file(&p);
+        let dir=TempDir::new("media-db");
+        let p=dir.path().join("media.db");
         {let d=Discovery::open(&p).unwrap();d.put(&[1;32],&[2;32],Path::new("banner.png"),[256,80]).unwrap();}
         {let d=Discovery::open(&p).unwrap();assert_eq!(d.get(&[1;32],&[2;32]).unwrap(),Some((PathBuf::from("banner.png"),[256,80])));assert_eq!(d.get(&[1;32],&[3;32]).unwrap(),None);}
-        let _=fs::remove_dir_all(dir);
     }
     #[test]fn pcm_range_and_file_revision_are_part_of_key(){
-        let p=std::env::temp_dir().join(format!("quatrill-pcm-key-{}",std::process::id()));fs::write(&p,b"a").unwrap();
+        let dir=TempDir::new("pcm-key");let p=dir.path().join("source");fs::write(&p,b"a").unwrap();
         let k=pcm_key(&p,0.0,12.0).unwrap();assert_eq!(pcm_key(&p,0.0,12.0),Some(k));assert_ne!(pcm_key(&p,1.0,12.0),Some(k));assert_ne!(pcm_key(&p,0.0,10.0),Some(k));
         fs::write(&p,b"changed").unwrap();assert_ne!(pcm_key(&p,0.0,12.0),Some(k));fs::remove_file(&p).unwrap();assert_eq!(pcm_key(&p,0.0,12.0),None);
     }

@@ -14,7 +14,7 @@ simfile=$(realpath -- "$1"); chart=$2; rate=$3; out=$(realpath -m -- "$4"); kind
 mkdir -p -- "$out"
 cd "$repo"
 # Build once, so every mode runs the identical binary.
-cargo build --release -p quatrill-app
+cargo build --release --locked -p quatrill-app
 args=(--simfile "$simfile" --chart "$chart" --rate "$rate" --buffer 128 --exit-on-complete)
 if [[ "$kind" == auto ]]; then args+=(--autoplay); fi
 printf 'simfile=%s\nchart=%s\nrate=%s\nkind=%s\n' "$simfile" "$chart" "$rate" "$kind" > "$out/session.txt"

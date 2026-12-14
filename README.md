@@ -4,7 +4,7 @@
 
 A lightweight, low-latency 4K rhythm game written in Rust, focused on precise timing, responsive hit feedback, and keyboard-first interaction. Linux first; reads Etterna-compatible SM/SSC charts.
 
-**Status:** Phase 3 R06-R2 component and system consolidation (final local verification pending). R05 features are implemented, including cross-pack search, NoteSkins, local scores, Replay, calibration and player analytics. The application uses one runtime and owning Activity Stack, shared QDS and charts, one SDL NoteField renderer, and a shared attempt-analysis pipeline. See [R06-R1 architecture notes](reports/P3/R06/round1-f.md) and [R06-R2 consolidation notes](reports/P3/R06/round2-d.md). Release/performance validation and full Etterna parity remain pending. Reference repositories are not build dependencies.
+**Status:** Phase 3 R06-R2.5-A test consolidation (local verification pending). R1/R2 automated checks and short captures passed locally. R05 features are implemented, including cross-pack search, NoteSkins, local scores, Replay, calibration and player analytics. The application uses one runtime and owning Activity Stack, shared QDS and charts, one SDL NoteField renderer, and a shared attempt-analysis pipeline. See [R06-R1 architecture notes](reports/P3/R06/round1-f.md) and [R06-R2 consolidation notes](reports/P3/R06/round2-d.md). Release/performance validation and full Etterna parity remain pending. Reference repositories are not build dependencies.
 
 Quick start (after setup):
 
@@ -15,14 +15,22 @@ cargo run --release -p quatrill-app -- --simfile /path/to/chart.sm --chart 0 --b
 Executable: `target/release/quatrill`. Headless diagnostic: `target/release/chartcheck`.
 Default XDG paths: `~/.config/quatrill/`, `~/.local/share/quatrill/`, `~/.cache/quatrill/` (preferences, scores and library cache).
 
-## P2-R01 — Local library (headless)
-
-This delivery adds rusqlite (bundled SQLite) and sha2. **The previous Cargo.lock is
-intentionally unchanged because the delivery environment has no Rust toolchain.**
-First resolve the new dependencies locally, then use `--locked` again:
+## Verification and maintenance
 
 ```bash
-cargo check -p quatrill-content --all-targets
+./tools/check.sh                       # tests + release build + CLI help
+./tools/check-media.sh                 # optional FFmpeg fixtures
+./tools/smoke.sh                       # optional short graphical/audio capture
+```
+
+See [Testing and benchmark tools](docs/Testing.md) and [R2.5-A report](reports/P3/R06/round2.5-a.md) for targeted tests, real-library checks, reference oracles, and the mapping from historical phase scripts. Performance capture is not a substitute for correctness or manual UI acceptance. The remaining phase-numbered sections and reports record historical development context.
+
+## P2-R01 — Local library (headless)
+
+The library uses rusqlite (bundled SQLite) and sha2. Use the committed lockfile:
+
+```bash
+cargo check -p quatrill-content --all-targets --locked
 cargo test -p quatrill-content --locked
 cargo build --release -p quatrill-content --bin librarycheck --locked
 SONGS="$HOME/.local/share/etterna/Songs"
@@ -38,10 +46,10 @@ The default cache is `$XDG_CACHE_HOME/quatrill/library.db` or
 `~/.cache/quatrill/library.db`. Source songs are never written by the scanner.
 
 ```bash
-bash tools/phase2-r01-check.sh "$SONGS"
+bash tools/check-library.sh "$SONGS"
 ```
 
-Results land in `benchmark-output/p2-r01/`. See `reports/P2/R01/report.md` for
+Results land in `benchmark-output/library-check-*/`. See `reports/P2/R01/report.md` for
 implementation decisions and acceptance limits. UI direction is recorded in
 `docs/UI_Design_v0.1.md`; the Phase 01 gameplay and CLI remain available.
 
@@ -153,7 +161,7 @@ cargo run --release -p quatrill-app -- --simfile "$SM_FILE" --chart 0 --buffer 1
 cargo run --release -p quatrill-app -- --simfile "$SM_FILE" --chart 0 --autoplay --xmod 2.0
 cargo run --release -p quatrill-app -- --simfile "$SM_FILE" --chart 0 --offset-ms 20
 cargo run --release -p quatrill-content --bin chartcheck -- auto "$SM_FILE" 0 1.0
-bash tools/phase1-check.sh "$HOME/.local/share/etterna/Songs" 500
+bash tools/check-charts.sh "$HOME/.local/share/etterna/Songs" 500
 ```
 
 F3 pauses/resumes; F2 retries. C-Mod remains default; X-Mod uses beat-based RSSP
@@ -184,7 +192,8 @@ and reload themes. For Japanese/Chinese glyph fallback on Debian, optionally ins
 original simfiles and the cache. See `reports/P2/R02/report.md` for limitations and acceptance.
 
 ```sh
-bash tools/phase2-r02-check.sh "$HOME/Games/etterna/Songs"
+bash tools/check.sh
+bash tools/check-media.sh
 ```
 
 ## P2-R03 — Gameplay Presentation & Control
@@ -214,7 +223,7 @@ Settings → Audio / timing / display offers VSync, Fixed FPS and Unlimited.
 Fixed 120 FPS is now the default after local acceptance. Existing saved
 presentation settings are retained. Explicit FPS caps use absolute-deadline
 pacing. Use `--vsync --fps 0` to benchmark uncapped VSync. See
-`reports/P2/R09/report.md` and `tools/phase2-r09-check.sh`.
+`reports/P2/R09/report.md` and `tools/bench-pacing.sh`.
 
 
 ## P3-R04 — Navigation and Vim keymap
@@ -255,7 +264,8 @@ Space toggles replay playback in Normal. F1/? help is a menu function, not a
 new gameplay shortcut.
 
 ```sh
-bash tools/phase3-r04-check.sh /tmp/quatrill-r04-check
+bash tools/check.sh /tmp/quatrill-check
+cargo test --locked -p quatrill-app ui::navigation
 ```
 
 See [R04 specification](reports/P3/R04/spec.md) and [final regression checklist](reports/P3/R04/round5.md).

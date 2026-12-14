@@ -14,6 +14,8 @@ mod replay;
 mod timing;
 mod calibration;
 mod analytics;
+#[cfg(test)]
+mod test_support;
 
 use egui_sdl3::sdl3;
 use ui_canvas::EguiCanvas;

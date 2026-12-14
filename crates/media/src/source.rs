@@ -115,13 +115,13 @@ mod tests {
     #[test]
     #[ignore = "requires installed FFmpeg"]
     fn ffmpeg_fixture() {
-        let p = std::env::temp_dir().join(format!("quatrill-r02-{}.wav", std::process::id()));
+        let fixture = crate::test_temp_dir::TempDir::new("ffmpeg-audio");
+        let p = fixture.path().join("source.wav");
         let status = Command::new("ffmpeg").args(["-nostdin","-v","error","-y","-f","lavfi","-i","sine=frequency=440:sample_rate=44100:duration=0.25"]).arg(&p).status().unwrap();
         assert!(status.success());
         let decoded = Source::decode(&p);
         let preview = Source::decode_preview(&p, 0.05, 0.10).unwrap();
         assert!((preview.duration().unwrap()-0.10).abs() < 0.002);
-        let _ = std::fs::remove_file(&p);
         let s = decoded.unwrap();
         assert!((s.duration().unwrap()-0.25).abs() < 0.002);
         assert!(s.sample(50.0).iter().any(|x| x.abs() > 0.001));

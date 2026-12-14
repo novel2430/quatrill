@@ -1,4 +1,7 @@
 //! Adapter from RSSP's parser/timing/event APIs to the game's native chart.
+#[cfg(test)]
+#[path = "../../../tests/support/temp_dir.rs"]
+mod test_temp_dir;
 pub mod difficulty;
 pub mod background;
 pub mod library;

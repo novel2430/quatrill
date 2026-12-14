@@ -8,10 +8,10 @@ seconds=${3:-30}
 mode=${4:-vsync}
 case "$backend" in auto|wayland|x11) ;; *) echo 'backend: auto|wayland|x11' >&2; exit 2;; esac
 case "$mode" in vsync|no-vsync|idle) ;; *) echo 'mode: vsync|no-vsync|idle' >&2; exit 2;; esac
-out="benchmark-output/r01-${backend}-${fps}-${mode}-$(date +%Y%m%d-%H%M%S)"
+out="benchmark-output/renderer-${backend}-${fps}-${mode}-$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$out"
 # Feature flags can be set by building separately; default is bundled SDL.
-cargo build --release -p quatrill-app
+cargo build --release --locked -p quatrill-app
 args=(--fps "$fps" --seconds "$seconds" --capture "$out")
 if [[ $mode == no-vsync ]]; then args+=(--no-vsync); else args+=(--vsync); fi
 [[ $mode != idle ]] || args+=(--idle)

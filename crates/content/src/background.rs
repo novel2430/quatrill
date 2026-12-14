@@ -95,8 +95,8 @@ impl Plan {
 mod tests {
     use super::*;
     #[test] fn song_timing_and_local_resources(){
-        let dir=std::env::temp_dir().join(format!("quatrill-r06-background-{}",std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let fixture=crate::test_temp_dir::TempDir::new("background");
+        let dir=fixture.path();
         for name in ["BG.JPG","MV.AVI","Second.png"]{std::fs::write(dir.join(name),b"fixture").unwrap();}
         let path=dir.join("chart.sm");
         std::fs::write(&path,"#TITLE:Fixture;#BACKGROUND:bg.jpg;#OFFSET:0.25;#BPMS:0=120;#BGCHANGES:0=mv.avi=1.5=0=0=1,4=Second.png=1,99999=-nosongbg-=1,8=../outside.avi=1;#NOTES:dance-single::Hard:5:0,0,0,0,0:\n1000\n0100\n0010\n0001\n;").unwrap();
@@ -104,7 +104,6 @@ mod tests {
         assert_eq!(plan.image.as_ref().unwrap().file_name().unwrap(),"BG.JPG");
         assert_eq!(plan.cues.len(),2);assert_eq!(plan.cues[0].kind,Kind::Video);assert_eq!(plan.cues[0].rate,1.5);assert!(plan.cues[0].repeat);
         assert!((plan.cues[0].seconds+0.25).abs()<0.00001);assert!((plan.cues[1].seconds-1.75).abs()<0.00001);
-        let _=std::fs::remove_dir_all(dir);
     }
     #[test] fn scene_switches_and_falls_back(){let p=Plan{image:Some("base.jpg".into()),cues:vec![Cue{seconds:0.,path:"a.avi".into(),kind:Kind::Video,rate:1.,repeat:false},Cue{seconds:2.,path:"b.png".into(),kind:Kind::Image,rate:1.,repeat:false},Cue{seconds:4.,path:"c.mp4".into(),kind:Kind::Video,rate:1.,repeat:false}]};assert_eq!(p.scene(1.,true),(Some(Path::new("base.jpg")),Some(0)));assert_eq!(p.scene(4.,false),(Some(Path::new("b.png")),None));assert_eq!(p.scene(3.,true),(Some(Path::new("b.png")),None));assert_eq!(p.scene(5.,true),(Some(Path::new("b.png")),Some(2)));}
 }

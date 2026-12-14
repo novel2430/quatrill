@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Short R06-R1 baseline / comparison capture; no personal data or manual play.
-# The optional capture uses the existing capture CLI/summarizers, not a new benchmark engine.
+# Short, isolated synthetic renderer/gameplay capture; no personal data or manual play.
+# Correctness tests are separate: tools/check.sh.
 set -euo pipefail
-if [[ $# -gt 2 || ( $# == 2 && $2 != --capture ) ]]; then
-    echo "Usage: $0 [NEW_OUTPUT_DIR] [--capture]" >&2; exit 2
+if [[ $# -gt 1 ]]; then
+    echo "Usage: $0 [NEW_OUTPUT_DIR]" >&2; exit 2
 fi
 cd "$(dirname "$0")/.."
-out=$(realpath -m -- "${1:-benchmark-output/r06-r1-baseline-$(date +%Y%m%d-%H%M%S)-$$}")
-[[ ! -e "$out" ]] || { echo 'Choose a new output directory' >&2; exit 2; }
-mkdir -p -- "$out"
+out=$(realpath -m -- "${1:-benchmark-output/smoke-$(date +%Y%m%d-%H%M%S)-$$}")
+mkdir -p -- "$(dirname "$out")"
+mkdir -- "$out" || { echo 'Choose a new output directory' >&2; exit 2; }
 stage=setup
 trap 'rc=$?; if (( rc != 0 )); then printf "FAIL: %s (exit %s)\n" "$stage" "$rc" > "$out/status.txt"; fi' EXIT
 # Keep Quatrill data isolated but retain the real graphical/audio session and Cargo home.
@@ -17,7 +17,6 @@ mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME"
 unset QUATRILL_FEEDBACK_MODE QUATRILL_DEBUG_RESULTS QUATRILL_UI_LEGACY_BLEND
 {
     printf 'source_head='; git rev-parse HEAD
-    printf 'expected_r05=829ad3faf3f1c0264109828e28538639d3e84941\n'
     git status --short
     printf 'session=%s\nSDL_VIDEO_DRIVER=%s\nSDL_VIDEODRIVER=%s\n' "${XDG_SESSION_TYPE:-}" "${SDL_VIDEO_DRIVER:-}" "${SDL_VIDEODRIVER:-}"
     uname -sm
@@ -32,16 +31,11 @@ git diff --binary HEAD -- > "$out/source-diff.patch"
 git ls-files --others --exclude-standard > "$out/untracked.txt"
 stage=toolchain
 if ! command -v cargo >/dev/null || ! command -v rustc >/dev/null; then
-    printf 'UNVERIFIED: cargo/rustc unavailable; no tests/build/capture executed.\n' | tee "$out/status.txt"
-    exit 0
+    echo 'cargo/rustc unavailable; no build/capture executed.' >&2
+    exit 1
 fi
-# Reuse R05 automated check. It already runs locked workspace tests and builds release.
-stage=workspace
-./tools/phase3-r05-r6-check.sh "$out/check"
-if [[ ${2:-} != --capture ]]; then
-    printf 'PASS: workspace tests and release build; capture NOT RUN (optional --capture).\n' | tee "$out/status.txt"
-    exit 0
-fi
+stage=release
+cargo build --locked --release -p quatrill-app 2>&1 | tee "$out/release-build.log"
 stage=capture-prerequisites
 # Resolve the effective Cargo target directory (including .cargo/config overrides).
 target=$(cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
@@ -72,17 +66,21 @@ python3 tools/summarize.py "$out/gameplay" > "$out/gameplay/summary.stdout.json"
 python3 tools/summarize-audio.py "$out/gameplay" > "$out/gameplay/audio-summary.json"
 stage=capture-quality
 python3 - "$out" <<'PY'
-import csv,json,sys
+import csv,json,math,sys
 from pathlib import Path
 p=Path(sys.argv[1]); problems=[]
 for name in ('renderer','gameplay'):
     d=p/name; s=json.loads((d/'summary.json').read_text()); c=dict(line.split('=',1) for line in (d/'capture.txt').read_text().splitlines() if '=' in line)
     with (d/'frames.csv').open() as f: span=max((float(r['elapsed_ms']) for r in csv.DictReader(f)),default=0)
     if s['interval_ms']['n']<60 or span<18000 or c.get('dropped_frames')!='0': problems.append(name+': short/truncated capture')
+    fps=s.get('fps_from_valid_intervals')
+    if fps is None or not math.isfinite(fps) or fps<=0: problems.append(name+': no valid continuous FPS')
     if name=='gameplay':
         with (d/'judgments.tsv').open() as f: hits=sum(r['judgment'] in ('W1','W2','W3','W4','W5') for r in csv.DictReader(f,delimiter='\t'))
         a=json.loads((d/'audio-summary.json').read_text())
         if hits<10 or a['duration_s']<15 or a['counters'].get('stream_errors')!=0: problems.append('gameplay: insufficient judgments or audio coverage/errors')
+        for key in ('mapping_abs_residual_ms','continuity_abs_residual_ms','predicted_playback_lead_ms'):
+            if not a.get(key) or not a[key].get('n'): problems.append('gameplay: missing '+key)
 if problems:
     print('\n'.join(problems),file=sys.stderr); sys.exit(1)
 # Keep the full JSON/CSV, but show the useful comparison fields in one place.
@@ -100,4 +98,4 @@ text='scope\tmetric\tvalue\n'+''.join(f'{scope}\t{metric}\t{value:.9g}\n' for sc
 (p/'short-summary.tsv').write_text(text)
 print(text,end='')
 PY
-printf 'CAPTURED: tests/build passed; short measurements collected, not performance acceptance.\n' | tee "$out/status.txt"
+printf 'CAPTURED: short measurements collected; not correctness or performance acceptance.\n' | tee "$out/status.txt"
