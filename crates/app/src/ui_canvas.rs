@@ -36,12 +36,21 @@ impl EguiCanvas {
         }
     }
     pub fn present(&mut self) {self.painter.canvas.present();}
-    pub fn destroy(&mut self) {self.painter.destroy();}
 }
+
+/// Standalone textures are renderer-scoped, not automatically freed by SDL's
+/// unsafe_textures binding. The runtime drops activities before this canvas.
+pub(crate) struct OwnedTexture(Option<Texture>);
+impl OwnedTexture {
+    pub(crate) fn new(texture:Texture)->Self{Self(Some(texture))}
+    pub(crate) fn get(&self)->&Texture{self.0.as_ref().expect("live texture")}
+    pub(crate) fn get_mut(&mut self)->&mut Texture{self.0.as_mut().expect("live texture")}
+}
+impl Drop for OwnedTexture {fn drop(&mut self){if let Some(t)=self.0.take(){unsafe{t.destroy();}}}}
 
 pub struct Painter {
     pub canvas: Canvas<Window>,
-    textures: HashMap<egui::TextureId,Texture>,
+    textures: HashMap<egui::TextureId,OwnedTexture>,
     vertices: Vec<SDL_Vertex>,
     upload: Vec<u8>,
     premultiplied: bool,
@@ -53,11 +62,10 @@ impl Painter {
         let supported=if legacy{false}else{
             let creator=canvas.texture_creator();
             match creator.create_texture_streaming(PixelFormat::RGBA32,1,1) {
-                Ok(tex)=>unsafe {
-                    let ok=SDL_SetTextureBlendMode(tex.raw(),SDL_BLENDMODE_BLEND_PREMULTIPLIED)
-                        && SDL_SetRenderDrawBlendMode(canvas.raw(),SDL_BLENDMODE_BLEND_PREMULTIPLIED);
-                    tex.destroy();ok
-                },
+                Ok(tex)=>{let tex=OwnedTexture::new(tex);unsafe{
+                    SDL_SetTextureBlendMode(tex.get().raw(),SDL_BLENDMODE_BLEND_PREMULTIPLIED)
+                        && SDL_SetRenderDrawBlendMode(canvas.raw(),SDL_BLENDMODE_BLEND_PREMULTIPLIED)
+                }},
                 Err(_)=>false,
             }
         };
@@ -65,29 +73,29 @@ impl Painter {
         eprintln!("Quatrill UI: alpha={}",if supported{"premultiplied"}else if legacy{"legacy (requested)"}else{"legacy (renderer unsupported)"});
         Self{canvas,textures:HashMap::new(),vertices:Vec::new(),upload:Vec::new(),premultiplied:supported}
     }
-    fn free(&mut self,id:egui::TextureId){if let Some(t)=self.textures.remove(&id){unsafe{t.destroy();}}}
-    fn destroy(&mut self){for (_,t) in self.textures.drain(){unsafe{t.destroy();}}}
+    fn free(&mut self,id:egui::TextureId){drop(self.textures.remove(&id));}
+    fn destroy(&mut self){self.textures.clear();}
     fn upload_texture(&mut self,id:egui::TextureId,delta:&egui::epaint::ImageDelta)->Result<(),String>{
         let egui::ImageData::Color(img)=&delta.image;
         let (w,h)=(img.width() as u32,img.height() as u32);
-        if delta.pos.is_none() && self.textures.get(&id).is_some_and(|t|{let q=t.query();q.width!=w||q.height!=h}) {self.free(id);}
+        if delta.pos.is_none() && self.textures.get(&id).is_some_and(|t|{let q=t.get().query();q.width!=w||q.height!=h}) {self.free(id);}
         if !self.textures.contains_key(&id){
             if delta.pos.is_some(){return Err(format!("partial update for missing texture {id:?}"));}
             let creator=self.canvas.texture_creator();
-            let mut tex=creator.create_texture_streaming(PixelFormat::RGBA32,w,h).map_err(|e|e.to_string())?;
+            let mut tex=OwnedTexture::new(creator.create_texture_streaming(PixelFormat::RGBA32,w,h).map_err(|e|e.to_string())?);
             if self.premultiplied {
-                if !unsafe{SDL_SetTextureBlendMode(tex.raw(),SDL_BLENDMODE_BLEND_PREMULTIPLIED)}{
-                    let error=sdl3::get_error();unsafe{tex.destroy();}return Err(error.to_string());
+                if !unsafe{SDL_SetTextureBlendMode(tex.get().raw(),SDL_BLENDMODE_BLEND_PREMULTIPLIED)}{
+                    return Err(sdl3::get_error().to_string());
                 }
-            }else{tex.set_blend_mode(BlendMode::Blend);}
+            }else{tex.get_mut().set_blend_mode(BlendMode::Blend);}
             // Linear sampling is appropriate for glyph coverage and scaled artwork.
-            tex.set_scale_mode(sdl3::render::ScaleMode::Linear);
+            tex.get_mut().set_scale_mode(sdl3::render::ScaleMode::Linear);
             self.textures.insert(id,tex);
         }
         self.upload.clear();self.upload.reserve(img.pixels.len()*4);
         for c in &img.pixels {self.upload.extend_from_slice(&[c.r(),c.g(),c.b(),c.a()]);}
         let rect=delta.pos.map(|[x,y]|Rect::new(x as i32,y as i32,w,h));
-        self.textures.get_mut(&id).unwrap().update(rect,&self.upload,w as usize*4).map_err(|e|e.to_string())
+        self.textures.get_mut(&id).unwrap().get_mut().update(rect,&self.upload,w as usize*4).map_err(|e|e.to_string())
     }
     fn paint(&mut self,scale:f32,delta:egui::TexturesDelta,meshes:Vec<egui::ClippedPrimitive>)->Result<(),String>{
         let result=(||{
@@ -103,7 +111,7 @@ impl Painter {
                 if mesh.indices.is_empty()||mesh.vertices.is_empty(){continue;}
                 let Some(clip)=pixel_clip(job.clip_rect,scale,w,h) else{continue;};
                 if last_clip!=Some(clip){self.canvas.set_clip_rect(clip);last_clip=Some(clip);}
-                let texture=self.textures.get(&mesh.texture_id).ok_or_else(||format!("missing UI texture {:?}",mesh.texture_id))?.raw();
+                let texture=self.textures.get(&mesh.texture_id).ok_or_else(||format!("missing UI texture {:?}",mesh.texture_id))?.get().raw();
                 self.vertices.clear();self.vertices.reserve(mesh.vertices.len());
                 for v in &mesh.vertices {
                     let c=v.color;
@@ -121,6 +129,8 @@ impl Painter {
         result
     }
 }
+
+impl Drop for Painter {fn drop(&mut self){self.destroy();}}
 
 // Round endpoints independently, not an already-truncated width. Clamp first
 // so unbounded egui clips and fractional DPI never produce invalid SDL rects.

@@ -19,7 +19,7 @@ pub struct SessionNav{
     draft:Option<Draft>,edit_commands:Vec<EditCommand>,native_popup:bool,prefs:Preferences,help:bool,
 }
 impl SessionNav{
-    pub fn sync(&mut self,production:bool,j:Option<&Game<'_>>,transport:Transport){
+    pub fn sync(&mut self,production:bool,j:Option<&Game>,transport:Transport){
         let next=if !production{Surface::Game}else if let Some(j)=j{
             if j.complete&&!j.restart_pending{Surface::Results}else if j.replaying(){Surface::Replay}else{match transport{Transport::Running=>Surface::Game,Transport::Paused=>Surface::Pause,Transport::Countdown{..}=>Surface::Countdown,_=>Surface::Transition}}
         }else{Surface::Game};

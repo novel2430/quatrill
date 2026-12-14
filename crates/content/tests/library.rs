@@ -52,3 +52,17 @@ fn legacy_music_resolution_uses_same_file_for_catalog_and_gameplay(){
     assert_eq!(lib.refresh(&[root], |_|{}).unwrap().files_reused,1);
     assert_eq!(lib.charts().unwrap()[0].music,Some(actual));
 }
+
+#[test]
+fn cancelled_refresh_rolls_back_root_replacement(){
+    use std::sync::atomic::AtomicBool;
+    let t=Temp::new();let a=t.0.join("SongsA");let b=t.0.join("SongsB");let db=t.0.join("cache/library.db");
+    make(&a,"Pack","Song",&sm("Old",120));make(&b,"Pack","Song",&sm("New",150));
+    let mut lib=Library::open(&db,&[a.clone(),b.clone()]).unwrap();
+    lib.refresh(&[a.clone()], |_|{}).unwrap();
+    let stop=AtomicBool::new(false);
+    let result=lib.refresh_cancellable(&[b], |event|{if matches!(event,ScanEvent::File{..}){stop.store(true,Ordering::Relaxed);}}, &stop);
+    assert!(result.unwrap_err().contains("cancelled"));
+    assert_eq!(lib.roots().unwrap(),vec![a]);
+    let charts=lib.charts().unwrap();assert_eq!(charts.len(),1);assert_eq!(charts[0].title,"Old");
+}

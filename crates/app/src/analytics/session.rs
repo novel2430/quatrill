@@ -47,7 +47,7 @@ impl Writer{
     }
     fn checkpoint(&self,a:Attempt)->bool{self.tx.as_ref().is_some_and(|tx|tx.try_send(a).is_ok())}
 }
-impl Drop for Writer{fn drop(&mut self){drop(self.tx.take());if let Some(join)=self.join.take(){let _=join.join();}}}
+impl Drop for Writer{fn drop(&mut self){drop(self.tx.take());if let Some(join)=self.join.take(){if join.join().is_err(){eprintln!("Analytics checkpoint worker panicked");}}}}
 
 pub struct Tracker{meta:Metadata,owner:String,live:Option<Live>,writer:Option<Writer>}
 impl Tracker{
@@ -55,7 +55,7 @@ impl Tracker{
         let owner=super::storage::owner();
         Self{meta:Metadata{chart_id:c.chart_id.clone(),title:c.title.clone(),artist:c.artist.clone(),difficulty:c.difficulty.clone(),pack:c.pack.clone(),rate,msd:msd.map(f64::from).filter(|x|x.is_finite()),chart_duration_ms:c.duration_us.max(0)/1000},owner,live:None,writer:Writer::new(path)}
     }
-    pub fn poll(&mut self,j:&Game<'_>,audio:&Audio,transport:Transport,focused:bool,now:u64,store:&mut Store){
+    pub fn poll(&mut self,j:&Game,audio:&Audio,transport:Transport,focused:bool,now:u64,store:&mut Store){
         if j.assisted(){return;}
         let epoch=j.attempt_epoch();
         let position=audio.position_at(now);

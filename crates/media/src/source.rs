@@ -1,4 +1,4 @@
-use std::{io::Read, path::Path, process::{Command, Stdio}};
+use std::{io::Read, path::Path, process::{Command, Stdio}, sync::atomic::AtomicBool, time::Duration};
 
 pub const PCM_RATE: u32 = 48_000;
 const MAX_BYTES: usize = 256 * 1024 * 1024;
@@ -13,16 +13,20 @@ impl Source {
     /// Temporary FFmpeg process adapter. Decoding is completed before opening CPAL.
     /// The bound protects against unexpectedly long or malformed media.
     pub fn decode(path: &Path) -> Result<Self, String> {
-        Self::decode_segment(path, None)
+        Self::decode_segment(path, None, &AtomicBool::new(false))
     }
     /// Decode only the requested preview, keeping memory and playback bounded.
     pub fn decode_preview(path: &Path, start: f64, length: f64) -> Result<Self, String> {
+        Self::decode_preview_cancellable(path, start, length, &AtomicBool::new(false))
+    }
+    pub fn decode_preview_cancellable(path: &Path, start: f64, length: f64, stop: &AtomicBool) -> Result<Self, String> {
         if !start.is_finite() || start < 0.0 || !length.is_finite() || length <= 0.0 || length > 30.0 {
             return Err("invalid preview range".into());
         }
-        Self::decode_segment(path, Some((start, length)))
+        Self::decode_segment(path, Some((start, length)), stop)
     }
-    fn decode_segment(path: &Path, segment: Option<(f64,f64)>) -> Result<Self, String> {
+    fn decode_segment(path: &Path, segment: Option<(f64,f64)>, stop: &AtomicBool) -> Result<Self, String> {
+        crate::process::check_cancel(stop)?;
         let path = path.canonicalize().map_err(|e| format!("music path: {e}"))?;
         if !path.is_file() { return Err("music path must be a file".into()); }
         let mut cmd = Command::new("ffmpeg");
@@ -30,12 +34,10 @@ impl Source {
         if let Some((start,_)) = segment { cmd.arg("-ss").arg(start.to_string()); }
         cmd.arg("-i").arg(path);
         if let Some((_,length)) = segment { cmd.arg("-t").arg(length.to_string()); }
-        let mut child = cmd.args(["-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "2", "-ar", "48000", "-f", "f32le", "pipe:1"])
-            .stdout(Stdio::piped()).stderr(Stdio::inherit()).spawn()
-            .map_err(|e| format!("start ffmpeg (install ffmpeg): {e}"))?;
-        let mut pcm = Vec::new();
-        let read_result = (|| -> Result<(), String> {
-            let mut reader = child.stdout.take().ok_or("missing ffmpeg stdout")?;
+        cmd.args(["-map", "0:a:0", "-vn", "-sn", "-dn", "-ac", "2", "-ar", "48000", "-f", "f32le", "pipe:1"]).stderr(Stdio::inherit());
+        let timeout = Duration::from_secs(if segment.is_some() { 15 } else { 120 });
+        let mut pcm = crate::process::read_process(&mut cmd, stop, timeout, |mut reader| {
+            let mut pcm = Vec::new();
             let mut block = [0u8; 8192];
             let mut used = 0;
             loop {
@@ -53,12 +55,9 @@ impl Source {
                 block.copy_within(whole..total, 0);
                 used = total - whole;
             }
-            Ok(())
-        })();
-        if read_result.is_err() { let _ = child.kill(); }
-        let status = child.wait().map_err(|e| e.to_string())?;
-        read_result?;
-        if !status.success() || pcm.is_empty() { return Err(format!("ffmpeg decode failed or empty audio: {status}")); }
+            if pcm.is_empty() { return Err("ffmpeg decode returned empty audio".into()); }
+            Ok(pcm)
+        })?;
         // Preview buffers stay in the byte-budgeted cache; trim geometric Vec growth.
         if segment.is_some() { pcm.shrink_to_fit(); }
         Ok(Self::Pcm(pcm.into()))

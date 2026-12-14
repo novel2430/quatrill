@@ -75,6 +75,7 @@ fn calculate_for(score_db:&Path,library_db:&Path,stop:&AtomicBool,timing:bool)->
     conn.busy_timeout(Duration::from_millis(500)).map_err(err)?;
     let jobs=pending(&conn,timing)?;if jobs.is_empty()||stop.load(Ordering::Relaxed){return Ok(0);}
     let charts=match Library::open_reader(library_db).and_then(|l|l.charts()){Ok(c)=>c,Err(e)=>{eprintln!("Analytics library unavailable: {e}; using cached geometry only");vec![]}};
+    if stop.load(Ordering::Relaxed){return Ok(0);}
     let mut by_id=HashMap::<&str,Vec<&ChartEntry>>::new();for c in &charts{if c.root_available{by_id.entry(&c.chart_id).or_default().push(c);}}
     let mut previous=None;let mut loaded=None;let mut count=0;
     for p in jobs {
@@ -89,11 +90,13 @@ fn calculate_for(score_db:&Path,library_db:&Path,stop:&AtomicBool,timing:bool)->
         let Some(raw)=raw else{continue;};
         if timing {
             let result=metrics::analyze_timing(g,&raw,p.rate,&p.expected);
+            if stop.load(Ordering::Relaxed){break;}
             if let Err(e)=&result{eprintln!("Timing score {}: {e}",p.id);}else{count+=1;}
             let (payload,rejection)=match result {Ok(s)=>(Some(toml::to_string(&s).map_err(err)?),None),Err(e)=>(None,Some(e))};
             conn.execute("INSERT OR REPLACE INTO score_timing(score_id,chart_id,rate,played_at,engine_version,accuracy,total_heads,detector_version,timing_version,payload,rejection) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)",params![p.id,p.chart_id,p.rate,p.played_at,ENGINE_VERSION,p.accuracy,p.expected.total,DETECTOR_VERSION,super::timing::VERSION,payload,rejection]).map_err(err)?;
         }else{
             let result=metrics::analyze(g,&raw,p.rate,&p.expected);
+            if stop.load(Ordering::Relaxed){break;}
             if let Err(e)=&result{eprintln!("Pattern score {}: {e}",p.id);}else{count+=1;}
             cache(&conn,&p,result)?;
         }

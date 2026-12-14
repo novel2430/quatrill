@@ -48,6 +48,7 @@ impl Screen {
         let rates=rows.iter().map(|r|r.rate_key).collect::<BTreeSet<_>>().into_iter().collect::<Vec<_>>();
         Self{id,rows,rate:Some(rate_key(rate)),rates,error,art,scroll:0.0,viewport:1}
     }
+    pub fn suspend(&mut self){if let Some(art)=self.art.as_mut(){art.suspend();}}
     pub fn error(&self)->Option<&str>{self.error.as_deref()}
     pub fn reload(&mut self,db:Option<&Store>){
         let rate=self.rate;let art=self.art.take();let mut fresh=Self::new(self.id.clone(),1.0,db,art);if fresh.error.is_some(){self.error=fresh.error;self.art=fresh.art;return;}fresh.rate=rate;fresh.scroll=self.scroll;fresh.viewport=self.viewport;*self=fresh;

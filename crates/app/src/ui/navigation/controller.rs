@@ -198,12 +198,10 @@ impl<'a,A:Clone> Registry<'a,A>{
 pub struct Focus { pub group:GroupId,pub item:NavId,pub slot:Slot,group_index:usize }
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub enum FocusTransition { Stay, Group(GroupId), Item(NavId), Restore, PageDefault, None }
-/// `P` is owned by the caller (e.g. PageStack operation or session launch).
+/// `P` is owned by the caller (e.g. an Activity destination or session launch).
 /// Failed business actions should return Stay or no outcome; resolve after mutation.
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct ActionOutcome<P> {pub page:P,pub focus:FocusTransition}
-#[derive(Clone,Debug,PartialEq,Eq)]
-pub enum PageTransition<P,S> { Stay, Push(P), Pop, ResetToLibrary, Launch(S) }
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub enum Intent<A> { None, FocusChanged(Focus), Activate(A), BeginEdit(EditKind,A), Back, Search, Help, Favorite, Random, RateStep(i8) }
 

@@ -4,7 +4,7 @@ use crate::{Simfile, LoadedChart, is_4k, tag, difficulty::{self, Calculator, Msd
 use quatrill_core::chart::NoteKind;
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, fs, path::{Path,PathBuf}, sync::mpsc::{self, Receiver}, thread, time::Duration};
+use std::{collections::BTreeSet, fs, path::{Path,PathBuf}, sync::{Arc,atomic::{AtomicBool,Ordering},mpsc::{self,Receiver,RecvError,RecvTimeoutError,TryRecvError}}, thread::{self,JoinHandle}, time::Duration};
 
 const SCHEMA: i64 = 1;
 // Invalidate file-level entries after parser/adapter changes, independently of schema.
@@ -115,7 +115,12 @@ impl Library {
     }
     /// Configured roots are authoritative. A failed root keeps its last good snapshot;
     /// deliberately unconfigured roots are removed. Readers see only committed snapshots.
-    pub fn refresh(&mut self, roots:&[PathBuf], mut progress:impl FnMut(ScanEvent)) -> Result<ScanReport> {
+    pub fn refresh(&mut self, roots:&[PathBuf], progress:impl FnMut(ScanEvent)) -> Result<ScanReport> {
+        self.refresh_cancellable(roots,progress,&AtomicBool::new(false))
+    }
+    /// Cancel the entire uncommitted scan, not just the current root savepoint.
+    pub fn refresh_cancellable(&mut self, roots:&[PathBuf], mut progress:impl FnMut(ScanEvent), stop:&AtomicBool) -> Result<ScanReport> {
+        check_scan(stop)?;
         let mut configured=BTreeSet::new();
         for root in roots {
             let root=absolute(root)?;
@@ -134,13 +139,17 @@ impl Library {
             tx.execute("DELETE FROM roots WHERE path=?1",[&r]).map_err(err)?;
         }}
         for root in configured {
+            check_scan(stop)?;
             let r=path_text(&root)?;
             tx.execute("INSERT OR IGNORE INTO roots(path) VALUES(?1)",[r]).map_err(err)?;
             progress(ScanEvent::RootStarted(root.clone()));
+            check_scan(stop)?;
             // Savepoint rolls back an incomplete root scan, but other roots can succeed.
             tx.execute_batch("SAVEPOINT root_scan").map_err(err)?;
             let mut local=ScanReport::default();
-            match scan_root(&tx,&root,&calc,&mut local,&mut progress) {
+            let scanned=scan_root(&tx,&root,&calc,&mut local,&mut progress,stop);
+            check_scan(stop)?; // cancellation must roll back the outer transaction
+            match scanned {
                 Ok(())=>{
                     tx.execute("UPDATE roots SET error=NULL WHERE path=?1",[r]).map_err(err)?;
                     tx.execute_batch("RELEASE root_scan").map_err(err)?;
@@ -156,6 +165,7 @@ impl Library {
                 }
             }
         }
+        check_scan(stop)?;
         tx.commit().map_err(err)?;
         Ok(report)
     }
@@ -178,27 +188,47 @@ impl Library {
     }
 }
 
-/// Call from the UI; poll `try_recv` on the returned receiver, never join in the render loop.
-/// Only one refresh per database should be launched at a time. The connection and Calc
-/// are created inside the worker, so no native calculator crosses threads.
-pub fn refresh_background(db:PathBuf, roots:Vec<PathBuf>) -> Result<Receiver<ScanEvent>> {
+/// An application-owned scan. Dropping requests cancellation; an explicit
+/// shutdown joins after cancellation, outside interactive/real-time paths.
+pub struct RefreshJob {
+    receiver:Receiver<ScanEvent>,
+    stop:Arc<AtomicBool>,
+    handle:Option<JoinHandle<()>>,
+}
+impl RefreshJob {
+    pub fn try_recv(&self)->std::result::Result<ScanEvent,TryRecvError>{self.receiver.try_recv()}
+    pub fn recv(&self)->std::result::Result<ScanEvent,RecvError>{self.receiver.recv()}
+    pub fn recv_timeout(&self,d:Duration)->std::result::Result<ScanEvent,RecvTimeoutError>{self.receiver.recv_timeout(d)}
+    pub fn cancel(&self){self.stop.store(true,Ordering::Relaxed);}
+    pub fn shutdown(mut self){self.cancel();if let Some(handle)=self.handle.take(){if handle.join().is_err(){eprintln!("Library refresh worker panicked");}}}
+}
+impl Drop for RefreshJob {fn drop(&mut self){self.cancel();}}
+fn check_scan(stop:&AtomicBool)->Result<()>{if stop.load(Ordering::Relaxed){Err("library refresh cancelled".into())}else{Ok(())}}
+
+/// The connection and Calc are created inside the worker. Only one refresh per
+/// database should be launched at a time. Finished is sent after commit/rollback.
+pub fn refresh_background(db:PathBuf, roots:Vec<PathBuf>) -> Result<RefreshJob> {
     let (sender,receiver)=mpsc::channel();
-    thread::Builder::new().name("quatrill-library".into()).spawn(move || {
-        let result=Library::open(&db,&roots).and_then(|mut lib|lib.refresh(&roots,|e|{let _=sender.send(e);}));
+    let stop=Arc::new(AtomicBool::new(false));let flag=stop.clone();
+    let handle=thread::Builder::new().name("quatrill-library".into()).spawn(move || {
+        let result=check_scan(&flag).and_then(|_|Library::open(&db,&roots)).and_then(|mut lib|lib.refresh_cancellable(&roots,|e|{let _=sender.send(e);},&flag));
         let _=sender.send(ScanEvent::Finished(result));
     }).map_err(err)?;
-    Ok(receiver)
+    Ok(RefreshJob{receiver,stop,handle:Some(handle)})
 }
 
 fn entries(p:&Path) -> Result<Vec<fs::DirEntry>> {
     let mut out=fs::read_dir(p).map_err(|e|format!("{}: {e}",p.display()))?.collect::<std::io::Result<Vec<_>>>().map_err(err)?;
     out.sort_by_key(|e|e.file_name()); Ok(out)
 }
-fn scan_root(tx:&Transaction<'_>, root:&Path, calc:&Calculator, report:&mut ScanReport, progress:&mut impl FnMut(ScanEvent)) -> Result<()> {
+fn scan_root(tx:&Transaction<'_>, root:&Path, calc:&Calculator, report:&mut ScanReport, progress:&mut impl FnMut(ScanEvent), stop:&AtomicBool) -> Result<()> {
     let mut files=Vec::new();
+    check_scan(stop)?;
     for pack in entries(root)? {
+        check_scan(stop)?;
         if !pack.file_type().map_err(err)?.is_dir(){continue;}
         for song in entries(&pack.path())? {
+            check_scan(stop)?;
             if !song.file_type().map_err(err)?.is_dir(){continue;}
             for file in entries(&song.path())? {
                 let p=file.path();
@@ -209,6 +239,7 @@ fn scan_root(tx:&Transaction<'_>, root:&Path, calc:&Calculator, report:&mut Scan
     let root_s=path_text(root)?; let mut seen=BTreeSet::new(); let rev=revision();
     let total=files.len();
     for (i,path) in files.into_iter().enumerate() {
+        check_scan(stop)?;
         let rel=path.strip_prefix(root).map_err(err)?; let rel_s=path_text(rel)?;
         seen.insert(rel_s.to_owned()); report.files_seen+=1;
         // Content digest rather than mtime avoids missing equal-size edits or restored timestamps.
@@ -223,7 +254,7 @@ fn scan_root(tx:&Transaction<'_>, root:&Path, calc:&Calculator, report:&mut Scan
             tx.execute("INSERT INTO files(root,path,pack,song,fingerprint,revision) VALUES(?1,?2,?3,?4,?5,?6)",params![root_s,rel_s,pack,song,fingerprint,rev]).map_err(err)?;
             let id=tx.last_insert_rowid();
             let sim=Simfile{path:path.clone(),data,ext:path.extension().unwrap().to_string_lossy().to_ascii_lowercase()};
-            index_file(tx,id,&sim,calc,report)?; report.files_parsed+=1;
+            index_file(tx,id,&sim,calc,report,stop)?; report.files_parsed+=1;
         }
         if i==0 || (i+1)%32==0 || i+1==total {progress(ScanEvent::File{path,done:i+1,total});}
     }
@@ -236,11 +267,12 @@ fn diag(tx:&Transaction<'_>,id:i64,index:Option<usize>,stage:&str,message:&str,r
 }
 fn optional(s:String)->Option<String>{if s.is_empty(){None}else{Some(s.replace('\\',"/"))}}
 fn seconds(s:String)->Option<f64>{s.parse::<f64>().ok().filter(|x|x.is_finite()&&*x>=0.0)}
-fn index_file(tx:&Transaction<'_>,id:i64,sim:&Simfile,calc:&Calculator,report:&mut ScanReport)->Result<()> {
+fn index_file(tx:&Transaction<'_>,id:i64,sim:&Simfile,calc:&Calculator,report:&mut ScanReport,stop:&AtomicBool)->Result<()> {
     let p=match sim.parsed(){Ok(p)=>p,Err(e)=>return diag(tx,id,None,"parse",&e,report)};
     tx.execute("UPDATE files SET title=?2,subtitle=?3,artist=?4,banner=?5,background=?6,preview_start=?7,preview_length=?8 WHERE id=?1",params![id,tag(p.title),tag(p.subtitle),tag(p.artist),optional(tag(p.banner)),optional(tag(p.background)),seconds(tag(p.sample_start)),seconds(tag(p.sample_length))]).map_err(err)?;
     let mut count=0;
     for (i,e) in p.notes_list.iter().filter(|e|is_4k(e)).enumerate(){
+        check_scan(stop)?;
         count+=1;
         let c=match sim.compile_parsed(&p,i){Ok(c)=>c,Err(e)=>{diag(tx,id,Some(i),"compile",&e,report)?;continue;}};
         report.charts_compiled+=1;

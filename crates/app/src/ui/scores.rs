@@ -27,7 +27,7 @@ struct View {
     scroll:f32,viewport:usize,active:Option<NavId>,
 }
 #[derive(Default)]
-pub struct Screen {
+pub(super) struct Memory {
     snapshot:HistorySnapshot,
     records:View,
     songs:View,
@@ -35,6 +35,10 @@ pub struct Screen {
     loaded:bool,
     has_snapshot:bool,
     error:Option<String>,
+}
+#[derive(Default)]
+pub struct Screen {
+    pub(super) memory:Memory,
     pub search_focus:bool,
     pub search_request:bool,pub search_finish:Option<bool>,
 }
@@ -131,28 +135,32 @@ fn row(ui:&mut egui::Ui,t:&Theme,r:&HistoryRecord,best:Option<&HistoryRecord>,at
     let replay=tab==Tab::Records&&replay_button(ui,t,egui::Rect::from_min_size(egui::pos2(rect.right()+2.0,full.center().y-17.0),Vec2::new(34.0,34.0)),allocation.id.with("replay"),can_replay);
     (response.on_hover_text(tip),c,replay)
 }
+impl Memory {
+    pub(super) fn invalidate(&mut self){self.loaded=false;}
+}
 impl Screen {
-    pub fn invalidate(&mut self){self.loaded=false;}
+    pub fn invalidate(&mut self){self.memory.invalidate();}
+    pub(super) fn reset_input(&mut self){self.search_focus=false;self.search_request=false;self.search_finish=None;}
     fn reload(&mut self,db:Option<&Store>,toasts:&mut super::toast::Toasts){
-        self.loaded=true;
+        self.memory.loaded=true;
         match db.ok_or_else(||"Score database unavailable".to_string()).and_then(Store::history){
-            Ok(snapshot)=>{self.snapshot=snapshot;self.has_snapshot=true;self.error=None;},
-            Err(e)=>{toasts.error("Unable to load scores.",&e);self.error=Some(e);},
+            Ok(snapshot)=>{self.memory.snapshot=snapshot;self.memory.has_snapshot=true;self.memory.error=None;},
+            Err(e)=>{toasts.error("Unable to load scores.",&e);self.memory.error=Some(e);},
         }
-        self.records.visible=filter(&self.snapshot,Tab::Records,&self.records.query);
-        self.songs.visible=filter(&self.snapshot,Tab::Songs,&self.songs.query);
+        self.memory.records.visible=filter(&self.memory.snapshot,Tab::Records,&self.memory.records.query);
+        self.memory.songs.visible=filter(&self.memory.snapshot,Tab::Songs,&self.memory.songs.query);
     }
     pub fn draw(&mut self,root:&mut egui::Ui,t:&Theme,db:Option<&Store>,available:&HashSet<String>,nav:&mut hn::HistoryMenu,frame:&mut NavFrame,toasts:&mut super::toast::Toasts)->Option<Action>{
         let mut action=None;
-        if !self.loaded{self.reload(db,toasts);}
+        if !self.memory.loaded{self.reload(db,toasts);}
         egui::CentralPanel::default().frame(egui::Frame::NONE.fill(t.background).inner_margin(egui::Margin::same(20))).show_inside(root,|ui|{
             ui.horizontal_wrapped(|ui|{
-                theme_metric(ui,t,"TOTAL RECORDS",if self.has_snapshot{self.snapshot.records.len().to_string()}else{"—".into()});
-                theme_metric(ui,t,"CHARTS PLAYED",if self.has_snapshot{self.snapshot.songs.len().to_string()}else{"—".into()});
+                theme_metric(ui,t,"TOTAL RECORDS",if self.memory.has_snapshot{self.memory.snapshot.records.len().to_string()}else{"—".into()});
+                theme_metric(ui,t,"CHARTS PLAYED",if self.memory.has_snapshot{self.memory.snapshot.songs.len().to_string()}else{"—".into()});
             });
             ui.add_space(6.0);
-            let tab=self.tab;
-            let view=match tab{Tab::Records=>&mut self.records,Tab::Songs=>&mut self.songs};
+            let tab=self.memory.tab;
+            let view=match tab{Tab::Records=>&mut self.memory.records,Tab::Songs=>&mut self.memory.songs};
             ui.horizontal(|ui|{
                 qw::glyph(ui,t,Icon::Search);
                 let hint=if tab==Tab::Records{"Search records..."}else{"Search songs..."};
@@ -164,8 +172,8 @@ impl Screen {
                 else if self.search_request{edit.request_focus();self.search_request=false;self.search_focus=true;}
                 else{self.search_focus=edit.has_focus();}
                 let clear=qw::icon_button(ui,t,Icon::Close,"Clear search",true);nav.track(frame,ui,t,nm::FILTERS,NavId::fixed("scores.clear"),TargetKind::Button,Action::Clear,&clear,false);
-                if changed{view.visible=filter(&self.snapshot,tab,&view.query);view.reset_scroll=true;}
-                ui.label(RichText::new(if self.has_snapshot{format!("{} shown",view.visible.len())}else{"—".into()}).color(t.muted).size(12.0));
+                if changed{view.visible=filter(&self.memory.snapshot,tab,&view.query);view.reset_scroll=true;}
+                ui.label(RichText::new(if self.memory.has_snapshot{format!("{} shown",view.visible.len())}else{"—".into()}).color(t.muted).size(12.0));
             });
             ui.horizontal_wrapped(|ui|{
                 nav.row(nm::FILTERS);
@@ -173,7 +181,7 @@ impl Screen {
                 ui.label(RichText::new(if tab==Tab::Records{"Newest first"}else{"Last played"}).color(t.muted).size(12.0));
             });
             let (header_rect,_)=ui.allocate_exact_size(Vec2::new(ui.available_width().max(1.0),26.0),egui::Sense::hover());
-            if view.visible.is_empty(){header(ui,t,header_rect,columns(body_rect(header_rect,tab),tab),tab);ui.add_space(18.0);ui.label(if self.error.is_some(){"—"}else if view.query.trim().is_empty(){"No saved scores yet."}else{"No matching scores."});return;}
+            if view.visible.is_empty(){header(ui,t,header_rect,columns(body_rect(header_rect,tab),tab),tab);ui.add_space(18.0);ui.label(if self.memory.error.is_some(){"—"}else if view.query.trim().is_empty(){"No saved scores yet."}else{"No matching scores."});return;}
             let mut area=egui::ScrollArea::vertical().id_salt(("scores-rows",tab==Tab::Songs)).auto_shrink([false,false]).content_margin(egui::Margin::ZERO);
             let viewport=ui.available_height().max(1.0);view.viewport=(viewport/58.0).floor().max(1.0) as usize;
             if view.reset_scroll{area=area.vertical_scroll_offset(0.0);view.reset_scroll=false;}
@@ -185,7 +193,7 @@ impl Screen {
             let output=area.show_rows(ui,58.0,view.visible.len(),|ui,range|{
                 for pos in range{
                     let i=view.visible[pos];
-                    let (r,best,count)=match tab{Tab::Records=>(&self.snapshot.records[i],None,None),Tab::Songs=>{let s=&self.snapshot.songs[i];(&self.snapshot.records[s.latest],Some(&self.snapshot.records[s.best]),Some(s.attempts))}};
+                    let (r,best,count)=match tab{Tab::Records=>(&self.memory.snapshot.records[i],None,None),Tab::Songs=>{let s=&self.memory.snapshot.songs[i];(&self.memory.snapshot.records[s.latest],Some(&self.memory.snapshot.records[s.best]),Some(s.attempts))}};
                     let (response,c,replay)=row(ui,t,r,best,count,tab,view.selected==Some(r.id),pos>0,playable(r,available));anchors.get_or_insert(c);
                     let replay_rect=(tab==Tab::Records).then(||egui::Rect::from_min_size(egui::pos2(response.rect.right()+2.0,response.rect.center().y-17.0),Vec2::new(34.0,34.0)));
                     hn::paint_row(ui,t,frame,r,tab==Tab::Songs,response.rect,replay_rect);
@@ -196,9 +204,9 @@ impl Screen {
             view.scroll=output.state.offset.y;ui.spacing_mut().item_spacing.y=old_spacing_y;
             header(ui,t,header_rect,anchors.unwrap_or_else(||columns(body_rect(output.inner_rect,tab),tab)),tab);
         });
-        let tab=self.tab;
-        let view=if tab==Tab::Records{&mut self.records}else{&mut self.songs};
-        let records:Vec<_>=view.visible.iter().map(|&i|match tab{Tab::Records=>&self.snapshot.records[i],Tab::Songs=>&self.snapshot.records[self.snapshot.songs[i].latest]}).collect();
+        let tab=self.memory.tab;
+        let view=if tab==Tab::Records{&mut self.memory.records}else{&mut self.memory.songs};
+        let records:Vec<_>=view.visible.iter().map(|&i|match tab{Tab::Records=>&self.memory.snapshot.records[i],Tab::Songs=>&self.memory.snapshot.records[self.memory.snapshot.songs[i].latest]}).collect();
         let rows=hn::Rows{records:&records,songs:tab==Tab::Songs,available,viewport:view.viewport};
         if self.search_focus&&frame.mode()==InputMode::Normal{frame.begin_edit(EditKind::Search);nav.transition=Some(FocusTransition::Item(NavId::fixed("scores.search")));}
         if let Some(commit)=self.search_finish.take(){
@@ -211,15 +219,15 @@ impl Screen {
         match selected{
             Some(Action::Reload)=>self.reload(db,toasts),
             Some(Action::Tab(songs))=>{
-                self.tab=if songs{Tab::Songs}else{Tab::Records};
-                let v=if songs{&self.songs}else{&self.records};
-                let fallback=v.visible.first().map(|&i|if songs{hn::body_id(&self.snapshot.records[self.snapshot.songs[i].latest],true)}else{hn::body_id(&self.snapshot.records[i],false)});
-                let target=v.active.clone().filter(|id|v.visible.iter().any(|&i|{let r=if songs{&self.snapshot.records[self.snapshot.songs[i].latest]}else{&self.snapshot.records[i]};hn::body_id(r,songs)==*id||(!songs&&playable(r,available)&&hn::replay_id(r)==*id)})).or(fallback);
+                self.memory.tab=if songs{Tab::Songs}else{Tab::Records};
+                let v=if songs{&self.memory.songs}else{&self.memory.records};
+                let fallback=v.visible.first().map(|&i|if songs{hn::body_id(&self.memory.snapshot.records[self.memory.snapshot.songs[i].latest],true)}else{hn::body_id(&self.memory.snapshot.records[i],false)});
+                let target=v.active.clone().filter(|id|v.visible.iter().any(|&i|{let r=if songs{&self.memory.snapshot.records[self.memory.snapshot.songs[i].latest]}else{&self.memory.snapshot.records[i]};hn::body_id(r,songs)==*id||(!songs&&playable(r,available)&&hn::replay_id(r)==*id)})).or(fallback);
                 nav.outcome(ActionOutcome{page:(),focus:target.map(FocusTransition::Item).unwrap_or(FocusTransition::Item(NavId::fixed(if songs{"scores.songs"}else{"scores.records"})))});
                 self.search_focus=false;
             },
             Some(Action::Search)=>{frame.begin_edit(EditKind::Search);nav.outcome(ActionOutcome{page:(),focus:FocusTransition::Item(NavId::fixed("scores.search"))});self.search_request=true;self.search_focus=true;root.ctx().memory_mut(|m|m.request_focus(egui::Id::new(("scores-search",tab==Tab::Songs))));},
-            Some(Action::Clear)=>{root.ctx().memory_mut(|m|m.surrender_focus(egui::Id::new(("scores-search",tab==Tab::Songs))));view.query.clear();view.visible=filter(&self.snapshot,tab,&view.query);view.reset_scroll=true;self.search_focus=false;},
+            Some(Action::Clear)=>{root.ctx().memory_mut(|m|m.surrender_focus(egui::Id::new(("scores-search",tab==Tab::Songs))));view.query.clear();view.visible=filter(&self.memory.snapshot,tab,&view.query);view.reset_scroll=true;self.search_focus=false;},
             other=>action=other,
         }
         if changed||nav.reveal||nav.transition.is_some()||self.search_request{root.ctx().request_repaint();}
@@ -236,6 +244,20 @@ mod tests {
     use crate::scores::ChartSummary;
     fn record(id:i64,title:&str,artist:&str)->HistoryRecord{
         HistoryRecord{id,chart_id:id.to_string(),rate_key:1000,rate:1.0,played_at:id,date:"test".into(),engine_version:"test".into(),title:title.into(),artist:artist.into(),difficulty:"Hard".into(),accuracy:90.0,grade:"A".into(),combo:20,msd:None}
+    }
+    #[test]fn activity_reopen_preserves_queries_scroll_and_snapshot_but_not_editor(){
+        use super::super::activity::{Activity,ActivityStack,History};
+        let mut stack=ActivityStack::default();
+        assert!(stack.push(Activity::Scores(History::new(Screen::default()))));
+        let p=stack.active_scores().unwrap();
+        p.memory.tab=Tab::Songs;p.memory.records.query="morning".into();p.memory.songs.query="night".into();
+        p.memory.songs.scroll=90.0;p.memory.snapshot.records.push(record(7,"Night","Artist"));p.memory.has_snapshot=true;
+        p.search_focus=true;p.search_request=true;p.search_finish=Some(false);
+        assert!(stack.pop());assert!(stack.push(Activity::Scores(History::new(Screen::default()))));
+        let p=stack.active_scores().unwrap();
+        assert_eq!(p.memory.tab,Tab::Songs);assert_eq!(p.memory.records.query,"morning");assert_eq!(p.memory.songs.query,"night");
+        assert_eq!(p.memory.songs.scroll,90.0);assert_eq!(p.memory.snapshot.records[0].id,7);assert!(p.memory.has_snapshot&&!p.memory.loaded);
+        assert!(!p.search_focus&&!p.search_request&&p.search_finish.is_none());
     }
     #[test]fn fuzzy_filter_keeps_chronological_order(){
         let snapshot=HistorySnapshot{records:vec![record(3,"Morning Light","Other"),record(2,"Night Sky","Example"),record(1,"Morning Light","Example")],songs:vec![ChartSummary{latest:0,best:0,attempts:1},ChartSummary{latest:1,best:1,attempts:1},ChartSummary{latest:2,best:2,attempts:1}]};

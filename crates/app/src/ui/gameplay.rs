@@ -125,7 +125,7 @@ impl Transport {
             _=>{}
         }None
     }
-    pub fn toggle(&mut self,a:&Audio,j:&mut Game<'_>,now:u64){
+    pub fn toggle(&mut self,a:&Audio,j:&mut Game,now:u64){
         if j.complete&&!j.restart_pending{return;}
         match *self {
             Self::Running|Self::Resuming=>self.pause(a,j,now),
@@ -135,7 +135,7 @@ impl Transport {
             _=>{}
         }
     }
-    pub fn pause(&mut self,a:&Audio,j:&mut Game<'_>,now:u64){
+    pub fn pause(&mut self,a:&Audio,j:&mut Game,now:u64){
         if j.complete&&!j.restart_pending{return;}
         match *self {
             Self::Running|Self::Resuming=>{if a.try_send(Command::Playing(false)){j.clear(a,now);*self=Self::Pausing;}},
@@ -143,12 +143,12 @@ impl Transport {
             _=>{}
         }
     }
-    pub fn retry(&mut self,a:&Audio,j:&mut Game<'_>,now:u64){
+    pub fn retry(&mut self,a:&Audio,j:&mut Game,now:u64){
         if matches!(self,Self::Restarting{..}|Self::Seeking{..}){return;}
         if let Some((_,epoch,_))=a.position_at(now){if a.try_send(Command::Restart){j.restart_from(epoch);*self=Self::Restarting{epoch};}}
     }
     pub fn can_seek(self)->bool{matches!(self,Self::Running|Self::Paused)}
-    pub fn seek(&mut self,a:&Audio,j:&mut Game<'_>,now:u64,seconds:f64){
+    pub fn seek(&mut self,a:&Audio,j:&mut Game,now:u64,seconds:f64){
         if !self.can_seek()||!j.replaying()||j.complete||!seconds.is_finite(){return;}
         if let Some((_,epoch,_))=a.position_at(now){
             if a.try_send(Command::SeekPaused(seconds.clamp(j.start,j.end))){
@@ -192,7 +192,7 @@ pub fn viewing_rate(recorded:f64,speed:f64)->Option<f64>{
     let rate=recorded*speed;
     (speed.is_finite()&&speed>0.0&&(0.5..=2.0).contains(&rate)).then_some(rate)
 }
-fn replay_dock(ctx:&egui::Context,j:&Game<'_>,rate:f64,seconds:f64,transport:Transport,t:&super::theme::Theme,controls:&mut ReplayControls,actions:&mut Actions,nav:&mut SessionNav)->f32{
+fn replay_dock(ctx:&egui::Context,j:&Game,rate:f64,seconds:f64,transport:Transport,t:&super::theme::Theme,controls:&mut ReplayControls,actions:&mut Actions,nav:&mut SessionNav)->f32{
     let source=(seconds-j.chart_seconds(0.0)).clamp(j.start,j.end);
     let enabled=transport.can_seek()&&!j.restart_pending;
     let mut root=egui::Ui::new(ctx.clone(),egui::Id::new("replay-dock-root"),egui::UiBuilder::new().layer_id(egui::LayerId::background()).max_rect(ctx.content_rect()));
@@ -253,7 +253,7 @@ fn replay_dock(ctx:&egui::Context,j:&Game<'_>,rate:f64,seconds:f64,transport:Tra
         });
     }).response.rect.top()
 }
-pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game<'_>,o:&Options,rate:f64,msd:Option<f32>,seconds:f64,transport:Transport,library:bool,overlay_key:Scancode,t:&super::theme::Theme,replay_controls:&mut ReplayControls,nav:&mut SessionNav)->Actions {
+pub fn draw(ctx:&egui::Context,c:&LoadedChart,j:&Game,o:&Options,rate:f64,msd:Option<f32>,seconds:f64,transport:Transport,library:bool,overlay_key:Scancode,t:&super::theme::Theme,replay_controls:&mut ReplayControls,nav:&mut SessionNav)->Actions {
     let mut actions=Actions::default();nav.begin();let r=ctx.content_rect();
     let p=ctx.layer_painter(egui::LayerId::new(egui::Order::Background,egui::Id::new("gameplay-hud")));
     let fg=Color32::from_rgb(225,232,239);let muted=Color32::from_rgb(163,179,194);

@@ -68,7 +68,6 @@ pub struct UiState {
     toolbar:NavRows<Action>,filters:NavRows<Action>,details:NavRows<Action>,
     pub mouse:Option<NavId>,pub reveal:bool,pub edit:Option<Edit>,pub native_focus:Option<egui::Id>,pub release_focus:Option<egui::Id>,
     pub pack_scroll:Option<f32>,pub pack_viewport:usize,pub song_viewport:usize,
-    pub suppress_text:Option<String>,pub ime_active:bool,
 }
 impl UiState {
     pub fn begin_draw(&mut self){self.toolbar.clear();self.filters.clear();self.details.clear();self.mouse=None;}

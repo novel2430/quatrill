@@ -106,7 +106,6 @@ impl Screen {
     }
     pub fn toolbar(&mut self,frame:&NavFrame,ui:&egui::Ui,t:&Theme,r:&egui::Response)->bool{if self.running(){return r.clicked();}self.menu.track(frame,ui,t,nm::TOOLBAR,Action::Back.id(),TargetKind::Button,Action::Back,r,false);false}
     pub fn running(&self) -> bool { matches!(self.state, State::Running(_)) }
-    pub fn reset(&mut self) { *self = Self::default(); } // drops stream synchronously
     fn ready(&mut self) { self.state = State::Ready; }
     pub fn visual_running(&self) -> bool { matches!(&self.state, State::Running(run) if run.mode == Mode::Visual) }
     /// Same native render path and late audio-clock sample as real gameplay.

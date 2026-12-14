@@ -1,11 +1,13 @@
-//! A single in-flight worker. Selection changes invalidate stale results; no decoding in a UI frame.
+//! A single in-flight preview worker. Selection changes cancel stale work; no decoding in a UI frame.
 use quatrill_content::library::ChartEntry;
 use super::media_cache::{self as cache,ByteLru,CacheKey,Discovery,ART_BUDGET,PCM_BUDGET};
 use sha2::{Digest,Sha256};
-use std::sync::{Arc,Mutex};
+use std::sync::{Arc,Mutex,atomic::AtomicBool};
+use super::media_job::{Job,Reaper};
+use quatrill_media::process::{check_cancel,read_bounded};
 use quatrill_media::{Audio,Source,Command};
 use egui_sdl3::egui;
-use std::{path::{Path,PathBuf},sync::mpsc::{self,Receiver,TryRecvError},time::{Duration,Instant}};
+use std::{path::{Path,PathBuf},time::{Duration,Instant}};
 // Preserve artwork proportions, with a bounded texture size and no black padding.
 const MAX_ART_EDGE:usize=1024;
 const ART_SCALE:&str="scale=w='min(1024,iw)':h='min(1024,ih)':force_original_aspect_ratio=decrease";
@@ -116,7 +118,7 @@ fn discover_artwork(req:&ArtRequest,candidates:ArtCandidates,mut decode:impl FnM
     if errors.is_empty(){if debug{eprintln!("Artwork: no static candidate");}Ok(None)}else{Err(format!("No decodable static image: {}",errors.join("; ")))}
 }
 enum ArtFrame { Cached(CacheKey), Fresh(Option<CacheKey>,Artwork) }
-struct Decoded{generation:u64,audio:Result<Option<Source>,String>,art:Result<Option<ArtFrame>,String>}
+struct Decoded{audio:Result<Option<Source>,String>,art:Result<Option<ArtFrame>,String>}
 
 fn art_request_key(req:&ArtRequest)->CacheKey{
     let mut h=Sha256::new();cache::hash_bytes(&mut h,b"artwork-discovery-v1/fix10/pam-1024");cache::hash_path(&mut h,&req.dir);
@@ -132,8 +134,11 @@ fn art_fingerprint(request:&CacheKey,c:&ArtCandidates)->Option<CacheKey>{
     }
     Some(cache::finish(h))
 }
-fn cached_artwork(req:&ArtRequest,db_path:&Path,textures:&[CacheKey])->Result<Option<ArtFrame>,String>{
-    cached_artwork_with(req,db_path,textures,image)
+fn cached_artwork(req:&ArtRequest,db_path:&Path,textures:&[CacheKey],stop:&AtomicBool)->Result<Option<ArtFrame>,String>{
+    check_cancel(stop)?;
+    let result=cached_artwork_with(req,db_path,textures,|p|image_cancellable(p,stop));
+    check_cancel(stop)?;
+    result
 }
 fn cached_artwork_with(req:&ArtRequest,db_path:&Path,textures:&[CacheKey],mut decode:impl FnMut(&Path)->Result<Artwork,String>)->Result<Option<ArtFrame>,String>{
     let candidates=artwork_candidates(req);let request=art_request_key(req);let fingerprint=art_fingerprint(&request,&candidates);
@@ -162,8 +167,9 @@ fn cached_artwork_with(req:&ArtRequest,db_path:&Path,textures:&[CacheKey],mut de
     if let (Some(db),Some(k))=(&db,stable){if let Err(e)=db.put(&request,&k,&path,art.size){cache::debug(format!("discovery write failed: {e}"));}}
     Ok(Some(ArtFrame::Fresh(stable,art)))
 }
-fn cached_audio(key:&Key,pcm:&Mutex<ByteLru<Source>>)->Result<Option<Source>,String>{
-    cached_audio_with(key,pcm,Source::decode_preview)
+fn cached_audio(key:&Key,pcm:&Mutex<ByteLru<Source>>,stop:&AtomicBool)->Result<Option<Source>,String>{
+    check_cancel(stop)?;
+    cached_audio_with(key,pcm,|p,start,len|Source::decode_preview_cancellable(p,start,len,stop))
 }
 fn cached_audio_with(key:&Key,pcm:&Mutex<ByteLru<Source>>,decode:impl FnOnce(&Path,f64,f64)->Result<Source,String>)->Result<Option<Source>,String>{
     if !key.enabled{return Ok(None);}
@@ -203,10 +209,14 @@ pub(super) fn parse_artwork(mut bytes:Vec<u8>)->Result<Artwork,String>{
     Ok(Artwork{size:[width,height],rgba:bytes})
 }
 pub(super) fn image(p:&Path)->Result<Artwork,String>{
+    image_cancellable(p,&AtomicBool::new(false))
+}
+fn image_cancellable(p:&Path,stop:&AtomicBool)->Result<Artwork,String>{
+    check_cancel(stop)?;
     let p=p.canonicalize().map_err(|e|e.to_string())?;
-    let out=std::process::Command::new("ffmpeg").args(["-nostdin","-v","error","-i"]).arg(p).args(["-map","0:v:0","-frames:v","1","-vf",ART_SCALE,"-pix_fmt","rgba","-c:v","pam","-f","image2pipe","pipe:1"]).output().map_err(|e|e.to_string())?;
-    if !out.status.success(){return Err(format!("artwork decode failed: {}",String::from_utf8_lossy(&out.stderr).trim()));}
-    parse_artwork(out.stdout)
+    let mut cmd=std::process::Command::new("ffmpeg");
+    cmd.args(["-nostdin","-v","error","-i"]).arg(p).args(["-map","0:v:0","-frames:v","1","-vf",ART_SCALE,"-pix_fmt","rgba","-c:v","pam","-f","image2pipe","pipe:1"]).stderr(std::process::Stdio::inherit());
+    parse_artwork(read_bounded(&mut cmd,stop,Duration::from_secs(15),MAX_ART_EDGE*MAX_ART_EDGE*4+512)?)
 }
 fn artwork_size(size:[usize;2],width:f32)->egui::Vec2{
     let width=width.max(0.0);
@@ -222,56 +232,78 @@ pub fn show_artwork(ui:&mut egui::Ui,texture:&egui::TextureHandle){
 // player launches before preview settles, decode only artwork in a worker.
 pub struct ResultArt {
     pub texture:Option<egui::TextureHandle>,
-    job:Option<Receiver<Result<Option<ArtFrame>,String>>>,
+    request:Option<(ArtRequest,PathBuf)>,
+    reaper:Reaper,
+    job:Option<Job<Result<Option<ArtFrame>,String>>>,
 }
 impl ResultArt {
     pub fn poll(&mut self,ctx:&egui::Context){
-        let Some(rx)=&self.job else{return;};
-        match rx.try_recv(){
-            Ok(result)=>{self.job=None;match result{
-                Ok(Some(ArtFrame::Fresh(_,art)))=>{self.texture=Some(ctx.load_texture("result-art",egui::ColorImage::from_rgba_unmultiplied(art.size,&art.rgba),egui::TextureOptions::LINEAR));},
-                Err(e)=>eprintln!("Result artwork: {e}"),_=>{},
-            }},
-            Err(TryRecvError::Disconnected)=>{self.job=None;eprintln!("Result artwork worker disconnected");},
-            Err(TryRecvError::Empty)=>{},
+        // A gameplay result does not launch artwork decode during the song.
+        // History/recorded results start it on the first visible frame.
+        if self.job.is_none(){if let Some((req,db))=self.request.clone(){
+            match Job::spawn(&self.reaper,"quatrill-result-art",move|stop|cached_artwork(&req,&db,&[],stop)){
+                Ok(job)=>self.job=Some(job),Err(e)=>{self.request=None;eprintln!("Result artwork worker: {e}");},
+            }
+        }}
+        let Some(result)=self.job.as_mut().and_then(Job::poll) else{if self.loading(){ctx.request_repaint_after(Duration::from_millis(33));}return;};
+        self.job=None;self.request=None;
+        match result.and_then(|v|v){
+            Ok(Some(ArtFrame::Fresh(_,art)))=>self.texture=Some(ctx.load_texture("result-art",egui::ColorImage::from_rgba_unmultiplied(art.size,&art.rgba),egui::TextureOptions::LINEAR)),
+            Err(e)=>eprintln!("Result artwork: {e}"),_=>{},
         }
     }
-    pub fn loading(&self)->bool{self.job.is_some()}
+    pub fn loading(&self)->bool{self.request.is_some()||self.job.is_some()}
+    pub fn suspend(&mut self){self.job=None;}
 }
 pub struct Preview {
-    desired:Option<Key>,settled:Option<Key>,generation:u64,changed:Instant,job:Option<Receiver<Decoded>>,
+    desired:Option<Key>,settled:Option<Key>,generation:u64,changed:Instant,job:Option<(u64,Job<Decoded>)>,
     audio:Option<Audio>,pub texture:Option<egui::TextureHandle>,pub status:String,pending_art:Option<ArtFrame>,
-    textures:ByteLru<egui::TextureHandle>,pcm:Arc<Mutex<ByteLru<Source>>>,db_path:PathBuf,
+    reaper:Reaper,textures:ByteLru<egui::TextureHandle>,pcm:Arc<Mutex<ByteLru<Source>>>,db_path:PathBuf,
 }
 impl Preview {
-    pub fn new(db_path:PathBuf)->Self{Self{desired:None,settled:None,generation:0,changed:Instant::now(),job:None,audio:None,texture:None,status:String::new(),pending_art:None,textures:ByteLru::new(ART_BUDGET),pcm:Arc::new(Mutex::new(ByteLru::new(PCM_BUDGET))),db_path}}
+    pub fn new(db_path:PathBuf)->Self{Self{desired:None,settled:None,generation:0,changed:Instant::now(),job:None,audio:None,texture:None,status:String::new(),pending_art:None,reaper:Reaper::default(),textures:ByteLru::new(ART_BUDGET),pcm:Arc::new(Mutex::new(ByteLru::new(PCM_BUDGET))),db_path}}
     pub fn select(&mut self,c:Option<&ChartEntry>,enabled:bool){
         let key=c.filter(|c|c.root_available).map(|c|Key{music:c.music.clone(),art:ArtRequest{dir:c.simfile.parent().unwrap_or(Path::new(".")).to_path_buf(),banner:c.banner.clone(),background:c.background.clone()},start:c.preview_start.filter(|v|v.is_finite()).unwrap_or(0.0).max(0.0),length:c.preview_length.filter(|v|*v>0.0).unwrap_or(12.0).clamp(0.25,30.0),enabled});
-        if self.desired!=key{self.generation=self.generation.wrapping_add(1);self.desired=key;self.settled=None;self.changed=Instant::now();self.audio=None;self.texture=None;self.pending_art=None;self.status=String::new();}
+        if self.desired!=key{if let Some((_,job))=&self.job{job.cancel();}self.generation=self.generation.wrapping_add(1);self.desired=key;self.settled=None;self.changed=Instant::now();self.audio=None;self.texture=None;self.pending_art=None;self.status=String::new();}
     }
     pub fn result_art(&self,c:&ChartEntry)->ResultArt{
         let req=ArtRequest{dir:c.simfile.parent().unwrap_or(Path::new(".")).to_path_buf(),banner:c.banner.clone(),background:c.background.clone()};
         if self.desired.as_ref().is_some_and(|k|k.art==req){
-            if let Some(texture)=&self.texture{return ResultArt{texture:Some(texture.clone()),job:None};}
+            if let Some(texture)=&self.texture{return ResultArt{texture:Some(texture.clone()),request:None,reaper:self.reaper.clone(),job:None};}
         }
-        let db=self.db_path.clone();let (tx,rx)=mpsc::channel();
-        let job=std::thread::Builder::new().name("quatrill-result-art".into()).spawn(move||{let _=tx.send(cached_artwork(&req,&db,&[]));}).ok().map(|_|rx);
-        ResultArt{texture:None,job}
+        ResultArt{texture:None,request:Some((req,self.db_path.clone())),reaper:self.reaper.clone(),job:None}
     }
     pub fn active(&self)->bool{self.job.is_some()||self.audio.is_some()||self.desired!=self.settled}
-    pub fn stop(&mut self){self.select(None,false);}
+    pub fn stop(&mut self){
+        self.select(None,false);
+        // Inactive browse no longer polls the preview job. Transfer its join
+        // handle to the application media reaper rather than retaining output.
+        self.job=None;
+    }
+    pub fn shutdown(&mut self){self.stop();self.reaper.shutdown();}
+    pub fn reap(&self){self.reaper.poll();}
+    fn accept(&mut self,generation:u64,result:Result<Decoded,String>){
+        // Even a failed/panicking retired worker belongs to its old request.
+        // It must not mark a new selection settled or clear its loading state.
+        if self.generation!=generation{return;}
+        let d=match result{Ok(d)=>d,Err(e)=>{eprintln!("Preview worker: {e}");self.status.clear();self.settled=self.desired.clone();return;}};
+        self.settled=self.desired.clone();self.status.clear();
+        match d.art{Ok(v)=>self.pending_art=v,Err(e)=>eprintln!("Preview artwork: {e}")};
+        match d.audio{Ok(Some(s))=>match Audio::open(s.looped(),Some(256),1.0,crate::ticks_ns,None){Ok(a)=>{a.send(Command::MusicVolume(0.55));self.audio=Some(a);},Err(e)=>{eprintln!("Preview audio: {e}");self.status.clear();}},Ok(None)=>{},Err(e)=>{eprintln!("Preview audio: {e}");self.status.clear();}}
+    }
     pub fn tick(&mut self){
-        if let Some(rx)=&self.job{match rx.try_recv(){
-            Ok(d)=>{self.job=None;if self.generation==d.generation{self.settled=self.desired.clone();self.status.clear();match d.art{Ok(v)=>self.pending_art=v,Err(e)=>eprintln!("Preview artwork: {e}")};match d.audio{Ok(Some(s))=>match Audio::open(s.looped(),Some(256),1.0,crate::ticks_ns,None){Ok(a)=>{a.send(Command::MusicVolume(0.55));self.audio=Some(a);},Err(e)=>{eprintln!("Preview audio: {e}");self.status.clear();}},Ok(None)=>{},Err(e)=>{eprintln!("Preview audio: {e}");self.status.clear();}}}},
-            Err(TryRecvError::Disconnected)=>{self.job=None;self.settled=self.desired.clone();eprintln!("Preview worker disconnected");self.status.clear();},Err(TryRecvError::Empty)=>{}
-        }}
+        if let Some((generation,result))=self.job.as_mut().and_then(|(generation,job)|job.poll().map(|result|(*generation,result))){
+            self.job=None;
+            self.accept(generation,result);
+        }
         if let Some(a)=self.audio.as_mut(){match a.poll(crate::ticks_ns()){Ok(s)=>{if s.stream_errors>0{self.audio=None;eprintln!("Preview audio stream error");self.status.clear();}},Err(e)=>{self.audio=None;eprintln!("Preview audio: {e}");self.status.clear();}}}
         if self.job.is_none() && self.desired!=self.settled && self.changed.elapsed()>=Duration::from_millis(220){if let Some(key)=self.desired.clone(){
-            let (tx,rx)=mpsc::channel();self.status="Loading preview".into();
+            self.status="Loading preview".into();
             let generation=self.generation;let textures=self.textures.keys();let pcm=Arc::clone(&self.pcm);let db_path=self.db_path.clone();
-            match std::thread::Builder::new().name("quatrill-preview".into()).spawn(move||{
-                let audio=cached_audio(&key,&pcm);let art=cached_artwork(&key.art,&db_path,&textures);let _=tx.send(Decoded{generation,audio,art});
-            }){Ok(_)=>self.job=Some(rx),Err(e)=>{self.settled=self.desired.clone();eprintln!("Preview worker: {e}");self.status.clear();}}
+            match Job::spawn(&self.reaper,"quatrill-preview",move|stop|{
+                let audio=cached_audio(&key,&pcm,stop);let art=cached_artwork(&key.art,&db_path,&textures,stop);Decoded{audio,art}
+            }){Ok(job)=>self.job=Some((generation,job)),Err(e)=>{self.settled=self.desired.clone();eprintln!("Preview worker: {e}");self.status.clear();}}
+
         }}
     }
     pub fn upload(&mut self,ctx:&egui::Context){
@@ -304,6 +336,71 @@ mod tests {
         }
     }
     impl Drop for Fixture{fn drop(&mut self){let _=std::fs::remove_dir_all(&self.0);}}
+    #[test]
+    fn r06_stopped_preview_discards_inflight_generation() {
+        let f = Fixture::new(&[]);
+        let mut preview = Preview::new(f.0.join("media.db"));
+        preview.desired = Some(Key { music: None, art: f.request(None, None),
+                                    start: 0.0, length: 12.0, enabled: false });
+        let generation = preview.generation;
+        preview.stop();
+        assert_ne!(preview.generation, generation);
+        // Inject a completed stale decode; no real worker, SDL or CPAL needed.
+        preview.accept(generation,Ok(Decoded { audio: Ok(None),
+            art: Ok(Some(ArtFrame::Fresh(None, Artwork { size: [1, 1], rgba: vec![0; 4] })))
+        }));
+        assert!(preview.pending_art.is_none());
+        assert!(preview.audio.is_none());
+        assert!(preview.job.is_none());
+        assert!(!preview.active());
+    }
+
+    #[test]
+    fn stale_preview_failure_does_not_settle_new_selection(){
+        let f=Fixture::new(&[]);
+        let mut preview=Preview::new(f.0.join("media.db"));
+        let old=preview.generation;
+        preview.generation=old.wrapping_add(1);
+        preview.desired=Some(Key{music:None,art:f.request(None,None),start:0.0,length:12.0,enabled:false});
+        preview.status="Loading preview".into();
+        preview.accept(old,Err("retired worker failed".into()));
+        assert!(preview.settled.is_none());
+        assert_eq!(preview.status,"Loading preview");
+        preview.accept(preview.generation,Err("current worker failed".into()));
+        assert!(preview.settled==preview.desired);
+        assert!(preview.status.is_empty());
+    }
+
+    #[test]
+    fn stop_retires_preview_without_waiting_for_worker(){
+        let f=Fixture::new(&[]);
+        let mut preview=Preview::new(f.0.join("media.db"));
+        let (tx,rx)=std::sync::mpsc::channel();
+        let (done_tx,done)=std::sync::mpsc::channel();
+        let job=Job::spawn(&preview.reaper,"test-preview-stop",move|stop|{
+            let released=rx.recv_timeout(Duration::from_secs(2)).is_ok();
+            done_tx.send(released&&stop.load(std::sync::atomic::Ordering::Relaxed)).unwrap();
+            Decoded{audio:Ok(None),art:Ok(None)}
+        }).unwrap();
+        preview.job=Some((preview.generation,job));
+        preview.stop();
+        assert!(!preview.active());
+        tx.send(()).unwrap();
+        preview.shutdown();
+        assert!(done.recv().unwrap());
+    }
+
+    #[test]
+    fn result_art_suspension_keeps_request_without_live_job(){
+        let f=Fixture::new(&[]);let reaper=Reaper::default();
+        let mut art=ResultArt{texture:None,request:Some((f.request(None,None),f.0.join("media.db"))),reaper:reaper.clone(),job:None};
+        assert!(art.loading());assert!(art.job.is_none());
+        let (tx,rx)=std::sync::mpsc::channel();
+        art.job=Some(Job::spawn(&reaper,"test-art",move|stop|{rx.recv().unwrap();check_cancel(stop)?;Ok(None)}).unwrap());
+        art.suspend();assert!(art.job.is_none()&&art.request.is_some());
+        tx.send(()).unwrap();reaper.shutdown();
+    }
+
     #[test]
     fn movie_banner_uses_static_sibling_or_background(){
         let f=Fixture::new(&["Mina-bn.avi","Mina-bn.png","Mina-bg1.jpg","Jubo.png"]);

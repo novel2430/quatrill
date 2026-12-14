@@ -2,7 +2,7 @@
 //! Decode only once, persist a bounded RGBA PAM copy, never reference the source.
 use super::*;
 use crate::ui::preview::{self,Artwork};
-use std::{fs,io::{Read,Write},path::{Path,PathBuf},sync::mpsc::{self,Receiver,TryRecvError}};
+use std::{fs,io::{Read,Write},path::{Path,PathBuf},thread::JoinHandle};
 
 const MAX_BYTES:u64=1024*1024*4+512;
 #[derive(Clone,Copy,Debug)]pub(super) enum Control{Choose,Reset,Parent,Home,Cancel,Entry(usize)}
@@ -10,7 +10,7 @@ struct Entry{path:PathBuf,dir:bool}
 struct Picker{dir:PathBuf,entries:Vec<Entry>}
 #[derive(Default)]pub(super) struct State{
     loaded:bool,texture:Option<egui::TextureHandle>,custom:bool,
-    job:Option<Receiver<Result<Option<Artwork>,String>>>,picker:Option<Picker>,error:Option<String>,interactive:bool,success:Option<&'static str>,
+    job:Option<JoinHandle<Result<Option<Artwork>,String>>>,picker:Option<Picker>,error:Option<String>,interactive:bool,success:Option<&'static str>,
 }
 fn path()->Result<PathBuf,String>{Ok(crate::scores::path()?.with_file_name("profile-avatar.pam"))}
 fn home()->PathBuf{std::env::var_os("HOME").map(PathBuf::from).filter(|p|p.is_dir()).unwrap_or_else(||PathBuf::from("/"))}
@@ -41,22 +41,29 @@ fn import(source:&Path,dest:&Path)->Result<Option<Artwork>,String>{
     let a=preview::image(source)?;save(dest,&a)?;Ok(Some(a))
 }
 fn reset(p:&Path)->Result<Option<Artwork>,String>{match fs::remove_file(p){Ok(())=>Ok(None),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(None),Err(e)=>Err(error(e))}}
+impl Drop for State {
+    fn drop(&mut self) {
+        // An explicit import/reset is durable, not speculative preview work.
+        // Memory survives navigation; only final teardown waits for it.
+        if let Some(job)=self.job.take(){match job.join(){Ok(Ok(_))=>{},Ok(Err(e))=>eprintln!("Avatar shutdown: {e}"),Err(_)=>eprintln!("Avatar worker panicked")}}
+    }
+}
 fn crop_uv([w,h]:[usize;2])->Rect{
     let w=w.max(1) as f32;let h=h.max(1) as f32;let size=egui::vec2((h/w).min(1.0),(w/h).min(1.0));
     Rect::from_center_size(pos2(0.5,0.5),size)
 }
 impl State{
     fn start(&mut self,work:impl FnOnce()->Result<Option<Artwork>,String>+Send+'static){
-        if self.job.is_some(){return;}self.error=None;let(tx,rx)=mpsc::channel();
-        match std::thread::Builder::new().name("quatrill-avatar".into()).spawn(move||{let _=tx.send(work());}){Ok(_)=>self.job=Some(rx),Err(e)=>self.error=Some(error(e))}
+        if self.job.is_some(){return;}self.error=None;
+        match std::thread::Builder::new().name("quatrill-avatar".into()).spawn(work){Ok(handle)=>self.job=Some(handle),Err(e)=>self.error=Some(error(e))}
     }
     pub(super) fn loaded(&self)->bool{self.loaded}
     pub(super) fn take_success(&mut self)->Option<&'static str>{self.success.take()}
     pub(super) fn take_error(&mut self)->Option<(String,bool)>{self.error.take().map(|e|(e,self.interactive))}
     pub(super) fn poll(&mut self,ctx:&egui::Context){
         if !self.loaded{self.loaded=true;self.custom=path().is_ok_and(|p|p.exists());self.start(||load(&path()?));}
-        let result=match self.job.as_ref().map(|r|r.try_recv()){Some(Ok(r))=>r,Some(Err(TryRecvError::Disconnected))=>Err("Avatar worker stopped".into()),_=>return};
-        self.job=None;match result{Ok(art)=>{if self.interactive{self.success=Some(if art.is_some(){"Avatar updated."}else{"Avatar reset."});}self.custom=art.is_some();self.texture=art.map(|a|ctx.load_texture("profile-avatar",egui::ColorImage::from_rgba_unmultiplied(a.size,&a.rgba),egui::TextureOptions::LINEAR));self.error=None;},Err(e)=>self.error=Some(e)}
+        if !self.job.as_ref().is_some_and(|job|job.is_finished()){return;}
+        let result=self.job.take().unwrap().join().unwrap_or_else(|_|Err("Avatar worker panicked".into()));match result{Ok(art)=>{if self.interactive{self.success=Some(if art.is_some(){"Avatar updated."}else{"Avatar reset."});}self.custom=art.is_some();self.texture=art.map(|a|ctx.load_texture("profile-avatar",egui::ColorImage::from_rgba_unmultiplied(a.size,&a.rgba),egui::TextureOptions::LINEAR));self.error=None;},Err(e)=>self.error=Some(e)}
     }
     pub(super) fn picker_open(&self)->bool{self.picker.is_some()}
     pub(super) fn close_picker(&mut self){self.picker=None;}
@@ -131,6 +138,10 @@ impl State{
 #[cfg(test)]mod tests{
     use super::*;
     #[test]fn crop_center_preserves_aspect(){for size in [[10,10],[40,20],[20,40],[1024,1],[1,1024]]{let r=crop_uv(size);assert_eq!(r.center(),pos2(0.5,0.5));assert!((r.width()*size[0] as f32-r.height()*size[1] as f32).abs()<0.01);assert!(r.left()>=0.0&&r.right()<=1.0&&r.top()>=0.0&&r.bottom()<=1.0);}}
+    #[test]fn shutdown_waits_for_explicit_avatar_work(){
+        let (tx,rx)=std::sync::mpsc::channel();let mut state=State::default();
+        state.start(move||{tx.send(()).unwrap();Ok(None)});drop(state);assert!(rx.try_recv().is_ok());
+    }
     #[test]fn cache_roundtrip_reset_and_failed_import(){let dir=std::env::temp_dir().join(format!("quatrill-avatar-test-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));fs::create_dir_all(&dir).unwrap();let p=dir.join("avatar.pam");assert!(load(&p).unwrap().is_none());let a=Artwork{size:[2,1],rgba:vec![1,2,3,4,5,6,7,8]};save(&p,&a).unwrap();let b=load(&p).unwrap().unwrap();assert_eq!(b.size,a.size);assert_eq!(b.rgba,a.rgba);assert!(import(&dir.join("missing.png"),&p).is_err());assert_eq!(load(&p).unwrap().unwrap().rgba,a.rgba);assert!(reset(&p).unwrap().is_none());assert!(load(&p).unwrap().is_none());fs::remove_dir_all(dir).unwrap();}
     #[test]fn picker_filters_and_sorts(){let dir=std::env::temp_dir().join(format!("quatrill-avatar-picker-{}-{}",std::process::id(),std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));fs::create_dir_all(dir.join("z-folder")).unwrap();fs::create_dir_all(dir.join(".hidden-folder")).unwrap();for name in ["b.JPG","a.webp","c.png","d.gif","e.png.exe",".hidden.png",".hidden.webp"]{fs::write(dir.join(name),[]).unwrap();}let p=entries(&dir).unwrap();assert_eq!(p.entries.len(),4);assert!(p.entries[0].dir);assert_eq!(p.entries.iter().map(|e|e.path.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>(),["z-folder","a.webp","b.JPG","c.png"]);fs::remove_dir_all(dir).unwrap();}
 }

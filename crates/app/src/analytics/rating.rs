@@ -119,6 +119,7 @@ fn calculate(score_db:PathBuf,library_db:PathBuf,stop:&AtomicBool)->Result<usize
     conn.busy_timeout(Duration::from_millis(500)).map_err(err)?;
     let pending=pending(&conn)?;if pending.is_empty()||stop.load(Ordering::Relaxed){return Ok(0);}
     let charts=Library::open_reader(&library_db)?.charts()?;
+    if stop.load(Ordering::Relaxed){return Ok(0);}
     let mut by_id=HashMap::<&str,Vec<&ChartEntry>>::new();for c in &charts{if c.root_available{by_id.entry(&c.chart_id).or_default().push(c);}}
     let calc=Calculator::new()?;let mut previous=String::new();let mut loaded=None;let mut count=0;
     for p in pending{
@@ -128,7 +129,10 @@ fn calculate(score_db:PathBuf,library_db:PathBuf,stop:&AtomicBool)->Result<usize
             previous=p.chart_id.clone();
         }
         let Some(rows)=loaded.as_ref() else{continue;};
-        match calc.calculate_ssr_rows(rows,p.rate as f32,(p.accuracy/100.0) as f32){
+        if stop.load(Ordering::Relaxed){break;}
+        let result=calc.calculate_ssr_rows(rows,p.rate as f32,(p.accuracy/100.0) as f32);
+        if stop.load(Ordering::Relaxed){break;}
+        match result{
             Ok(v)=>{cache(&conn,&p,v)?;count+=1;},Err(e)=>eprintln!("SSR score {}: {e}",p.id),
         }
     }
@@ -191,9 +195,13 @@ impl Worker{
         for (stage,result) in results.try_iter(){self.record(stage,result);}
         if joined.is_err(){self.record(Stage::Worker,Err("Analytics worker panicked".into()));}else{self.record(Stage::Worker,Ok(0));}
     }
-    pub fn stop(&mut self){if let Some(job)=self.job.take(){job.stop.store(true,Ordering::Relaxed);self.finish(job);self.dirty=true;}}
+    /// Suspend background computation without joining on the UI/gameplay transition.
+    /// Keep the handle until poll observes completion; never overlap two writers.
+    pub fn suspend(&mut self){if let Some(job)=&self.job{job.stop.store(true,Ordering::Relaxed);self.dirty=true;}}
+    /// Only application shutdown may wait for an outstanding analytics job.
+    pub fn shutdown(&mut self){self.suspend();if let Some(job)=self.job.take(){self.finish(job);}}
 }
-impl Drop for Worker{fn drop(&mut self){self.stop();}}
+impl Drop for Worker{fn drop(&mut self){self.shutdown();}}
 
 #[cfg(test)]mod tests{
     use super::*;
@@ -202,6 +210,15 @@ impl Drop for Worker{fn drop(&mut self){self.stop();}}
         assert_eq!(w.take_notifications(),vec![Stage::Patterns,Stage::Timing]);w.request();w.record(Stage::Patterns,Err("p".into()));assert!(w.take_notifications().is_empty());
         w.record(Stage::Patterns,Ok(2));w.record(Stage::Patterns,Err("p".into()));assert_eq!(w.take_notifications(),vec![Stage::Patterns]);
         w.request_user();w.record(Stage::Timing,Err("t".into()));assert_eq!(w.take_notifications(),vec![Stage::Timing]);
+    }
+    #[test]fn suspend_retains_running_job_until_reaped(){
+        let (tx,rx)=std::sync::mpsc::channel();let (release_tx,release)=std::sync::mpsc::channel();
+        let stop=Arc::new(AtomicBool::new(false));let flag=stop.clone();
+        let handle=thread::spawn(move||{release.recv().unwrap();assert!(flag.load(Ordering::Relaxed));drop(tx);});
+        let mut w=Worker::default();w.job=Some(Job{stop:stop.clone(),done:Arc::new(AtomicBool::new(false)),handle,results:rx});
+        w.suspend();assert!(stop.load(Ordering::Relaxed));assert!(w.dirty&&w.job.is_some());
+        assert!(!w.poll(std::path::Path::new(""),false));assert!(w.job.is_some());
+        release_tx.send(()).unwrap();w.shutdown();assert!(w.job.is_none());
     }
     #[test]fn join_preserves_stage_failure_before_panic(){
         let (tx,results)=std::sync::mpsc::channel();let handle=std::thread::spawn(move||{tx.send((Stage::Patterns,Err("fixture".into()))).unwrap();panic!("fixture");});

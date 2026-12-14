@@ -349,18 +349,20 @@ mod category_tests{
         });
     }
     #[test]fn calibration_round_trip_preserves_category_and_parent_focus(){
-        use super::super::navigation::{Page,PageStack};
+        use super::super::activity::{Activity,ActivityStack};
         egui::__run_test_ui(|ui|{
-            let mut n=SettingsNav::default();let mut pages=PageStack::default();pages.push(Page::Settings);
-            pass(&mut n,pages.nav(),ui,0,None,Some(Category::Timing));
-            pass(&mut n,pages.nav(),ui,1,Some(NavCommand::Activate),None);
-            pass(&mut n,pages.nav(),ui,2,None,None);
-            pass(&mut n,pages.nav(),ui,3,Some(NavCommand::Move(Direction::Down)),None);
-            let before=pages.nav().active().unwrap().item.clone();
-            n.suspend();pages.push(Page::Calibration);assert!(pages.pop());n.suspend();
-            pass(&mut n,pages.nav(),ui,4,None,None);
-            assert_eq!(n.category(),Category::Timing);assert_eq!(pages.nav().active().unwrap().item,before);
-            n.reset();assert_eq!(n.category(),Category::Appearance);
+            let mut stack=ActivityStack::default();assert!(stack.push(Activity::Settings(SettingsNav::default())));
+            let (n,nav)=stack.settings();
+            pass(n,nav,ui,0,None,Some(Category::Timing));
+            pass(n,nav,ui,1,Some(NavCommand::Activate),None);
+            pass(n,nav,ui,2,None,None);
+            pass(n,nav,ui,3,Some(NavCommand::Move(Direction::Down)),None);
+            let before=nav.active().unwrap().item.clone();
+            assert!(stack.push(Activity::Calibration(Box::default())));assert!(stack.pop());
+            let (n,nav)=stack.settings();pass(n,nav,ui,4,None,None);
+            assert_eq!(n.category(),Category::Timing);assert_eq!(nav.active().unwrap().item,before);
+            assert!(stack.pop());assert!(stack.push(Activity::Settings(SettingsNav::default())));
+            assert_eq!(stack.settings().0.category(),Category::Appearance);
         });
     }
     #[test]fn category_group_aliases_cover_existing_controls(){

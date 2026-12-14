@@ -5,7 +5,7 @@ use quatrill_content::{LoadedChart,library::ChartEntry};
 use crate::{game::Game,scores::{Ranked,SaveStatus,RecordedScore}};
 use super::{gameplay::Actions,preview::ResultArt,theme::Theme};
 
-pub fn timing_bins(j:&Game<'_>)->[usize;19]{
+pub fn timing_bins(j:&Game)->[usize;19]{
     // 20 ms bins centred on zero, outer bins include all outliers.
     let mut bins=[0;19];
     for e in &j.engine.events{if let Some(us)=e.offset_us{if e.kind.is_hit(){let i=((us as f64/20_000.0).round() as i64+9).clamp(0,18) as usize;bins[i]+=1;}}}
@@ -138,7 +138,7 @@ fn song(ui:&mut egui::Ui,t:&Theme,title:&str,artist:&str,difficulty:&str,rate:f6
         None=>{ui.label(RichText::new("Local scores unavailable for this session.").color(t.muted));},
     }
 }
-pub fn draw(ctx:&egui::Context,t:&Theme,c:&LoadedChart,j:&Game<'_>,rate:f64,msd:Option<f32>,status:&SaveStatus,bins:&[usize;19],library:bool,entry:Option<&ChartEntry>,art:Option<&ResultArt>,history:Option<&Result<Vec<Ranked>,String>>,nav:&mut super::session_nav::SessionNav)->Actions{
+pub fn draw(ctx:&egui::Context,t:&Theme,c:&LoadedChart,j:&Game,rate:f64,msd:Option<f32>,status:&SaveStatus,bins:&[usize;19],library:bool,entry:Option<&ChartEntry>,art:Option<&ResultArt>,history:Option<&Result<Vec<Ranked>,String>>,nav:&mut super::session_nav::SessionNav)->Actions{
     use super::{session_nav::Action as SA,navigation::controller::TargetKind};
     let mut actions=Actions::default();nav.begin();
     let mut root=egui::Ui::new(ctx.clone(),egui::Id::new("quatrill-results-root"),egui::UiBuilder::new().layer_id(egui::LayerId::background()).max_rect(ctx.content_rect()));

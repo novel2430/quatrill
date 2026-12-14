@@ -1,5 +1,6 @@
 //! P1-R02: audio source, real-time mixer, timestamped CPAL output and clock mapping.
 mod source;
+pub mod process;
 pub mod video;
 mod mixer;
 mod output;

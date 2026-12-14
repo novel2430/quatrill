@@ -4,7 +4,7 @@
 
 A lightweight, low-latency 4K rhythm game written in Rust, focused on precise timing, responsive hit feedback, and keyboard-first interaction. Linux first; reads Etterna-compatible SM/SSC charts.
 
-**Status:** Phase 3 R04 navigation integration (final local regression pending). Library, gameplay, score history, Replay, calibration and structured keyboard navigation are implemented. Release/performance validation and full Etterna parity remain pending. Reference repositories are not build dependencies.
+**Status:** Phase 3 R06-R1 architecture consolidation (final local verification pending). R05 features are implemented, including cross-pack search, NoteSkins, local scores, Replay, calibration and player analytics. The application uses a single runtime and an owning Activity Stack. See [R06-R1 architecture and acceptance notes](reports/P3/R06/round1-f.md). Component consolidation, release/performance validation and full Etterna parity remain pending. Reference repositories are not build dependencies.
 
 Quick start (after setup):
 

@@ -177,10 +177,10 @@ impl Store {
     // Only completed manual attempts from the Library are eligible. One atomic
     // row contains both the summary and raw replay inputs; no orphan files.
     #[cfg(test)]
-    pub fn save(&mut self,id:&str,title:&str,artist:&str,difficulty:&str,chart:&CompiledChart,j:&Game<'_>,rate:f64,msd:Option<f32>,options:&Options)->Result<SaveStatus,String>{
+    pub fn save(&mut self,id:&str,title:&str,artist:&str,difficulty:&str,chart:&CompiledChart,j:&Game,rate:f64,msd:Option<f32>,options:&Options)->Result<SaveStatus,String>{
         self.save_with_attempt(id,title,artist,difficulty,chart,j,rate,msd,options,None)
     }
-    pub(crate) fn save_with_attempt(&mut self,id:&str,title:&str,artist:&str,difficulty:&str,chart:&CompiledChart,j:&Game<'_>,rate:f64,msd:Option<f32>,options:&Options,attempt:Option<&crate::analytics::Attempt>)->Result<SaveStatus,String>{
+    pub(crate) fn save_with_attempt(&mut self,id:&str,title:&str,artist:&str,difficulty:&str,chart:&CompiledChart,j:&Game,rate:f64,msd:Option<f32>,options:&Options,attempt:Option<&crate::analytics::Attempt>)->Result<SaveStatus,String>{
         if let Some(status)=j.replay_status(){return Ok(status);}
         if j.autoplay(){return Ok(SaveStatus::Autoplay);}
         if !j.complete||j.restart_pending||j.engine.score.total_heads==0{return Ok(SaveStatus::Unranked);}
@@ -352,7 +352,7 @@ fn best(conn:&Connection,id:&str,rate:f64)->Result<Option<Best>,String>{
         let chart=CompiledChart::new(vec![Note{row:0,lane:0,kind:NoteKind::Tap,hit_us:0,tail_row:None,end_us:None,judgable:true,keysound_index:None}]);
         let mut db=Store::init(Connection::open_in_memory().unwrap()).unwrap();let options=Options::default();
         let mut game=Game::new(&chart,1.0,false,0.0,Mode::H0,false);
-        let save=|db:&mut Store,j:&Game<'_>,id:&str,rate:f64|db.save(id,"Song","Artist","Hard",&chart,j,rate,None,&options).unwrap();
+        let save=|db:&mut Store,j:&Game,id:&str,rate:f64|db.save(id,"Song","Artist","Hard",&chart,j,rate,None,&options).unwrap();
         assert!(matches!(save(&mut db,&game,"a",1.0),SaveStatus::Unranked));
         game.engine.input(Edge{source_us:0,lane:0,down:true});game.engine.advance(500_000);game.complete=true;
         assert!(matches!(save(&mut db,&game,"a",1.0),SaveStatus::Saved{new_best:true,..}));

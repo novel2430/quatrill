@@ -3,26 +3,26 @@ use quatrill_media::{Audio,Command};
 use crate::feedback::{Feedback,Mode};
 use std::{io::Write,path::Path};
 
-pub struct Game<'a> {
-    chart:&'a CompiledChart, rate:f64, pub engine:Engine, epoch:Option<u64>,
+pub struct Game {
+    chart:CompiledChart, rate:f64, pub engine:Engine, epoch:Option<u64>,
     auto:Option<AutoPlayer>, replay:Option<crate::replay::Playback>, offset_seconds:f64,
     pub timing:crate::timing::TimingContext,
     pub feedback:Feedback, sound_enabled:bool, feedback_cursor:usize, roll_seen:[u64;4], pub complete:bool, pub last:Option<Judgment>, pub last_offset:Option<i64>,
     pub clock_rejected:u64, pub end:f64, pub start:f64, pub restart_pending:bool, seek_pending:bool,
 }
 fn us(s:f64)->i64{(s*1e6).round() as i64}
-impl<'a> Game<'a> {
+impl Game {
     #[cfg(test)]
-    pub fn new(chart:&'a CompiledChart,rate:f64,autoplay:bool,offset_ms:f64,mode:Mode,sound_enabled:bool)->Self {
+    pub fn new(chart:&CompiledChart,rate:f64,autoplay:bool,offset_ms:f64,mode:Mode,sound_enabled:bool)->Self {
         Self::with_timing(chart,rate,autoplay,crate::timing::TimingContext::recorded(offset_ms,0.0),mode,sound_enabled)
     }
-    pub fn with_timing(chart:&'a CompiledChart,rate:f64,autoplay:bool,timing:crate::timing::TimingContext,mode:Mode,sound_enabled:bool)->Self {
+    pub fn with_timing(chart:&CompiledChart,rate:f64,autoplay:bool,timing:crate::timing::TimingContext,mode:Mode,sound_enabled:bool)->Self {
         let first=chart.notes().first().map(|n|n.hit_us).unwrap_or(0) as f64/1e6;
         let last=chart.notes().iter().map(|n|n.end_us.unwrap_or(n.hit_us).max(n.hit_us)).max().unwrap_or(0) as f64/1e6;
         // Positive offset advances chart time relative to audio, in real ms.
         let offset_seconds=timing.judgment_seconds(rate);
         let mut engine=Engine::new(chart,rate);if !autoplay{engine.record_operations();}
-        Self{chart,rate,engine,epoch:None,replay:None,auto:autoplay.then(||AutoPlayer::new(chart,rate)),offset_seconds,timing,feedback:Feedback::new(mode),sound_enabled,feedback_cursor:0,roll_seen:[0;4],complete:false,last:None,last_offset:None,clock_rejected:0,start:(first-offset_seconds).min(0.0)-2.0*rate,end:(last-offset_seconds).max(0.0)+rate, restart_pending:false,seek_pending:false}
+        Self{chart:chart.clone(),rate,engine,epoch:None,replay:None,auto:autoplay.then(||AutoPlayer::new(chart,rate)),offset_seconds,timing,feedback:Feedback::new(mode),sound_enabled,feedback_cursor:0,roll_seen:[0;4],complete:false,last:None,last_offset:None,clock_rejected:0,start:(first-offset_seconds).min(0.0)-2.0*rate,end:(last-offset_seconds).max(0.0)+rate, restart_pending:false,seek_pending:false}
     }
     pub fn autoplay(&self)->bool {self.auto.is_some()}
     pub fn replaying(&self)->bool{self.replay.is_some()}
@@ -41,7 +41,7 @@ impl<'a> Game<'a> {
         let mut edges=auto.edges().to_vec();
         for edge in &mut edges{edge.source_us=edge.source_us.saturating_add((shifts[edge.lane]*self.rate).round() as i64);}
         edges.sort_by_key(|e|(e.source_us,e.lane));
-        self.engine=Engine::new(self.chart,self.rate);
+        self.engine=Engine::new(&self.chart,self.rate);
         let last=edges.last().map(|e|e.source_us).unwrap_or(0);
         for edge in edges{self.engine.input(edge);}
         let end=us(self.end+self.offset_seconds).max(last.saturating_add(us(self.rate)));
@@ -54,7 +54,7 @@ impl<'a> Game<'a> {
     fn sync(&mut self,epoch:u64)->bool {
         if self.epoch.is_some_and(|e|epoch<e) {return false;}
         if self.epoch!=Some(epoch) {
-            self.engine=Engine::new(self.chart,self.rate);if !self.assisted(){self.engine.record_operations();}if let Some(a)=self.auto.as_mut(){a.reset();}if let Some(r)=self.replay.as_mut(){r.reset();}self.epoch=Some(epoch);self.feedback.clear();self.feedback_cursor=0;self.roll_seen=[0;4];self.complete=false;self.last=None;self.last_offset=None;self.clock_rejected=0;self.restart_pending=false;
+            self.engine=Engine::new(&self.chart,self.rate);if !self.assisted(){self.engine.record_operations();}if let Some(a)=self.auto.as_mut(){a.reset();}if let Some(r)=self.replay.as_mut(){r.reset();}self.epoch=Some(epoch);self.feedback.clear();self.feedback_cursor=0;self.roll_seen=[0;4];self.complete=false;self.last=None;self.last_offset=None;self.clock_rejected=0;self.restart_pending=false;
         }
         !self.restart_pending
     }
@@ -165,6 +165,22 @@ mod tests {
     use super::*;
     use quatrill_core::chart::{Note,NoteKind};
     fn note(t:i64,lane:u8,kind:NoteKind,end:Option<i64>)->Note{Note{row:0,lane,kind,hit_us:t,tail_row:end.map(|_|48),end_us:end,judgable:true,keysound_index:None}}
+    #[test] fn attempt_outlives_its_chart_source_and_resets_independently(){
+        let mut attempt={
+            let chart=CompiledChart::new(vec![note(0,0,NoteKind::Tap,None)]);
+            Game::new(&chart,1.0,false,0.0,Mode::H0,false)
+        };
+        assert!(attempt.sync(1));
+        attempt.engine.input(Edge{source_us:0,lane:0,down:true});
+        assert_eq!(attempt.engine.score.combo,1);
+        attempt.restart_from(1);
+        assert!(!attempt.sync(1));
+        assert!(attempt.sync(2));
+        assert_eq!(attempt.engine.score.combo,0);
+        assert!(attempt.engine.operations().unwrap().is_empty());
+        attempt.engine.input(Edge{source_us:0,lane:0,down:true});
+        assert_eq!(attempt.engine.score.combo,1);
+    }
     #[test] fn visual_offset_never_changes_engine_operations(){
         use crate::timing::TimingContext;
         let chart=CompiledChart::new(vec![note(1_000_000,0,NoteKind::Tap,None),note(1_500_000,1,NoteKind::Hold,Some(2_000_000))]);
@@ -211,6 +227,37 @@ mod tests {
             assert_eq!(g.timing.visual_ms,17.0);
         }
     }
+    // R06-R1-A: a retry is acknowledged by the audio epoch, not by a frame.
+    #[test]
+    fn r06_repeated_attempt_epochs_reject_stale_audio_and_reset_journal() {
+        let chart = CompiledChart::new(vec![note(1_000_000, 0, NoteKind::Tap, None)]);
+        let mut g = Game::new(&chart, 1.0, false, 0.0, Mode::H0, false);
+        for epoch in 1..=100_u64 {
+            g.update_position(0.0, epoch, true, 1, |_| {});
+            assert_eq!(g.attempt_epoch(), Some(epoch));
+            assert!(!g.complete && !g.restart_pending);
+            assert!(g.engine.events.is_empty());
+            g.engine.input(Edge { source_us: 1_000_000, lane: 0, down: true });
+            g.update_position(g.end, epoch, true, 2, |_| {});
+            assert!(g.complete);
+            assert_eq!(g.engine.score.counts, [1, 0, 0, 0, 0, 0]);
+            let journal = g.engine.operations().unwrap().to_vec();
+            g.restart_from(epoch);
+            g.update_position(g.end, epoch, true, 3, |_| panic!("stale feedback"));
+            assert!(g.restart_pending);
+            assert_eq!(g.engine.operations().unwrap(), journal.as_slice());
+            g.update_position(0.0, epoch + 1, true, 4, |_| {});
+            assert!(g.engine.events.is_empty());
+            assert!(g.engine.edges.is_empty());
+            assert_eq!(g.engine.score.counts, [0; 6]);
+            let fresh = g.engine.operations().unwrap().to_vec();
+            g.update_position(g.end, epoch, true, 5, |_| panic!("old epoch feedback"));
+            assert_eq!(g.attempt_epoch(), Some(epoch + 1));
+            assert_eq!(g.engine.operations().unwrap(), fresh.as_slice());
+            assert!(!g.complete);
+        }
+    }
+
     #[test] fn feedback_consumes_each_judgment_once_including_passive_mine(){
         let chart=CompiledChart::new(vec![note(0,0,NoteKind::Tap,None),note(300_000,1,NoteKind::Mine,None)]);
         let mut g=Game::new(&chart,1.0,false,0.0,Mode::H2,true);let mut cmds=Vec::new();
