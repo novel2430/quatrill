@@ -124,6 +124,13 @@ use quatrill_core::{chart::{Note,NoteKind},judgment::Edge};
     let a=&h.songs[0];let b=&h.songs[1];
     assert_eq!((h.records[a.latest].id,h.records[a.best].id,a.attempts),(6,2,6));
     assert_eq!((h.records[b.latest].id,h.records[b.best].id,b.attempts),(5,5,1));
+    // The latest record determines the best's rate AND engine scope, while
+    // attempts continue to count every record for the chart.
+    for id in [3_i64,4]{
+        db.conn.execute("UPDATE scores SET played_at=?1 WHERE id=?2",params![600+id,id]).unwrap();
+        let h=db.history().unwrap();let a=&h.songs[0];
+        assert_eq!((h.records[a.latest].id,h.records[a.best].id,a.attempts),(id,id,6));
+    }
 }
 #[test]fn score_roundtrip_pb_rate_and_assisted(){
     let chart=CompiledChart::new(vec![Note{row:0,lane:0,kind:NoteKind::Tap,hit_us:0,tail_row:None,end_us:None,judgable:true,keysound_index:None}]);

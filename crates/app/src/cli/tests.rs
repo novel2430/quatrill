@@ -87,3 +87,22 @@ fn global_color_is_consumed_only_at_the_boundary() {
     assert_eq!(color_mode(&mut args).unwrap(),ColorMode::Always);
     assert!(parse(args).is_err());
 }
+
+#[test]fn unattended_is_only_timed_gameplay_autoplay_capture(){
+    let cap=direct(&["dev","capture","gameplay","x","--output","out","--seconds","20","--autoplay","--unattended"]);
+    assert!(cap.capture.unattended);
+    assert!(!direct(&["play","x","--autoplay"]).capture.unattended);
+    for args in [&["dev","capture","gameplay","x","--output","out","--seconds","20","--unattended"][..],
+        &["dev","capture","gameplay","x","--output","out","--autoplay","--unattended"],
+        &["play","x","--autoplay","--unattended"],
+        &["dev","capture","renderer","--output","out","--seconds","20","--unattended"]] {
+        assert!(command(args).is_err(),"accepted {args:?}");
+    }
+}
+
+#[test]fn isolated_benchmark_commands_are_explicit_and_bounded(){
+    let Command::Launch(LaunchRequest::Library(r))=command(&["dev","scenario","workspace","8","12"]).unwrap()else{panic!("scenario")};
+    let s=r.scenario.unwrap();assert_eq!((s.cycles,s.idle),(8,12));assert_eq!(s.workspace,PathBuf::from("workspace"));
+    assert!(matches!(command(&["dev","scale","1000","new.db"]).unwrap(),Command::Scale(1000,p) if p==PathBuf::from("new.db")));
+    for args in [&["dev","scenario","w","51","12"][..],&["dev","scenario","w","8","0"],&["dev","scale","99","new.db"],&["dev","scale","1000"]]{assert!(command(args).is_err());}
+}

@@ -90,7 +90,7 @@ impl LibraryActivity {
 pub(super) enum BrowseStep { Continue, Launch(Launch) }
 /// Per-activation presentation/input bookkeeping, not a second activity stack.
 #[derive(Default)]
-pub(super) struct BrowseFrame { visual_paced:bool, text:bool, dpi_logged:bool }
+pub(super) struct BrowseFrame { visual_paced:bool, text:bool, dpi_logged:bool, pub(super) presented:Option<Instant> }
 pub(super) struct BrowseState {
     pub scores:Option<crate::scores::Store>,replay_id:Option<i64>,
     db:PathBuf,pref_path:PathBuf,prefs:Preferences,roots:Vec<PathBuf>,root_input:String,
@@ -118,6 +118,19 @@ impl BrowseState {
         if !s.roots.is_empty(){s.start_refresh(false);}else{s.transition(Transition::Push(Destination::Settings));s.status="Add a Songs directory to begin".into();}
         Ok(s)
     }
+    // Developer scenario only. Use the production query, selection, launch and
+    // transition paths rather than fabricating a session or mouse coordinates.
+    pub(super) fn benchmark_prepare(&mut self){self.prefs.preview=false;}
+    pub(super) fn benchmark_visible(&self)->bool{self.activities.current()==Kind::Library&&self.activities.library.selected.is_some()&&self.scores.is_some()}
+    pub(super) fn benchmark_settled(&self)->bool{self.benchmark_visible()&&self.refresh.is_none()&&!self.rating_worker.analytics_running()}
+    pub(super) fn benchmark_catalog_count(&self)->usize{self.charts.len()}
+    pub(super) fn benchmark_launch(&mut self)->Result<(),String>{
+        self.activities.library.filter.text="Scenario".into();self.activities.library.dirty=true;self.rebuild();
+        let i=self.activities.library.selected.ok_or("Scenario search returned no chart")?;
+        if !Self::can_play(&self.charts[i]){return Err("Scenario chart unavailable".into());}
+        self.activities.library.autoplay=true;self.launch=true;Ok(())
+    }
+    pub(super) fn benchmark_profile(&mut self,open:bool){self.transition(if open{Transition::Push(Destination::Profile)}else{Transition::Pop});}
     pub fn theme(&self)->&Theme{&self.themes[self.theme_idx]}
     pub fn resume(&mut self){
         self.nav_router.reset();if let Some(menu)=self.activities.active_history_menu(){menu.reset();menu.reveal=true;}
@@ -881,7 +894,7 @@ impl BrowseState {
             g.clear([23,29,40,255]);
             self.activities.calibration().0.paint_visual(g);
         }else{let bg=self.theme().background;g.clear([bg.r(),bg.g(),bg.b(),255]);}
-        driver.present(g);
+        driver.present(g);frame.presented=Some(Instant::now());
         if let Some((id,rate,replay_id))=self.history_launch.take(){
             if let Some(c)=self.charts.iter().find(|c|c.chart_id==id&&Self::can_play(c)).cloned(){
                 let artwork=self.preview.result_art(&c);

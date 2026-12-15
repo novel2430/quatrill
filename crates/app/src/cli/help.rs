@@ -13,11 +13,13 @@ fn text(topic:Topic)->String{
         Topic::Analytics=>format!("Usage: quatrill analytics <summary|backfill> TARGET [OPTIONS]\nUse analytics summary --help or analytics backfill --help."),
         Topic::Summary=>format!("Usage: quatrill analytics summary <activity|patterns|timing|progression>\n  --library-db FILE    Activity only: library database path\nMay initialize local score storage; does not backfill."),
         Topic::Backfill=>format!("Usage: quatrill analytics backfill <patterns|timing|all> [--library-db FILE]\nAll uses one analysis pipeline and reports independent outcomes."),
-        Topic::Dev=>format!("Usage: quatrill dev <lab|capture> [OPTIONS]\nUse dev lab --help or dev capture --help."),
+        Topic::Dev=>format!("Usage: quatrill dev <lab|capture|scenario|scale> [OPTIONS]\nUse dev <command> --help."),
+        Topic::Scenario=>"Usage: quatrill dev scenario WORKSPACE CYCLES IDLE_SECONDS\nIsolated benchmark workspace only; prefer tools/benchmark.sh.".into(),
+        Topic::Scale=>"Usage: quatrill dev scale COUNT NEW_DB\nSynthetic production search and score-query benchmark (1000/10000/50000).".into(),
         Topic::Lab=>format!("Usage: quatrill dev lab [OPTIONS]\n  --simfile FILE       Diagnostic chart; omit for synthetic scene\n  --idle               Synthetic idle rendering\n  --audio              Synthetic metronome\n{PLAY}\n{PRESENTATION}\n{CAPTURE}\nChart options require --simfile; synthetic audio buffer/rate require --audio or --music. Output is optional."),
         Topic::Capture=>format!("Usage: quatrill dev capture <renderer|gameplay|audio> [OPTIONS]\nUse dev capture <kind> --help."),
         Topic::Renderer=>format!("Usage: quatrill dev capture renderer --output DIR [OPTIONS]\n  --idle               Synthetic idle rendering\n{CAPTURE}\n{PRESENTATION}"),
-        Topic::Gameplay=>format!("Usage: quatrill dev capture gameplay FILE --output DIR [OPTIONS]\n{PLAY}\n{CAPTURE}\n{PRESENTATION}\n  --capture-options FILE  Options TOML (requires --autoplay)"),
+        Topic::Gameplay=>format!("Usage: quatrill dev capture gameplay FILE --output DIR [OPTIONS]\n{PLAY}\n{CAPTURE}\n{PRESENTATION}\n  --capture-options FILE  Options TOML (requires --autoplay)\n  --unattended          Ignore focus-loss pause (requires timed autoplay)"),
         Topic::Audio=>format!("Usage: quatrill dev capture audio --output DIR [OPTIONS]\n  --music FILE         Use audio file instead of metronome\n  --buffer N           Buffer frames (32..8192)\n  --rate N             Rate (0.5..2)\n{CAPTURE}\n{PRESENTATION}"),
     }
 }

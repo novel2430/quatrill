@@ -73,7 +73,87 @@ Etterna v527 source tree and a C++20 compiler. Default reference root is
 
 See [CLI reference](CLI.md) for the supported command tree. All active scripts
 resolve the effective Cargo target directory using `tools/lib/cargo.sh` when
-invoking a release binary; historical reports retain their original commands.
+invoking a release binary, except the R3-A coordinator which reads the exact
+executable paths from Cargo compiler-artifact JSON; historical reports retain
+their original commands.
+
+## Unified benchmark — R06-R3-B
+
+```sh
+./tools/benchmark.sh --quick
+./tools/benchmark.sh --full
+./tools/benchmark.sh --soak
+./tools/benchmark.sh --all
+./tools/benchmark.sh --quick --label after-r2 --conditions 'OBS off; desktop idle'
+./tools/benchmark.sh --case gameplay --case audio
+./tools/benchmark.sh --case library --library-count 500
+./tools/benchmark.sh --case library --songs "$HOME/.local/share/etterna/Songs"
+./tools/benchmark.sh --case gameplay --simfile /path/to/long-song.sm --chart 0
+python3 -B tools/lib/test_benchmark.py -v
+python3 -B tools/lib/test_benchmark_extended.py -v
+```
+
+Default Quick runs binary/ELF inspection, renderer, synthetic idle, production
+Autoplay gameplay, audio and cold/warm library scans. Four timed captures use
+20 seconds each at fixed 120 FPS with VSync disabled; 100 short unique charts
+are scanned. No keys need to be pressed. Use the normal graphical/audio session;
+keep the display awake and the windows visible (no resize, minimize, overlays,
+transport changes or load changes during measurements). A focus change no
+longer pauses a timed unattended gameplay capture. Audio is a quiet generated
+stereo tone; it is not a test of physical end-to-end latency. The idle case is
+the existing synthetic event-driven renderer, not idle Library CPU/RSS.
+
+One locked release build per invocation; build and scans have separate timeouts
+and are not included in the four timed capture windows. `--seconds 10..30`,
+`--library-count 1..1000`, `--output NEW_DIR` and repeatable `--case`/`--songs`
+are available. Custom local charts should have at least 30 seconds of active
+notes for default capture. A chart that finishes during the measurement is
+rejected rather than benchmarking Results as Gameplay. Local songs are read
+only; do not use a real song directory as the output directory. XDG config,
+data, cache and state directories are isolated for app processes. The Cargo
+build retains the user's normal build environment. No personal score DB is used.
+
+Every run writes `report.md`, `metrics.json`, `summary.tsv`, `status.txt`,
+`environment.json`/`.txt`, per-case raw capture and `resources.tsv`, and build
+logs beneath a new `benchmark-output/r06-*` directory. `results.tar.gz` contains
+reports and raw/log data but excludes fixtures, isolated config/data and library
+DB files. It can still contain paths and metadata for explicitly chosen local
+songs; inspect before sharing. `CAPTURED` means data passed coverage checks,
+not a performance target or correctness verdict. `FAIL`, `SKIP` and `UNVERIFIED`
+are explicit and cause a nonzero overall exit. A case's JSON contains its exact
+command and exit/timeout state. Missing toolchain or interrupted runs still
+produce an incomplete report. SIGINT/SIGTERM kill the active child group;
+SIGKILL cannot be handled. Child processes that create an independent session
+are outside the sampler/cleanup boundary.
+
+Resource metrics are sampled once per second from Linux `/proc`, summed over
+the spawned process group (normally includes FFmpeg). RSS can double-count
+shared pages; PSS and FD availability depend on kernel permissions. Missing
+values are omitted; CPU is an interval estimate in percent of one logical CPU,
+and short-lived processes can be missed. Warm resource medians exclude the
+first two seconds of process lifetime, not measured UI-ready time. Sampling
+and capture introduce overhead; keep the same procedure when comparing runs.
+Cold library means a new DB, not a flushed OS filesystem cache. Build time is
+not startup time. Do not interpret synthetic renderer idle as Library idle.
+
+Full adds real application startup with a new library DB, cached startup and
+Library idle, a production-runtime scenario with eight completed unranked
+sessions (pause/resume/retry/results and Profile navigation), 1K/10K/50K
+synthetic catalog and SQLite score query workloads, density/skin/FPS/VSync
+captures and a generated 720p30 video. Full uses 1,000 generated chart files
+for library scans by default. `--cycles` controls scenario repetition.
+The scale case measures real model queries and score-store queries, not full
+large-scale Profile rendering or replay backfill. The scenario uses internal
+runtime actions rather than real keyboard/mouse input; no player score is saved.
+
+Soak is continuous synthetic audio with a 128-frame buffer request and a
+60 FPS renderer cap, 1,800 seconds by default. `--soak-seconds 20..1800`
+allows diagnostic runs; a shorter run never qualifies as the 30-minute test.
+It measures software clocks and reported errors/drops, not physical latency or
+hardware xruns. Startup and steady-state audio statistics are separate. All
+combines Full and Soak in one build and archive. GPU utilization, automatic
+historical comparison, Etterna comparison and targeted optimization are not
+implemented here. The prior targeted scripts (including replay) stay available.
 
 ## Short smoke capture (not a correctness gate)
 

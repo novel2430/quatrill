@@ -32,6 +32,7 @@ pub(crate) struct CapturePolicy {
     pub options: Option<PathBuf>,
     pub seconds: Option<f64>,
     pub exit_on_complete: bool,
+    pub unattended: bool,
 }
 #[derive(Debug)]
 pub(crate) struct SessionRequest {

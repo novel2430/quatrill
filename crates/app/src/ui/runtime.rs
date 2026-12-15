@@ -142,8 +142,35 @@ fn resume_browse(screen: &mut BrowseState, g: &mut EguiCanvas, driver: &mut Fram
 }
 
 /// Explicit root selection, shared by any launch frontend.
+#[derive(Debug)]
+pub(crate) struct ScenarioRequest {pub workspace:PathBuf,pub cycles:usize,pub idle:u64}
+impl ScenarioRequest {
+    // Never fall back to personal XDG directories or implicit Songs discovery.
+    pub(crate) fn validate_before_sdl(&self)->Result<(),String>{
+        self.paths(true).map(|_|())
+    }
+    fn paths(&self,require_fresh:bool)->Result<(PathBuf,PathBuf),String>{
+        let root=self.workspace.canonicalize().map_err(|e|e.to_string())?;
+        for name in ["config","data","cache","state"] {
+            let path=root.join(name);
+            let env=std::env::var_os(format!("XDG_{}_HOME",name.to_ascii_uppercase())).map(PathBuf::from);
+            if env.as_ref()!=Some(&path)||path.canonicalize().ok().as_ref()!=Some(&path)||!path.is_dir(){return Err("scenario requires isolated XDG homes inside workspace".into());}
+            if require_fresh&&std::fs::read_dir(&path).map_err(|e|e.to_string())?.next().is_some(){return Err(format!("scenario requires fresh XDG home: {}",path.display()));}
+        }
+        let songs=root.join("Songs");let db=root.join("library.db");
+        if !songs.is_dir()||songs.canonicalize().ok().as_ref()!=Some(&songs)||["library.db","library.db-wal","library.db-shm","library.media.db","scenario-environment.txt"].iter().any(|name|root.join(name).is_symlink()){return Err("invalid scenario workspace".into());}
+        Ok((songs,db))
+    }
+}
+struct Scenario {workspace:PathBuf,cycles:usize,idle:Duration,started:Instant,first:bool,idle_start:Option<Instant>,idle_done:bool,completed:usize,stage:u8,session_start:Option<Instant>,profile_start:Option<Instant>,profile_done:bool}
+impl Scenario {
+    fn new(r:&ScenarioRequest,started:Instant)->Self{Self{workspace:r.workspace.clone(),cycles:r.cycles,idle:Duration::from_secs(r.idle),started,first:false,idle_start:None,idle_done:false,completed:0,stage:0,session_start:None,profile_start:None,profile_done:false}}
+    fn metric(&self,key:&str,value:f64){println!("BENCH\t{key}\t{value:.6}");}
+    fn mark(&self,key:&str){self.metric(key,self.started.elapsed().as_secs_f64()*1000.0);}
+}
 #[derive(Debug, Default)]
 pub(crate) struct LibraryRequest {
+    pub scenario: Option<ScenarioRequest>,
     pub songs: Vec<PathBuf>,
     pub library_db: Option<PathBuf>,
     pub presentation: Presentation,
@@ -154,14 +181,23 @@ pub(crate) enum LaunchRequest {
     Direct(SessionRequest),
 }
 
-pub(crate) fn run(request: LaunchRequest, g: &mut EguiCanvas, events: &mut sdl3::EventPump, video_driver: &str) -> Result<(), String> {
+pub(crate) fn run(request: LaunchRequest, g: &mut EguiCanvas, events: &mut sdl3::EventPump, video_driver: &str, started:Instant) -> Result<(), String> {
+    let mut scenario=None;
     let mut driver = FrameDriver::new(events);
     let (mut root, presentation) = match request {
-        LaunchRequest::Library(request) => {
+        LaunchRequest::Library(mut request) => {
+            if let Some(r)=request.scenario.take(){let (songs,db)=r.paths(false)?;request.songs=vec![songs];request.library_db=Some(db);request.presentation=Presentation{vsync:Some(false),fps:Some(120)};scenario=Some(Scenario::new(&r,started));}
             let db = request.library_db.map(Ok).unwrap_or_else(quatrill_content::library::default_db_path)?;
             let mut screen = Box::new(BrowseState::new(db, request.songs)?);
+            if scenario.is_some(){screen.benchmark_prepare();}
             let presentation = request.presentation;
             presentation.restore(g);
+            if let Some(b)=scenario.as_ref(){
+                let display=crate::performance::DisplayInfo::query(g);
+                let (ww,wh)=g.painter.canvas.window().size();
+                let path=b.workspace.join("scenario-environment.txt");
+                std::fs::write(path,format!("video_driver={video_driver}\nrenderer={}\nactual_vsync={:?}\ndisplay_refresh_hz={:?}\nwindow_width={ww}\nwindow_height={wh}\n",g.painter.canvas.renderer_name,display.vsync,display.refresh_hz)).map_err(|e|e.to_string())?;
+            }
             let frame = screen.enter_browse(g);
             (Root::Browse { screen, frame }, presentation)
         },
@@ -185,9 +221,17 @@ pub(crate) fn run(request: LaunchRequest, g: &mut EguiCanvas, events: &mut sdl3:
                 let screen = screen.as_mut();
                 if screen.activities.current() == Kind::Gameplay {
                     screen.reap_media();
+                    if let Some(b)=scenario.as_mut(){
+                        if let Err(e)=screen.activities.session_mut().expect("active session").benchmark_tick(&mut b.stage){let session=screen.activities.take_session().expect("active session");let _=(*session).finish(g,screen.scores.as_mut(),Err(e.clone()));break Err(e);}
+                    }
                     match drive_session(&mut screen.activities, g, &mut driver, screen.scores.as_mut(), &mut screen.toasts) {
                         SessionProgress::Active => {},
                         SessionProgress::Ended(result) => {
+                            if let Some(b)=scenario.as_mut(){
+                                if b.stage!=5||!matches!(&result,Ok(SessionExit::Back{..})){break Err(format!("scenario session failed: {result:?}"));}
+                                b.completed+=1;let elapsed=b.session_start.take().expect("scenario session start").elapsed().as_secs_f64()*1000.0;b.metric(&format!("cycle_{}_session_ms",b.completed),elapsed);
+                                b.mark(&format!("cycle_{}_released_ms",b.completed));b.idle_start=Some(Instant::now());
+                            }
                             if should_quit_browse(driver.closing(), &result) {
                                 if let Err(e) = result { eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Error,"Session shutdown:")); }
                                 break Ok(());
@@ -202,24 +246,49 @@ pub(crate) fn run(request: LaunchRequest, g: &mut EguiCanvas, events: &mut sdl3:
                     }
                 } else {
                     let step = screen.step(g, &mut driver, frame, presentation.vsync, presentation.fps);
+                    if let Some(b)=scenario.as_mut(){
+                        if !b.first&&screen.benchmark_visible(){if let Some(t)=frame.presented{b.first=true;b.metric("first_interactive_ms",t.duration_since(b.started).as_secs_f64()*1000.0);}}
+                        if !b.idle_done&&screen.benchmark_settled(){
+                            let since=match b.idle_start{Some(t)=>t,None=>{b.metric("catalog_count",screen.benchmark_catalog_count() as f64);b.mark("idle_start_ms");let t=Instant::now();b.idle_start=Some(t);t}};
+                            if since.elapsed()>=b.idle{b.mark("idle_end_ms");b.idle_done=true;}
+                        }
+                        if b.idle_done&&b.completed==b.cycles&&b.idle_start.is_some_and(|t|t.elapsed()>=b.idle.min(Duration::from_secs(2))) {
+                            if b.cycles==0{b.metric("completed_cycles",0.0);break Ok(());}
+                            if !b.profile_done {
+                                match b.profile_start {
+                                    None=>{screen.benchmark_profile(true);if screen.activities.current()!=Kind::Profile{break Err("scenario Profile push failed".into());}b.profile_start=Some(Instant::now());},
+                                    Some(t) if t.elapsed()>=Duration::from_secs(2)=>{screen.benchmark_profile(false);if screen.activities.current()!=Kind::Library{break Err("scenario Profile pop failed".into());}b.profile_done=true;b.metric("profile_roundtrip",1.0);},
+                                    _=>{},
+                                }
+                            }else{b.metric("completed_cycles",b.completed as f64);break Ok(());}
+                        }else if b.idle_done&&screen.benchmark_settled()&&b.session_start.is_none(){
+                            // Let the ordinary next Browse step dispatch the launch.
+                            // A brief post-release idle interval also exposes resource retention.
+                            let ready=b.completed==0||b.idle_start.is_some_and(|t|t.elapsed()>=Duration::from_secs(2));
+                            if ready{if let Err(e)=screen.benchmark_launch(){break Err(e);}b.session_start=Some(Instant::now());}
+                        }
+                    }
                     // A close already queued behind an IME boundary outranks a
                     // launch. No new audio stream should be started in that case.
                     if driver.closing() {
-                        break Ok(());
+                        break if scenario.is_some(){Err("scenario window closed".into())}else{Ok(())};
                     }
                     if let BrowseStep::Launch(launch) = step {
+                        if scenario.as_ref().is_some_and(|b|b.session_start.is_none()||!launch.autoplay||launch.replay_id.is_some()){break Err("unexpected scenario launch".into());}
                         driver.transition();
                         // Stop browse-only resources before acquiring audio.
                         // Commit only after fallible preparation.
                         screen.suspend_for_session(g);
                         debug_assert!(screen.activities.can_push(Kind::Gameplay));
                         match start_gameplay(screen, launch, g, video_driver, presentation, driver.focused) {
-                            Ok(Some(session)) => {
+                            Ok(Some(mut session)) => {
+                                if let Some(b)=scenario.as_mut(){session.benchmark_enable();b.stage=0;}
                                 // The source cannot change during synchronous start.
                                 assert!(screen.activities.push(Activity::Gameplay(Box::new(session))));
                             },
-                            Ok(None) => *frame = resume_browse(screen, g, &mut driver, presentation),
+                            Ok(None) => {if scenario.is_some(){break Err("scenario launch rejected".into());}*frame = resume_browse(screen, g, &mut driver, presentation);},
                             Err(e) => {
+                                if scenario.is_some(){break Err(e);}
                                 screen.error("Playback failed. Check the song and audio device, then retry.", e);
                                 *frame = resume_browse(screen, g, &mut driver, presentation);
                             },

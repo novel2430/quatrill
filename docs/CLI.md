@@ -88,6 +88,8 @@ quatrill dev lab --simfile FILE --chart 0
 quatrill dev capture renderer --output DIR --seconds 20 --fps 120 --no-vsync
 quatrill dev capture gameplay FILE --autoplay --output DIR --seconds 20
 quatrill dev capture audio --output DIR --buffer 128 --seconds 20
+quatrill dev scenario WORKSPACE CYCLES IDLE_SECONDS
+quatrill dev scale COUNT NEW_DB
 ```
 
 Capture requires `--output DIR`; omitting `--seconds` allows manual exit.
@@ -98,10 +100,21 @@ require explicit audio (`--audio` or `--music FILE`); renderer capture is
 silent. Synthetic idle can be selected for Lab or renderer capture only.
 Gameplay capture accepts Play options, and `--capture-options FILE` (requires
 `--autoplay`) loads existing Options TOML, normalized as before. Explicit
-presentation and X-mod arguments override loaded Options. Replay uses its
+presentation and X-mod arguments override loaded Options. `--unattended` is
+accepted only by `dev capture gameplay` with both `--autoplay` and `--seconds`;
+it bypasses the automatic focus-loss/minimize pause for this capture only.
+Normal play and other captures retain their existing focus behavior. Close
+requests and explicit transport controls still work. Replay uses its
 recorded rate/offset independently of caller defaults. The existing developer
 environment variables `QUATRILL_FEEDBACK_MODE`, `QUATRILL_DEBUG_RESULTS` retain
 their behavior. Benchmark scripts unset them when isolation is required.
+
+`dev scenario` and `dev scale` are benchmark-only commands, normally invoked
+through `tools/benchmark.sh`. The coordinator prepares a dedicated workspace,
+synthetic charts and isolated XDG directories for the scenario; scale requires
+a new score database path. Never point these commands at personal data.
+Scenario exercises internal production runtime transitions with unranked
+Autoplay; scale exercises synthetic catalog and score queries without SDL.
 
 ## Exit codes and migration
 

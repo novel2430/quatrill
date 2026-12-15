@@ -74,3 +74,45 @@ fn chart(root:&str,pack:&str,song:&str,id:&str,msd:f32)->ChartEntry{
     let rows=[SongRow{key:SongKey("/a".into(),"pack".into(),"a".into()),charts:vec![1,4],score:0},SongRow{key:SongKey("/a".into(),"pack".into(),"b".into()),charts:vec![7],score:0}];
     assert_eq!(visible_counts(&rows),(2,3));assert_eq!(visible_counts(&rows[1..]),(1,1));assert_eq!(visible_counts(&[]),(0,0));
 }
+
+// Pre-R3-C query as an independent regression oracle, not a production path.
+fn reference_query(charts:&[ChartEntry],hay:&[String],f:&Filter,p:&Preferences)->Vec<SongRow>{
+    let search=SearchScope::of(f,p);
+    let mut query=search.as_ref().map(|_|FuzzyQuery::new(&f.text));
+    let mut groups=BTreeMap::<SongKey,SongRow>::new();
+    for (i,c) in charts.iter().enumerate(){
+        if search.is_none() && !p.pack.is_empty() && (c.pack!=p.pack || p.root.as_ref().is_some_and(|r|r!=&c.root)){continue;}
+        if p.scope=="favorites" && !p.favorites.contains(&c.chart_id){continue;}
+        if p.scope=="recent" && !p.recent.contains(&c.chart_id){continue;}
+        if f.limit && !rating(c,f.rate).is_some_and(|n|n>=f.min&&n<=f.max){continue;}
+        let score=if let Some(query)=query.as_mut(){let Some(s)=query.score(&hay[i])else{continue;};s}else{0};
+        let key=SongKey::of(c);let row=groups.entry(key.clone()).or_insert(SongRow{key,charts:vec![],score:0});row.charts.push(i);row.score=row.score.max(score);
+    }
+    let msd=|i:usize|rating(&charts[i],f.rate).unwrap_or(f32::INFINITY);
+    let mut rows=groups.into_values().collect::<Vec<_>>();
+    for r in &mut rows{r.charts.sort_by(|a,b|msd(*a).total_cmp(&msd(*b)).then_with(||a.cmp(b)));}
+    let recent=|r:&SongRow|r.charts.iter().filter_map(|i|p.recent.iter().position(|id|id==&charts[*i].chart_id)).min().unwrap_or(usize::MAX);
+    rows.sort_by(|a,b|{let by=match f.sort{Sort::Relevance=>b.score.cmp(&a.score),Sort::Title=>std::cmp::Ordering::Equal,Sort::Msd=>msd(a.charts[0]).total_cmp(&msd(b.charts[0])),Sort::Recent=>recent(a).cmp(&recent(b))};by.then_with(||title(&charts[a.charts[0]]).to_lowercase().cmp(&title(&charts[b.charts[0]]).to_lowercase())).then_with(||a.key.cmp(&b.key))});rows
+}
+
+#[test]fn cached_sort_keys_preserve_reference_order_and_membership(){
+    let mut c=vec![chart("/a","Pack","same","a",12.0),chart("/a","Pack","same","b",7.0),chart("/b","Pack","same","c",7.0),chart("/a","Other","other","d",9.0),chart("/a","Pack","fallback","e",8.0),chart("/a","Pack","last","f",8.0),chart("/a","Pack","same","g",7.0)];
+    c[0].title="Not representative".into();c[1].title="ÉCLAIR".into();c[2].title="éclair".into();c[3].title="Éclair".into();c[4].title.clear();c[5].msd=None;
+    let h=haystacks(&c);
+    let mut p=Preferences{favorites:BTreeSet::from(["a".into(),"c".into(),"e".into(),"g".into()]),recent:vec!["e".into(),"b".into(),"c".into()],..Default::default()};
+    let signature=|rows:Vec<SongRow>|rows.into_iter().map(|r|(r.key,r.charts,r.score)).collect::<Vec<_>>();
+    for scope in ["", "favorites", "recent"]{
+        p.scope=scope.into();
+        for pack in ["", "Pack"]{
+            p.pack=pack.into();p.root=Some("/a".into());
+            for text in ["", "  ", "charter", "same", "zzzzzzzz"]{
+                for sort in [Sort::Relevance,Sort::Title,Sort::Msd,Sort::Recent]{
+                    for limit in [false,true]{
+                        let f=Filter{text:text.into(),sort,limit,min:7.0,max:9.0,rate:1.2};
+                        assert_eq!(signature(query(&c,&h,&f,&p)),signature(reference_query(&c,&h,&f,&p)),"scope={scope} pack={pack} text={text} sort={sort:?} limit={limit}");
+                    }
+                }
+            }
+        }
+    }
+}

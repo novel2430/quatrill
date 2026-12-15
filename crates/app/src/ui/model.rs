@@ -83,20 +83,33 @@ pub fn haystacks(charts:&[ChartEntry])->Vec<String>{charts.iter().map(|c|format!
 pub fn query(charts:&[ChartEntry],hay:&[String],f:&Filter,p:&Preferences)->Vec<SongRow>{
     let search=SearchScope::of(f,p);
     let mut query=search.as_ref().map(|_|FuzzyQuery::new(&f.text));
-    let mut groups=BTreeMap::<SongKey,SongRow>::new();
+    // Borrow the grouping key; clone path/title components only for a new song.
+    let mut groups=BTreeMap::<(&Path,&str,&str),SongRow>::new();
     for (i,c) in charts.iter().enumerate(){
         if search.is_none() && !p.pack.is_empty() && (c.pack!=p.pack || p.root.as_ref().is_some_and(|r|r!=&c.root)){continue;}
         if p.scope=="favorites" && !p.favorites.contains(&c.chart_id){continue;}
         if p.scope=="recent" && !p.recent.contains(&c.chart_id){continue;}
         if f.limit && !rating(c,f.rate).is_some_and(|n|n>=f.min&&n<=f.max){continue;}
         let score=if let Some(query)=query.as_mut(){let Some(s)=query.score(&hay[i])else{continue;};s}else{0};
-        let key=SongKey::of(c);let row=groups.entry(key.clone()).or_insert(SongRow{key,charts:vec![],score:0});row.charts.push(i);row.score=row.score.max(score);
+        let key=(c.root.as_path(),c.pack.as_str(),c.song.as_str());
+        let row=groups.entry(key).or_insert_with(||SongRow{key:SongKey::of(c),charts:vec![],score:0});row.charts.push(i);row.score=row.score.max(score);
     }
     let msd=|i:usize|rating(&charts[i],f.rate).unwrap_or(f32::INFINITY);
-    let mut rows=groups.into_values().collect::<Vec<_>>();
-    for r in &mut rows{r.charts.sort_by(|a,b|msd(*a).total_cmp(&msd(*b)).then_with(||a.cmp(b)));}
-    let recent=|r:&SongRow|r.charts.iter().filter_map(|i|p.recent.iter().position(|id|id==&charts[*i].chart_id)).min().unwrap_or(usize::MAX);
-    rows.sort_by(|a,b|{let by=match f.sort{Sort::Relevance=>b.score.cmp(&a.score),Sort::Title=>std::cmp::Ordering::Equal,Sort::Msd=>msd(a.charts[0]).total_cmp(&msd(b.charts[0])),Sort::Recent=>recent(a).cmp(&recent(b))};by.then_with(||title(&charts[a.charts[0]]).to_lowercase().cmp(&title(&charts[b.charts[0]]).to_lowercase())).then_with(||a.key.cmp(&b.key))});rows
+    // Cache the comparison inputs once per song, not once per comparison.
+    // The representative chart must be chosen after the existing MSD ordering.
+    let mut rows=groups.into_values().map(|mut row|{
+        row.charts.sort_by(|a,b|msd(*a).total_cmp(&msd(*b)).then_with(||a.cmp(b)));
+        let title=title(&charts[row.charts[0]]).to_lowercase();
+        let rating=if f.sort==Sort::Msd{msd(row.charts[0])}else{0.0};
+        let recent=if f.sort==Sort::Recent{row.charts.iter().filter_map(|i|p.recent.iter().position(|id|id==&charts[*i].chart_id)).min().unwrap_or(usize::MAX)}else{usize::MAX};
+        (row,title,rating,recent)
+    }).collect::<Vec<_>>();
+    // SongKey is unique across groups, so the final comparison is a total order.
+    rows.sort_unstable_by(|a,b|{
+        let by=match f.sort{Sort::Relevance=>b.0.score.cmp(&a.0.score),Sort::Title=>std::cmp::Ordering::Equal,Sort::Msd=>a.2.total_cmp(&b.2),Sort::Recent=>a.3.cmp(&b.3)};
+        by.then_with(||a.1.cmp(&b.1)).then_with(||a.0.key.cmp(&b.0.key))
+    });
+    rows.into_iter().map(|(row,_,_,_)|row).collect()
 }
 
 #[cfg(test)]
@@ -110,3 +123,27 @@ mod detail_tests;
 
 #[cfg(test)]
 mod r07_preferences_tests;
+
+/// Headless production-query benchmark with deterministic, in-memory catalog
+/// metadata. File scanning and rendering have independent integration cases.
+pub(crate) fn benchmark_scale(count:usize,db:&Path)->Result<(),String>{
+    use std::time::Instant;
+    let start=Instant::now();
+    let charts=(0..count).map(|i|{
+        let pack=format!("Pack {:03}",i/100);let title=format!("{} {:05}",if i%10==0{"Morning Light"}else{"Night Drive"},i);
+        ChartEntry{root:"/benchmark-only".into(),pack:pack.clone(),song:title.clone(),simfile:PathBuf::from("/benchmark-only").join(&pack).join(&title).join("chart.sm"),chart_index:0,chart_id:format!("qbench-{i:05}"),title,subtitle:String::new(),artist:"Synthetic Artist".into(),description:String::new(),credit:"Quatrill".into(),difficulty:"Hard".into(),meter:"8".into(),music:None,banner:None,background:None,preview_start:None,preview_length:None,bpm_min:Some(120.0),bpm_max:Some(120.0),note_count:100,duration_us:60_000_000,msd:Some(quatrill_content::difficulty::MsdTable{rates:[[8.0;8];14]}),root_available:true}
+    }).collect::<Vec<_>>();
+    let hay=haystacks(&charts);let prefs=Preferences::default();
+    println!("BENCH\tcatalog_build_ms\t{:.6}",start.elapsed().as_secs_f64()*1000.0);
+    println!("BENCH\tchart_count\t{}",charts.len());
+    for (name,text,expected) in [("broad","",count),("fuzzy","mornng lght",count/10),("miss","zzzzzzzz",0)]{
+        let f=Filter{text:text.into(),..Default::default()};
+        for rep in 0..7{
+            let t=Instant::now();let rows=query(&charts,&hay,&f,&prefs);let elapsed=t.elapsed().as_secs_f64()*1000.0;
+            if visible_counts(&rows)!=(expected,expected){return Err(format!("scale search {name}: expected {expected}, got {}",rows.len()));}
+            println!("BENCH\tsearch_{name}_{rep}_ms\t{elapsed:.6}");
+        }
+        println!("BENCH\tsearch_{name}_matches\t{expected}");
+    }
+    crate::scores::benchmark_scale(db,&charts)
+}

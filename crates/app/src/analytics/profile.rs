@@ -50,18 +50,25 @@ WITH entries AS (
  SELECT *,CAST(julianday(date(ts/1000.0,'unixepoch','localtime'))-2440587.5 AS INTEGER) AS day FROM entries
 )
 SELECT chart_id,day,rate,outcome,active_play_ms,paused_ms,judged_heads,max_combo,msd,pack FROM dated
- WHERE day BETWEEN ?1 AND ?2 ORDER BY day
+ WHERE day BETWEEN ?1 AND ?2
 "#;
-pub(crate) fn query(conn:&Connection,charts:&[ChartEntry],range:Range)->Result<Profile,String>{
+fn metadata_index(charts:&[ChartEntry])->HashMap<&str,(i64,Option<&str>)>{
     let mut metadata=HashMap::new();
     for c in charts {metadata.entry(c.chart_id.as_str()).and_modify(|entry:&mut (i64,Option<&str>)|{if entry.1!=Some(c.pack.as_str()){entry.1=None;}if entry.0!=c.duration_us{entry.0=0;}}).or_insert((c.duration_us,Some(c.pack.as_str())));}
-    let today=conn.query_row("SELECT CAST(julianday(date('now','localtime'))-2440587.5 AS INTEGER)",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())?;
-    query_at(conn,&metadata,range,today)
+    metadata
 }
-fn query_at(conn:&Connection,metadata:&HashMap<&str,(i64,Option<&str>)>,range:Range,today:i64)->Result<Profile,String>{
+pub(crate) fn query(conn:&Connection,charts:&[ChartEntry],range:Range)->Result<Profile,String>{
+    let today=conn.query_row("SELECT CAST(julianday(date('now','localtime'))-2440587.5 AS INTEGER)",[],|r|r.get::<_,i64>(0)).map_err(|e|e.to_string())?;
+    // Modern attempts already store pack and play time. Only legacy rows in
+    // the selected range need the fallback catalog index.
+    let mut metadata=None;
+    query_at(conn,|id|metadata.get_or_insert_with(||metadata_index(charts)).get(id).copied(),range,today)
+}
+fn query_at<'a>(conn:&Connection,mut metadata:impl FnMut(&str)->Option<(i64,Option<&'a str>)>,range:Range,today:i64)->Result<Profile,String>{
     let first=range.first(today);
     let mut out=Profile{today,first,total:Totals::default(),days:BTreeMap::new(),charts:0,packs:vec![],difficulty:[Count::default();10],rates:[Count::default();7],longest_streak:0,current_streak:0};
     let mut unique=HashSet::new();let mut packs=HashMap::<String,u64>::new();
+    // Aggregation is order-independent; days are already ordered by BTreeMap.
     let mut stmt=conn.prepare(QUERY).map_err(|e|e.to_string())?;
     let mut rows=stmt.query(params![first,today]).map_err(|e|e.to_string())?;
     while let Some(r)=rows.next().map_err(|e|e.to_string())?{
@@ -69,7 +76,7 @@ fn query_at(conn:&Connection,metadata:&HashMap<&str,(i64,Option<&str>)>,range:Ra
         let chart:String=r.get(0).map_err(err)?;let day:i64=r.get(1).map_err(err)?;let rate:f64=r.get(2).map_err(err)?;let outcome:String=r.get(3).map_err(err)?;
         let mut a=Totals{heads:r.get(6).map_err(err)?,combo:r.get(7).map_err(err)?,..Default::default()};
         let index=match outcome.as_str(){"completed"=>0,"retried"=>1,"abandoned"=>2,"interrupted"=>3,"in_progress"=>4,"legacy"=>5,_=>return Err(format!("Unknown outcome: {outcome}"))};a.outcomes[index]=1;
-        let meta=metadata.get(chart.as_str());let pack:Option<String>=r.get(9).map_err(err)?;
+        let meta=if index==5{metadata(chart.as_str())}else{None};let pack:Option<String>=r.get(9).map_err(err)?;
         let pack=pack.or_else(||(index==5).then(||meta.and_then(|m|m.1).map(str::to_owned)).flatten()).filter(|s|!s.trim().is_empty()).unwrap_or_else(||"Unknown pack".into());
         if index==5{
             if let Some(ms)=meta.and_then(|m|super::activity::estimate(m.0,rate)){a.estimated=ms;}else{a.unknown=1;}
@@ -115,6 +122,12 @@ pub fn buckets(p:&Profile,period:Period)->(Vec<(i64,Totals)>,bool){
     #[test]fn query_deduplicates_and_preserves_missing_data(){
         let c=Connection::open_in_memory().unwrap();c.execute_batch("CREATE TABLE scores(id INTEGER PRIMARY KEY,chart_id TEXT,played_at INTEGER,rate REAL,judged_heads INTEGER,max_combo INTEGER,msd REAL,attempt_key TEXT);").unwrap();c.execute_batch(super::super::SCHEMA).unwrap();
         c.execute_batch("INSERT INTO scores VALUES(1,'a',1700000000,1.0,100,90,7.0,'k'),(2,'a',1700000010,1.5,100,80,8.0,NULL),(3,'missing',1700000020,1.0,50,40,NULL,NULL); INSERT INTO play_sessions(attempt_key,owner,chart_id,score_id,started_at_ms,updated_at_ms,ended_at_ms,active_play_ms,paused_ms,elapsed_ms,rate,outcome,title,artist,difficulty,pack,engine_version,msd,chart_duration_ms,judged_heads,total_heads,max_combo,w1,w2,w3,w4,w5,miss) VALUES('k','o','a',1,1699999990000,1700000000000,1700000000000,9000,1000,10000,1.0,'completed','','','','Pack','v',7.0,120000,100,100,90,100,0,0,0,0,0);").unwrap();
-        let m=HashMap::from([("a",(120_000_000,Some("Pack")))]);let p=query_at(&c,&m,Range::All,20000).unwrap();assert_eq!(p.total.outcomes,[1,0,0,0,0,2]);assert_eq!((p.total.recorded,p.total.estimated,p.total.unknown),(9000,80000,1));assert_eq!(p.charts,2);assert_eq!(p.packs[0],("Pack".into(),2));assert_eq!(p.difficulty[9].total(),1);assert_eq!(p.rates[5].total(),1);let (b,cut)=buckets(&p,Period::Daily);assert!(cut);assert_eq!(b.len(),90);
+        let m=HashMap::from([("a",(120_000_000,Some("Pack")))]);let mut lookups=0;let p=query_at(&c,|id|{lookups+=1;m.get(id).copied()},Range::All,20000).unwrap();assert_eq!(lookups,2);assert_eq!(p.total.outcomes,[1,0,0,0,0,2]);assert_eq!((p.total.recorded,p.total.estimated,p.total.unknown),(9000,80000,1));assert_eq!(p.charts,2);assert_eq!(p.packs[0],("Pack".into(),2));assert_eq!(p.difficulty[9].total(),1);assert_eq!(p.rates[5].total(),1);let (b,cut)=buckets(&p,Period::Daily);assert!(cut);assert_eq!(b.len(),90);
+        // A range containing only modern attempts never needs catalog metadata,
+        // even when legacy rows exist outside the range.
+        c.execute_batch("UPDATE scores SET played_at=played_at-8640000 WHERE id IN (2,3);").unwrap();
+        let today=c.query_row("SELECT CAST(julianday(date(1699999990,'unixepoch','localtime'))-2440587.5 AS INTEGER)",[],|r|r.get::<_,i64>(0)).unwrap();
+        let p=query_at(&c,|_|panic!("modern attempt must not read catalog metadata"),Range::Days7,today).unwrap();
+        assert_eq!(p.total.outcomes,[1,0,0,0,0,0]);assert_eq!(p.total.recorded,9000);assert_eq!(p.packs,vec![(String::from("Pack"),1)]);
     }
 }

@@ -55,21 +55,19 @@ impl HistorySnapshot {
         records.sort_by(|a,b|b.played_at.cmp(&a.played_at).then_with(||b.id.cmp(&a.id)));
         let mut songs:Vec<ChartSummary>=Vec::new();
         let mut groups=HashMap::<&str,usize>::new();
-        let mut bests=HashMap::<(&str,i64,&str),usize>::new();
         for (i,r) in records.iter().enumerate(){
             let group=*groups.entry(&r.chart_id).or_insert_with(||{
                 let n=songs.len();songs.push(ChartSummary{latest:i,best:i,attempts:0});n
             });
-            songs[group].attempts+=1;
-            let best=bests.entry((&r.chart_id,r.rate_key,&r.engine_version)).or_insert(i);
-            let b=&records[*best];
-            if r.accuracy>b.accuracy || (r.accuracy==b.accuracy && (r.combo>b.combo || (r.combo==b.combo && r.id<b.id))){*best=i;}
+            let song=&mut songs[group];song.attempts+=1;
+            // Records are newest first: the first record fixes the scope of
+            // the Songs tab's best. Other rates/versions still count as plays.
+            let latest=&records[song.latest];
+            if r.rate_key!=latest.rate_key||r.engine_version!=latest.engine_version{continue;}
+            let b=&records[song.best];
+            if r.accuracy>b.accuracy || (r.accuracy==b.accuracy && (r.combo>b.combo || (r.combo==b.combo && r.id<b.id))){song.best=i;}
         }
-        for song in &mut songs{
-            let r=&records[song.latest];
-            song.best=bests[&(r.chart_id.as_str(),r.rate_key,r.engine_version.as_str())];
-        }
-        drop(bests);drop(groups);
+        drop(groups);
         Self{records,songs}
     }
 }
@@ -223,3 +221,43 @@ fn best(conn:&Connection,id:&str,rate:f64)->Result<Option<Best>,String>{
 
 #[cfg(test)]
 mod tests;
+
+/// A new, private on-disk database, initialized by the production migrations.
+/// Synthetic historical scores are linked to consistent completed attempts;
+/// there are intentionally no Replay payloads, ratings or backfill caches.
+pub(crate) fn benchmark_scale(path:&Path,charts:&[quatrill_content::library::ChartEntry])->Result<(),String>{
+    use std::time::Instant;
+    use crate::analytics::profile::Range;
+    // Refuse to overwrite an existing database, including any personal data.
+    if path.exists()||path.is_symlink(){return Err("scale benchmark requires a new database".into());}
+    std::fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(err)?;
+    let mut store=Store::open(path)?;
+    let started=Instant::now();
+    let now=SystemTime::now().duration_since(UNIX_EPOCH).map_err(err)?.as_secs() as i64;
+    let tx=store.conn.transaction().map_err(err)?;
+    {
+        let mut insert=tx.prepare("INSERT INTO scores(chart_id,rate_key,rate,played_at,engine_version,app_version,offset_ms,title,artist,difficulty,accuracy,grade,max_combo,msd,mean_offset_ms,w1,w2,w3,w4,w5,miss,held,dropped,mines_hit,mines_avoided,points,judged_heads,total_heads,late_edges,clock_rejected,settings_toml,judgments_tsv,inputs_tsv,clears_tsv,attempt_key) VALUES (?1,1000,1.0,?2,?3,?4,0,?5,?6,'Hard',100.0,'AAAAA',100,8.0,0,100,0,0,0,0,0,0,0,0,0,200,100,100,0,0,'','','','',?7)").map_err(err)?;
+        for (i,c) in charts.iter().enumerate(){
+            insert.execute(params![c.chart_id,now-(i as i64%90)*86400,ENGINE_VERSION,env!("CARGO_PKG_VERSION"),c.title,c.artist,format!("synthetic-{i}")]).map_err(err)?;
+        }
+    }
+    tx.execute("INSERT INTO play_sessions(attempt_key,owner,chart_id,score_id,started_at_ms,updated_at_ms,ended_at_ms,active_play_ms,paused_ms,elapsed_ms,rate,outcome,title,artist,difficulty,pack,engine_version,msd,chart_duration_ms,judged_heads,total_heads,max_combo,w1,w2,w3,w4,w5,miss) SELECT attempt_key,'benchmark',chart_id,id,played_at*1000-60000,played_at*1000,played_at*1000,60000,0,60000,rate,'completed',title,artist,difficulty,'Synthetic',engine_version,msd,60000,100,100,100,100,0,0,0,0,0 FROM scores",[]).map_err(err)?;
+    tx.commit().map_err(err)?;
+    println!("BENCH\tseed_ms\t{:.6}",started.elapsed().as_secs_f64()*1000.0);
+    // Reopen after the seed transaction; first query is SQLite-connection cold,
+    // not a claimed OS page-cache cold measurement. Later queries are warm.
+    drop(store);let store=Store::open(path)?;
+    for rep in 0..5{
+        let t=Instant::now();let profile=store.profile(charts,Range::All)?;let elapsed=t.elapsed().as_secs_f64()*1000.0;
+        if profile.total.completed()!=charts.len() as u64||profile.charts!=charts.len(){return Err("scale Profile count mismatch".into());}
+        println!("BENCH\tprofile_{rep}_ms\t{elapsed:.6}");
+        let t=Instant::now();let history=store.history()?;let elapsed=t.elapsed().as_secs_f64()*1000.0;
+        if history.records.len()!=charts.len()||history.songs.len()!=charts.len(){return Err("scale history count mismatch".into());}
+        println!("BENCH\thistory_{rep}_ms\t{elapsed:.6}");
+        let t=Instant::now();let top=store.top_five(&charts[rep].chart_id,1.0)?;let elapsed=t.elapsed().as_secs_f64()*1000.0;
+        if top.len()!=1{return Err("scale top_five count mismatch".into());}
+        println!("BENCH\ttop_five_{rep}_ms\t{elapsed:.6}");
+    }
+    println!("BENCH\tscore_count\t{}",charts.len());
+    Ok(())
+}

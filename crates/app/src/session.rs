@@ -21,8 +21,8 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum SessionExit { Quit, Back { history: Option<i64> } }
 
-struct Input { performance:bool, lanes: LaneState, ui_mode: bool, last_age_ms: Option<f64>, exit: Option<SessionExit>, library_session:bool, restarted:bool, toggle_pause:bool, production:bool, focused:bool, keys:[Scancode;4], transport:Transport, nav:ui::session_nav::SessionNav }
-impl Default for Input {fn default()->Self{Self{performance:false,lanes:LaneState::default(),ui_mode:false,last_age_ms:None,exit:None,library_session:false,restarted:false,toggle_pause:false,production:false,focused:true,keys:[Scancode::D,Scancode::F,Scancode::J,Scancode::K],transport:Transport::Running,nav:Default::default()}}}
+struct Input { performance:bool, lanes: LaneState, ui_mode: bool, last_age_ms: Option<f64>, exit: Option<SessionExit>, library_session:bool, restarted:bool, toggle_pause:bool, production:bool, focused:bool, unattended:bool, keys:[Scancode;4], transport:Transport, nav:ui::session_nav::SessionNav }
+impl Default for Input {fn default()->Self{Self{performance:false,lanes:LaneState::default(),ui_mode:false,last_age_ms:None,exit:None,library_session:false,restarted:false,toggle_pause:false,production:false,focused:true,unattended:false,keys:[Scancode::D,Scancode::F,Scancode::J,Scancode::K],transport:Transport::Running,nav:Default::default()}}}
 impl Input {
     fn leave(&mut self) {self.exit=Some(if self.library_session{SessionExit::Back{history:None}}else{SessionExit::Quit});}
     fn event(&mut self, e: Event, g:&mut EguiCanvas, m:&mut Metrics, capture:bool, audio: Option<&Audio>, mut game:Option<&mut game::Game>) {
@@ -30,7 +30,7 @@ impl Input {
         self.nav.sync(self.production,game.as_deref(),self.transport);
         match &e {
             Event::Quit{..} | Event::Window{win_event:WindowEvent::CloseRequested,..} => {self.exit=Some(SessionExit::Quit); return;}
-            Event::Window{win_event:WindowEvent::FocusLost|WindowEvent::Minimized,timestamp,..} => {self.nav.cancel_input();self.focused=false;self.lanes.clear();if let (Some(a),Some(j))=(audio,game.as_deref_mut()){if self.production{self.transport.pause(a,j,received);}else{j.clear(a,*timestamp);}}},
+            Event::Window{win_event:WindowEvent::FocusLost|WindowEvent::Minimized,timestamp,..} => {self.nav.cancel_input();self.focused=false;self.lanes.clear();if let (Some(a),Some(j))=(audio,game.as_deref_mut()){if self.production{if !self.unattended{self.transport.pause(a,j,received);}}else{j.clear(a,*timestamp);}}},
             Event::Window{win_event:WindowEvent::FocusGained,..}=>{self.focused=true;},
             Event::KeyDown{..} if self.production&&!self.focused=>return,
             Event::KeyDown{scancode:Some(Scancode::F2|Scancode::F3),..} if self.production&&self.nav.blocks_transport_shortcuts()=>return,
@@ -200,7 +200,7 @@ impl Session {
         let vsync_status=match set_vsync(g,settings.vsync) {Ok(())=>format!("requested {}: accepted",settings.vsync),Err(e)=>format!("request failed: {e}")};
         let renderer=g.painter.canvas.renderer_name.to_string();
         println!("{} {} | feedback={feedback_mode:?} | video={driver} renderer={renderer} | {vsync_status}",terminal::stdout().paint(TermStyle::Heading,"Quatrill"),env!("CARGO_PKG_VERSION"));
-        let mut input=Input{library_session:entry.is_some(),production,keys:options.bindings()?,..Default::default()};input.nav.configure(navigation);
+        let mut input=Input{library_session:entry.is_some(),production,unattended:request.capture.unattended&&production&&autoplay&&request.capture.output.is_some()&&request.capture.seconds.is_some(),keys:options.bindings()?,..Default::default()};input.nav.configure(navigation);
         let overlay_key=performance::shortcut(&input.keys);
         println!("{} {overlay_key:?} (off by default)",terminal::stdout().paint(TermStyle::Muted,"Performance overlay:"));
         let display=performance::DisplayInfo::query(g);
@@ -293,6 +293,35 @@ impl Session {
         }))
     }
 
+    // Only the isolated developer scenario calls these. Ordinary autoplay
+    // and real player focus/transport semantics remain unchanged.
+    pub(super) fn benchmark_enable(&mut self){self.input.unattended=true;}
+    pub(super) fn benchmark_tick(&mut self,stage:&mut u8)->Result<(),String>{
+        if self.input.exit.is_some(){return Err("scenario session interrupted".into());}
+        let (Some(a),Some(j))=(self.audio.as_ref(),self.attempt.as_mut())else{return Err("scenario needs audio and chart".into());};
+        if !j.autoplay(){return Err("scenario must be unranked autoplay".into());}
+        if self.audio_snapshot.stream_errors!=0||self.audio_snapshot.clock_drops!=0||self.audio_snapshot.command_drops!=0||self.audio_snapshot.hit_drops!=0{return Err("scenario audio errors or drops".into());}
+        let now=ticks_ns();
+        if j.complete&&!j.restart_pending {
+            if *stage!=4{return Err("scenario completed before transport exercise".into());}
+            if self.results.status.is_some(){
+                if !matches!(&self.results.status,Some(scores::SaveStatus::Autoplay))||j.engine.score.judged_heads==0{return Err("scenario did not complete an unranked attempt".into());}
+                *stage=5;self.input.leave();
+            }
+            return Ok(());
+        }
+        match *stage {
+            0 if self.started.elapsed().as_secs_f64()>=1.5&&self.input.transport==Transport::Running=>{
+                self.input.transport.pause(a,j,now);
+                if self.input.transport==Transport::Pausing{*stage=1;}
+            },
+            1 if self.input.transport==Transport::Paused=>{self.input.transport.toggle(a,j,now);if matches!(self.input.transport,Transport::Countdown{..}){*stage=2;}},
+            2 if self.input.transport==Transport::Running=>{self.input.transport.retry(a,j,now);if matches!(self.input.transport,Transport::Restarting{..}){*stage=3;}},
+            3 if self.input.transport==Transport::Running&&!j.restart_pending=>*stage=4,
+            _=>{},
+        }
+        Ok(())
+    }
     pub(super) fn set_initial_focus(&mut self, focused:bool) { self.input.focused=focused; }
 
     fn track(&mut self, score_store: Option<&mut scores::Store>) {
@@ -322,9 +351,9 @@ impl Session {
         self.track(score_store.as_deref_mut());
         if production {if let (Some(a),Some(j))=(self.audio.as_ref(),self.attempt.as_mut()){
             let now=ticks_ns();
-            if !self.input.focused{self.input.transport.pause(a,j,now);}
+            if !self.input.focused&&!self.input.unattended{self.input.transport.pause(a,j,now);}
             if let Some(cmd)=self.input.transport.observe(a.position_at(now),now){a.send(cmd);}
-            if !self.input.focused{self.input.transport.pause(a,j,now);}
+            if !self.input.focused&&!self.input.unattended{self.input.transport.pause(a,j,now);}
         }}
         self.track(score_store.as_deref_mut());
         // When idle, block waiting for OS events or egui's scheduled repaint.
@@ -633,7 +662,7 @@ impl Session {
             metrics.write(&dir).map_err(|e|e.to_string())?;
             if let Some(j)=game.as_ref(){j.write(&dir)?;}
             let display=performance::DisplayInfo::query(g);
-            std::fs::write(dir.join("environment.txt"),format!("actual_vsync={:?}\ndisplay_refresh_hz={:?}\nframe_pacer=absolute_deadline\nwork_ms_scope=full_loop_before_present\nnote_render_ms_scope=cpu_wall_time_render_draw_only\nvideo_driver={driver}\nrenderer={renderer}\nrequested_vsync={}\nvsync_status={vsync_status}\nfps_cap={}\nanimate={}\nwindow_session={}\n",display.vsync,display.refresh_hz,settings.vsync,settings.fps_limit,settings.animate,std::env::var("XDG_SESSION_TYPE").unwrap_or_default())).map_err(|e|e.to_string())?;
+            std::fs::write(dir.join("environment.txt"),format!("actual_vsync={:?}\ndisplay_refresh_hz={:?}\nframe_pacer=absolute_deadline\nwork_ms_scope=full_loop_before_present\nnote_render_ms_scope=cpu_wall_time_render_draw_only\nvideo_driver={driver}\nrenderer={renderer}\nrequested_vsync={}\nvsync_status={vsync_status}\nfps_cap={}\nanimate={}\nunattended={}\nwindow_session={}\n",display.vsync,display.refresh_hz,settings.vsync,settings.fps_limit,settings.animate,input.unattended,std::env::var("XDG_SESSION_TYPE").unwrap_or_default())).map_err(|e|e.to_string())?;
             std::fs::write(dir.join("feedback-settings.txt"),format!("mode={feedback_mode:?}\nrate={audio_rate}\nchart_index={}\noffset_ms={}\nautoplay={}\nvisual_intensity={}\nhit_volume={}\nhit_sound={:?}\nscroll_speed={}\nxmod={}\nx_multiplier={}\nfield_width={}\nreverse={}\nstyle={:?}\nhud_animation={}\ndynamic_feedback={}\nbackground_video={}\nbackground_brightness={}\n",policy.chart,policy.offset_ms,policy.autoplay,settings.intensity,hit_volume,options.hit_sound,settings.speed,settings.xmod,settings.x_multiplier,settings.width,settings.reverse,settings.style,options.hud_animation,feedback_mode.dynamic(),options.background_video,options.background_brightness)).map_err(|e|e.to_string())?;
             println!("{} {} ({} frames, {} lane events)",terminal::stdout().paint(TermStyle::Success,"Capture:"),dir.display(),metrics.captured.len(),metrics.input_events.len());
         }

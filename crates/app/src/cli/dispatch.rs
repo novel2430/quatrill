@@ -26,15 +26,22 @@ pub(crate) fn run(command:Command)->Result<(),String>{
                 Backfill::All=>analytics::backfill_all(db),
             },
         },
+        Command::Scale(count,db)=>crate::ui::model::benchmark_scale(count,&db),
         Command::Launch(request)=>launch(request),
     }
 }
 fn launch(request:LaunchRequest)->Result<(),String>{
+    let started=std::time::Instant::now();
+    // SDL/renderer initialization can populate the isolated XDG cache.
+    // Check freshness before any graphics initialization.
+    if let LaunchRequest::Library(r)=&request {
+        if let Some(scenario)=&r.scenario { scenario.validate_before_sdl()?; }
+    }
     let sdl=sdl3::init().map_err(|e|e.to_string())?;
     let video=sdl.video().map_err(|e|e.to_string())?;
     let window=video.window("Quatrill",1200,760).position_centered().resizable().high_pixel_density().build().map_err(|e|e.to_string())?;
     let mut g=EguiCanvas::new(window);
     let mut events=sdl.event_pump().map_err(|e|e.to_string())?;
     let driver=video.current_video_driver().to_string();
-    runtime::run(request,&mut g,&mut events,&driver)
+    runtime::run(request,&mut g,&mut events,&driver,started)
 }

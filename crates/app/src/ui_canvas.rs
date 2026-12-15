@@ -53,7 +53,6 @@ pub struct Painter {
     pub canvas: Canvas<Window>,
     textures: HashMap<egui::TextureId,OwnedTexture>,
     vertices: Vec<SDL_Vertex>,
-    upload: Vec<u8>,
     premultiplied: bool,
 }
 impl Painter {
@@ -72,7 +71,7 @@ impl Painter {
         };
         canvas.set_blend_mode(BlendMode::Blend);
         eprintln!("{} alpha={}",terminal::stderr().paint(TermStyle::Heading,"Quatrill UI:"),if supported{"premultiplied"}else if legacy{"legacy (requested)"}else{"legacy (renderer unsupported)"});
-        Self{canvas,textures:HashMap::new(),vertices:Vec::new(),upload:Vec::new(),premultiplied:supported}
+        Self{canvas,textures:HashMap::new(),vertices:Vec::new(),premultiplied:supported}
     }
     fn free(&mut self,id:egui::TextureId){drop(self.textures.remove(&id));}
     fn destroy(&mut self){self.textures.clear();}
@@ -93,10 +92,12 @@ impl Painter {
             tex.get_mut().set_scale_mode(sdl3::render::ScaleMode::Linear);
             self.textures.insert(id,tex);
         }
-        self.upload.clear();self.upload.reserve(img.pixels.len()*4);
-        for c in &img.pixels {self.upload.extend_from_slice(&[c.r(),c.g(),c.b(),c.a()]);}
+        // Color32 is packed premultiplied RGBA. Borrow the existing pixel
+        // allocation; SDL copies synchronously during update. No high-water
+        // scratch buffer retained for the lifetime of the application.
+        let pixels=rgba_bytes(&img.pixels);
         let rect=delta.pos.map(|[x,y]|Rect::new(x as i32,y as i32,w,h));
-        self.textures.get_mut(&id).unwrap().get_mut().update(rect,&self.upload,w as usize*4).map_err(|e|e.to_string())
+        self.textures.get_mut(&id).unwrap().get_mut().update(rect,pixels,w as usize*4).map_err(|e|e.to_string())
     }
     fn paint(&mut self,scale:f32,delta:egui::TexturesDelta,meshes:Vec<egui::ClippedPrimitive>)->Result<(),String>{
         let result=(||{
@@ -151,6 +152,8 @@ impl Painter {
     }
 }
 
+fn rgba_bytes(pixels:&[egui::Color32])->&[u8]{bytemuck::cast_slice(pixels)}
+
 impl Drop for Painter {fn drop(&mut self){self.destroy();}}
 
 // Round endpoints independently, not an already-truncated width. Clamp first
@@ -173,6 +176,12 @@ fn native_region(rect:egui::Rect,clip:egui::Rect,scale:f32,w:u32,h:u32)->Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test] fn upload_bytes_match_previous_rgba_conversion(){
+        let pixels=[egui::Color32::TRANSPARENT,egui::Color32::from_rgb(17,93,211),egui::Color32::from_rgba_premultiplied(12,34,56,78),egui::Color32::from_rgba_unmultiplied(240,80,10,127),egui::Color32::WHITE];
+        let previous:Vec<u8>=pixels.iter().flat_map(|c|[c.r(),c.g(),c.b(),c.a()]).collect();
+        assert_eq!(rgba_bytes(&pixels),previous.as_slice());
+        assert!(rgba_bytes(&[]).is_empty());
+    }
     #[test] fn native_region_preserves_layout_under_partial_clip_and_dpi(){
         let r=egui::Rect::from_min_max(egui::pos2(10.0,-20.0),egui::pos2(210.0,100.0));
         let clip=egui::Rect::from_min_max(egui::pos2(30.0,0.0),egui::pos2(180.0,80.0));

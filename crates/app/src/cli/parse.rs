@@ -87,6 +87,7 @@ fn session(c:&mut Cursor,scope:Scope)->Result<Command,String>{
             "--exit-on-complete" if chart||scope==Scope::Lab=>r.capture.exit_on_complete=true,
             "--output" if scope!=Scope::Play=>r.capture.output=Some(c.path(&flag)?),
             "--seconds" if scope!=Scope::Play=>{let v:f64=c.number(&flag)?;if !v.is_finite()||v<=0.0||v>3600.0{return Err("seconds must be in (0, 3600]".into());}r.capture.seconds=Some(v);},
+            "--unattended" if scope==Scope::Gameplay=>r.capture.unattended=true,
             "--capture-options" if scope==Scope::Gameplay=>r.capture.options=Some(c.path(&flag)?),
             _=>return Err(unknown(&flag)),
         }
@@ -102,6 +103,7 @@ fn session(c:&mut Cursor,scope:Scope)->Result<Command,String>{
     }
     if matches!(scope,Scope::Renderer|Scope::Gameplay|Scope::Audio)&&r.capture.output.is_none(){return Err("capture requires --output DIR".into());}
     if r.capture.options.is_some()&&!matches!(&r.mode,PlayMode::Autoplay){return Err("--capture-options requires --autoplay".into());}
+    if r.capture.unattended&&(!matches!(&r.mode,PlayMode::Autoplay)||r.capture.seconds.is_none()){return Err("--unattended requires --autoplay and --seconds".into());}
     Ok(Command::Launch(LaunchRequest::Direct(r)))
 }
 fn library(c:&mut Cursor)->Result<Command,String>{
@@ -133,6 +135,22 @@ fn analytics(c:&mut Cursor)->Result<Command,String>{
 fn dev(c:&mut Cursor)->Result<Command,String>{
     if let Some(h)=c.help(Topic::Dev)?{return Ok(h);}
     match c.word("developer command")?.as_str(){
+        "scenario"=>{
+            if let Some(h)=c.help(Topic::Scenario)?{return Ok(h);}
+            let workspace=c.positional_path()?;
+            let cycles:usize=c.number("cycles")?;
+            let idle:u64=c.number("idle seconds")?;
+            c.end()?;
+            if cycles>50||!(5..=60).contains(&idle){return Err("scenario: cycles 0..50, idle 5..60 seconds".into());}
+            let request=crate::ui::runtime::ScenarioRequest{workspace,cycles,idle};
+            Ok(Command::Launch(LaunchRequest::Library(LibraryRequest{scenario:Some(request),..Default::default()})))
+        },
+        "scale"=>{
+            if let Some(h)=c.help(Topic::Scale)?{return Ok(h);}
+            let count:usize=c.number("count")?;let db=c.positional_path()?;c.end()?;
+            if !matches!(count,1000|10000|50000){return Err("scale count must be 1000, 10000 or 50000".into());}
+            Ok(Command::Scale(count,db))
+        },
         "lab"=>{if let Some(h)=c.help(Topic::Lab)?{return Ok(h);}session(c,Scope::Lab)},
         "capture"=>{
             if let Some(h)=c.help(Topic::Capture)?{return Ok(h);}

@@ -21,6 +21,9 @@ Default XDG paths: `~/.config/quatrill/`, `~/.local/share/quatrill/`, `~/.cache/
 ./tools/check.sh                       # tests + release build + CLI checks
 ./tools/check-media.sh                 # optional FFmpeg fixtures
 ./tools/smoke.sh                       # optional short graphical/audio capture
+./tools/benchmark.sh --quick           # automated short performance measurements
+./tools/benchmark.sh --full            # comprehensive benchmark (unattended)
+./tools/benchmark.sh --soak            # 30-minute continuous audio (unattended)
 ```
 
 See [CLI reference](docs/CLI.md) for the supported commands and migration from old flags.
