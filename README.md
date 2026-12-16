@@ -4,7 +4,7 @@
 
 A lightweight, low-latency 4K rhythm game written in Rust, focused on precise timing, responsive hit feedback, and keyboard-first interaction. Linux first; reads Etterna-compatible SM/SSC charts.
 
-**Status:** Phase 3 R06-R4-A automated release regression (local verification pending). Feature-complete R05, R1/R2 refactoring, and R3 performance/30-minute software audio-renderer Soak measurements are complete on the development machine. See [R06-R1 architecture notes](reports/P3/R06/round1-f.md), [R06-R2 consolidation notes](reports/P3/R06/round2-d.md) and [release validation coverage](docs/Validation_Coverage.md). Final RC acceptance, full Etterna parity, alternate backend verification and packaging remain pending. Reference repositories are not build dependencies.
+**Status:** Phase 3 R06 accepted and closed; ready for R07 — Linux Packaging & Release. The release-candidate source passed the required automated regression gate, X11/Wayland runtime captures and operator-reported core gameplay on both backends. See [final acceptance and known limitations](reports/P3/R06/final-acceptance.md), [R06-R1 architecture notes](reports/P3/R06/round1-f.md), [R06-R2 consolidation notes](reports/P3/R06/round2-d.md) and [validation coverage](docs/Validation_Coverage.md). Long-duration performance evidence is historical; full independent Etterna parity, repository/licensing work and distribution-package acceptance remain outstanding. Reference repositories are not build dependencies.
 
 Quick start (after setup):
 
@@ -21,7 +21,7 @@ Default XDG paths: `~/.config/quatrill/`, `~/.local/share/quatrill/`, `~/.cache/
 ./tools/check.sh                       # tests + release build + CLI checks
 ./tools/validate.sh --songs "$HOME/.local/share/etterna/Songs" # release regression
 ./tools/check-media.sh                 # optional FFmpeg fixtures
-./tools/smoke.sh                       # optional short graphical/audio capture
+./tools/smoke.sh                       # legacy optional capture; redundant with Quick for RC
 ./tools/benchmark.sh --quick           # automated short performance measurements
 ./tools/benchmark.sh --full            # comprehensive benchmark (unattended)
 ./tools/benchmark.sh --soak            # 30-minute continuous audio (unattended)

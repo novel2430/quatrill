@@ -36,7 +36,8 @@ Quick or Soak is launched. Build and scan time depends on the local machine.
   Cargo environment is retained. Processes have timeouts and group cleanup
   (independently detached sessions are outside that boundary). No real score DB,
   configuration, Replay files, or song writes. SIGKILL cannot produce a report.
-- See [feature coverage and remaining RC acceptance](Validation_Coverage.md).
+- See [feature coverage](Validation_Coverage.md) and the
+  [R06 final acceptance report](../reports/P3/R06/final-acceptance.md).
   Automated PASS is not final RC approval. Existing R3 performance results and
   Soak are reviewed rather than rerun; real GUI, physical inputs, backend and
   subjective acceptance are separate. The original `check.sh` remains the short
@@ -191,7 +192,18 @@ combines Full and Soak in one build and archive. GPU utilization, automatic
 historical comparison, Etterna comparison and targeted optimization are not
 implemented here. The prior targeted scripts (including replay) stay available.
 
-## Short smoke capture (not a correctness gate)
+## Legacy short smoke capture (not a correctness gate)
+
+Quick Benchmark already covers these renderer/gameplay paths. Do not require
+a duplicate run on the same backend for RC acceptance. For another backend,
+use targeted benchmark cases in that graphical session, e.g.:
+
+```sh
+SDL_VIDEO_DRIVER=wayland ./tools/benchmark.sh --case renderer --case gameplay --label wayland-rc
+```
+
+The legacy script remains available until the R07 tool/caller audit. A clean
+installed-package smoke test is a distinct release task.
 
 ```sh
 ./tools/smoke.sh benchmark-output/smoke-local

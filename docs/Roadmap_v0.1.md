@@ -2,7 +2,7 @@
 
 - 版本：v0.1
 - 日期：2026-12-11
-- 状态：开发路线已确认；尚未开始实施
+- 状态：P3-R06 已验收结案；进入 P3-R07 发布工程（2026-12-17）
 - 产品基准：[Feature Specification B v0.1](Feature_Specification_B_v0.1.md)
 - 技术基准：[Tech Stack v0.4](Tech_Stack_v0.4.md)
 - 目标平台：Linux（Wayland / X11）
@@ -303,17 +303,23 @@ cargo run --release -- play /path/to/song/chart.sm
 
 ### P3-R06 — Regression & Release Candidate
 
-- [ ] 扩大真实曲包覆盖，复跑 Phase 1 的 Timing、Wife3、MinaCalc 与判定 golden tests。
-- [ ] 覆盖损坏譜面、缺失资源、异常影片、长歌曲、设备异常、重复 Refresh、暂停/恢复及连续游玩。
-- [ ] 在 Wayland / X11 下验证发布构建，完成 B 方案 M01–M12 的逐项验收。
-- [ ] 记录兼容性边界、已知问题与可接受的限制；修复阻断游玩的缺陷。
+**状态：已验收结案（ACCEPTED）；保留明确验证边界。** 依据 [Final Acceptance Report](../reports/P3/R06/final-acceptance.md)，测试基线为 `ae622f0c53fba6e4949a6e00b5aa3972b5f3f1d4`。
 
-**交付：** Release Candidate（RC）与回归测试报告。
+- [x] 扩大真实曲包覆盖，运行 workspace golden tests：470 个 Rust 测试通过、500 个文件及 1,877 个有效 4K 谱面通过内部回归。
+- [x] 完成必要自动化 gate、Quick 性能采集及 X11 / Wayland 渲染、音讯与核心人工游玩验收；长时间稳定性采用历史证据。
+- [x] 建立 B 方案 M01–M12 [功能覆盖矩阵](Validation_Coverage.md)，记录已验证范围及尚未逐项人工确认的边界。
+- [x] 记录兼容性边界、Rustfmt advisory FAIL 与其他限制；未发现阻断进入 R07 的缺陷。
 
-**验收：** 所有核心路径通过；支持范围、未通过用例及发布风险有明确记录。
+**交付：** RC 测试基线、回归及最终验收报告。完整独立 Etterna 对照、物理延迟、未单独确认的 UI/异常路径及最终安装包验证不宣称通过。
+
+**验收：** 已覆盖核心路径可进入 R07；保留 Feature Freeze。正式公开发布仍须通过 R07 发布门槛。
 
 ### P3-R07 — Linux Packaging & Release
 
+**状态：待实施。**
+
+- [ ] 审查 vendor 测试 fixture/格式化边界（当前 Rustfmt 另有缺失模块错误）；独立提交全工程 Rustfmt，确认 `cargo fmt --all -- --check` 与 workspace tests 通过，不混入功能修改。
+- [ ] 审查历史测试脚本及调用方，消除 Smoke 与 Benchmark 的重复入口；保留必要的安装包 smoke test。
 - [ ] 完成 Linux Release 构建、安装/卸载说明及系统依赖文档。
 - [ ] 提供用户指南：曲库目录、Refresh、键位、Vim Mode、显示、音讯校准及 Replay。
 - [ ] 审计第三方依赖、复用代码、字体与音效等资产的许可证，保留相应声明；不随意分发无授权曲包。
