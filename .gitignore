@@ -8,3 +8,25 @@
 
 *.log
 *.tar.gz
+
+# Python-generated files
+__pycache__/
+*.pyc
+
+# Local databases and SQLite sidecars
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite-journal
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.sqlite3-journal
+
+# Local diagnostic exports at the repository root
+/timing-backfill*.tsv
+/progression-summary.tsv
