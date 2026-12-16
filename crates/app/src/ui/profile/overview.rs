@@ -162,7 +162,7 @@ fn cards(
     let n = if w >= 260.0 { 2 } else { 1 };
     let tile_w = (w - (n - 1) as f32 * TILE_GAP) / n as f32;
     let tile_h = height;
-    let rows = (values.len() + n - 1) / n;
+    let rows = values.len().div_ceil(n);
     // One allocation with explicit tile rectangles: the visual block height
     // is exactly 2*height+gap in the shared grid, independent of widget spacing.
     let (block, allocation) = ui.allocate_exact_size(

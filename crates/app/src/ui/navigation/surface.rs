@@ -140,7 +140,7 @@ mod tests {
         fn locate(&self, id: &NavId) -> Option<Slot> {
             self.0
                 .iter()
-                .position(|name| NavId::fixed(*name) == *id)
+                .position(|name| NavId::fixed(name) == *id)
                 .map(|row| Slot { row, col: 0 })
         }
         fn viewport_rows(&self) -> usize {

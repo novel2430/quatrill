@@ -143,7 +143,7 @@ pub enum SearchScope {
 }
 impl SearchScope {
     pub fn of(f: &Filter, p: &Preferences) -> Option<Self> {
-        f.searching().then(|| match p.scope.as_str() {
+        f.searching().then_some(match p.scope.as_str() {
             "favorites" => Self::Favorites,
             "recent" => Self::Recent,
             _ => Self::AllPacks,

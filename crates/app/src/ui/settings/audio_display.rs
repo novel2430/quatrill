@@ -195,9 +195,11 @@ mod tests {
     use super::*;
     #[test]
     fn present_mode_transitions_preserve_existing_cap_rule() {
-        let mut o = Options::default();
-        o.vsync = true;
-        o.fps_limit = 144;
+        let mut o = Options {
+            vsync: true,
+            fps_limit: 144,
+            ..Default::default()
+        };
         set_mode(&mut o, Present::Fixed);
         assert!(!o.vsync);
         assert_eq!(o.fps_limit, 144);

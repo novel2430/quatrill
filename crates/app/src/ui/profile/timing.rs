@@ -163,7 +163,7 @@ fn no_samples(ui: &Ui, t: &Theme, r: Rect) {
     );
 }
 fn pair_width(w: f32) -> Option<f32> {
-    (w >= 2.0 * 480.0 + GAP).then(|| (w - GAP) * 0.5)
+    (w >= 2.0 * 480.0 + GAP).then_some((w - GAP) * 0.5)
 }
 fn pair_row(ui: &mut Ui, width: f32, left: impl FnOnce(&mut Ui), right: impl FnOnce(&mut Ui)) {
     ui.horizontal_top(|ui| {

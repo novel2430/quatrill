@@ -123,10 +123,12 @@ fn gameplay_reset_requires_separate_confirmation_and_preserves_offsets() {
         let t = super::super::qds::theme::builtins().remove(0);
         let mut n = SettingsNav::default();
         let f = NavFrame::default();
-        let mut o = Options::default();
-        o.music_volume = 0.31;
-        o.offset_ms = 17.;
-        o.visual_offset_ms = -23.;
+        let mut o = Options {
+            music_volume: 0.31,
+            offset_ms: 17.,
+            visual_offset_ms: -23.,
+            ..Default::default()
+        };
         let before = o.clone();
         let mut keys = o.keys.clone();
         let mut feedback = None;

@@ -178,11 +178,11 @@ impl Mixer {
                 out = self.source.sample(self.cursor);
             }
             self.cursor += self.rate * PCM_RATE as f64 / self.output_rate as f64;
-            if let Some(end) = self.end_cursor {
-                if self.cursor >= end {
-                    self.cursor = end;
-                    self.playing = false;
-                }
+            if let Some(end) = self.end_cursor
+                && self.cursor >= end
+            {
+                self.cursor = end;
+                self.playing = false;
             }
         }
         let mut hit = 0.0;

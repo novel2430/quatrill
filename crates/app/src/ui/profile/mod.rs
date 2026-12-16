@@ -1017,6 +1017,13 @@ fn activity(
     }
 }
 
+fn coverage<T>(s: &crate::analytics::attempt::Summary<T>) -> String {
+    format!(
+        "{} / {} eligible scores analyzed\n{} pending · {} rejected",
+        s.analyzed, s.eligible, s.pending, s.rejected
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1318,11 +1325,4 @@ mod tests {
         assert_eq!(s.memory.scroll, [15.0, 70.0, 0.0, 0.0, 0.0, 0.0]);
         assert_eq!(s.memory.selected_day, Some(42));
     }
-}
-
-fn coverage<T>(s: &crate::analytics::attempt::Summary<T>) -> String {
-    format!(
-        "{} / {} eligible scores analyzed\n{} pending · {} rejected",
-        s.analyzed, s.eligible, s.pending, s.rejected
-    )
 }

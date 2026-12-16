@@ -96,7 +96,7 @@ fn play_and_capture_share_request() {
 #[test]
 fn charts_and_analytics_are_headless() {
     assert!(
-        matches!(command(&["charts","x.ssc"]).unwrap(),Command::Charts(p) if p==PathBuf::from("x.ssc"))
+        matches!(command(&["charts","x.ssc"]).unwrap(),Command::Charts(p) if p.as_path()==std::path::Path::new("x.ssc"))
     );
     for (kind, name) in [
         (Summary::Activity, "activity"),
@@ -114,7 +114,7 @@ fn charts_and_analytics_are_headless() {
         (Backfill::All, "all"),
     ] {
         assert!(
-            matches!(command(&["analytics","backfill",name,"--library-db","db"]).unwrap(),Command::Analytics(AnalyticsCommand::Backfill(k,Some(p))) if k==kind&&p==PathBuf::from("db"))
+            matches!(command(&["analytics","backfill",name,"--library-db","db"]).unwrap(),Command::Analytics(AnalyticsCommand::Backfill(k,Some(p))) if k==kind&&p.as_path()==std::path::Path::new("db"))
         );
     }
 }
@@ -327,7 +327,9 @@ fn global_color_is_consumed_only_at_the_boundary() {
         .into_iter()
         .peekable();
     assert_eq!(color_mode(&mut args).unwrap(), ColorMode::Auto);
-    assert!(matches!(parse(args).unwrap(),Command::Charts(p) if p==PathBuf::from("--color")));
+    assert!(
+        matches!(parse(args).unwrap(),Command::Charts(p) if p.as_path()==std::path::Path::new("--color"))
+    );
     let mut args = ["--color", "always", "--color", "never"]
         .map(OsString::from)
         .into_iter()
@@ -401,7 +403,7 @@ fn isolated_benchmark_commands_are_explicit_and_bounded() {
     assert_eq!((s.cycles, s.idle), (8, 12));
     assert_eq!(s.workspace, PathBuf::from("workspace"));
     assert!(
-        matches!(command(&["dev","scale","1000","new.db"]).unwrap(),Command::Scale(1000,p) if p==PathBuf::from("new.db"))
+        matches!(command(&["dev","scale","1000","new.db"]).unwrap(),Command::Scale(1000,p) if p.as_path()==std::path::Path::new("new.db"))
     );
     for args in [
         &["dev", "scenario", "w", "51", "12"][..],

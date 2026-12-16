@@ -481,10 +481,10 @@ impl Engine {
         for lane in 0..4 {
             if self.down[lane] {
                 self.down[lane] = false;
-                if let Some(i) = self.active[lane] {
-                    if self.notes[i].kind == NoteKind::Hold {
-                        self.gap_at(i, t + HOLD_US + 1);
-                    }
+                if let Some(i) = self.active[lane]
+                    && self.notes[i].kind == NoteKind::Hold
+                {
+                    self.gap_at(i, t + HOLD_US + 1);
                 }
             }
         }

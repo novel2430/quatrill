@@ -33,7 +33,7 @@ struct Point<'a> {
 type Series<'a> = BTreeMap<(i64, &'a str), Vec<Point<'a>>>;
 
 fn series<'a>(records: &[&'a HistoryRecord]) -> Series<'a> {
-    let mut ordered: Vec<_> = records.iter().copied().collect();
+    let mut ordered: Vec<_> = records.to_vec();
     ordered.sort_by_key(|r| (r.played_at, r.id));
     let mut groups = BTreeMap::new();
     for (i, record) in ordered.into_iter().enumerate() {
@@ -211,7 +211,7 @@ pub(super) fn draw<'a>(
     }
     let mut labels = vec![1, records.len()];
     if records.len() >= 5 {
-        labels.insert(1, (records.len() + 1) / 2);
+        labels.insert(1, records.len().div_ceil(2));
     }
     for attempt in labels {
         p.text(

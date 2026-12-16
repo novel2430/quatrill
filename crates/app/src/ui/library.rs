@@ -2486,13 +2486,27 @@ impl BrowseState {
                 }else{response};
                 p.text(egui::pos2(right,rect.top()+11.0),egui::Align2::RIGHT_TOP,model::rating(c,self.activities.library.filter.rate).map(|v|format!("{v:.2}")).unwrap_or_else(||"—".into()),egui::FontId::proportional(16.0),t.text);p.text(egui::pos2(right,rect.top()+34.0),egui::Align2::RIGHT_TOP,format!("{} charts",row.charts.len()),egui::FontId::proportional(11.0),t.muted);p.line_segment([rect.left_bottom(),rect.right_bottom()],egui::Stroke::new(1.0_f32,t.border));
                 self.activities.library.nav_ui.row(&mut self.activities.library.nav,ui,&t,&ln::song_id(row),&response);
-                if response.clicked(){clicked=Some(r);}if response.double_clicked(){clicked=Some(r);play=true;}
+                if response.clicked() {
+                    clicked = Some(r);
+                }
+                if response.double_clicked() {
+                    clicked = Some(r);
+                    play = true;
+                }
             }});
             self.activities.library.song_scroll_offset=Some(output.state.offset.y);
             // Draw after show_rows so the header uses the actual row anchors,
             // including any scrollbar reservation made during this frame.
             song_header(ui,&t,header,columns.unwrap_or_else(||song_columns(output.inner_rect)));
-            if let Some(r)=clicked{if r!=self.activities.library.cursor{self.select_row(r,false);}self.activities.library.search_focus=false;}if play{self.activities.library.nav_actions.push(A::Play);}
+            if let Some(r) = clicked {
+                if r != self.activities.library.cursor {
+                    self.select_row(r, false);
+                }
+                self.activities.library.search_focus = false;
+            }
+            if play {
+                self.activities.library.nav_actions.push(A::Play);
+            }
         });
         self.rebuild();
         // Resolve mouse focus and queued actions against the completed registry.

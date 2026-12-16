@@ -359,7 +359,7 @@ mod tests {
         }
         for width in [850.0, 1024.0, 1920.0] {
             let (left, right) = appearance_widths(width, 140.0).unwrap();
-            assert!(left >= skin_grid_width(140.0) && right >= 300.0 && right <= 480.0);
+            assert!(left >= skin_grid_width(140.0) && (300.0..=480.0).contains(&right));
             assert!((left + PREVIEW_GAP + right - width).abs() < 0.01);
         }
         assert!(appearance_widths(720.0, 110.0).is_some());

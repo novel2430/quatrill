@@ -207,7 +207,7 @@ fn judgments(ui: &mut Ui, t: &Theme, m: &Metrics) {
             )
         )
     };
-    res.on_hover_text((0..6).map(|k| detail(k)).collect::<Vec<_>>().join("\n"));
+    res.on_hover_text((0..6).map(&detail).collect::<Vec<_>>().join("\n"));
     ui.horizontal_wrapped(|ui| {
         for k in 0..6 {
             ui.horizontal(|ui| {

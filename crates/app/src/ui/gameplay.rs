@@ -253,20 +253,22 @@ pub fn offset_control(ui: &mut egui::Ui, label: &str, value: &mut f64, help: &st
     focused
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Transport {
+    #[default]
     Running,
     Pausing,
     Paused,
-    Countdown { until: u64 },
+    Countdown {
+        until: u64,
+    },
     Resuming,
-    Restarting { epoch: u64 },
-    Seeking { epoch: u64 },
-}
-impl Default for Transport {
-    fn default() -> Self {
-        Self::Running
-    }
+    Restarting {
+        epoch: u64,
+    },
+    Seeking {
+        epoch: u64,
+    },
 }
 impl Transport {
     pub fn accepts_input(self) -> bool {

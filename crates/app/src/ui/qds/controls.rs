@@ -394,7 +394,7 @@ mod tests {
         for width in [0., 90., 160., 300., 332., 500., 504., 640., 1280.] {
             let (cols, w) = card_grid(width);
             assert!((1..=3).contains(&cols));
-            assert!(w >= 0. && w <= CARD_MAX);
+            assert!((0.0..=CARD_MAX).contains(&w));
             assert!(w * cols as f32 + CARD_GAP * (cols - 1) as f32 <= width + 0.01);
         }
         assert_eq!(card_grid(331.).0, 1);

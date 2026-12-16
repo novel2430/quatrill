@@ -795,8 +795,8 @@ fn decode_msd(b: &[u8]) -> Result<MsdTable> {
         return Err("invalid MSD cache length".into());
     }
     let mut rates = [[0.0; 8]; 14];
-    for (dst, bytes) in rates.iter_mut().flatten().zip(b.chunks_exact(4)) {
-        *dst = f32::from_le_bytes(bytes.try_into().unwrap());
+    for (dst, bytes) in rates.iter_mut().flatten().zip(b.as_chunks::<4>().0) {
+        *dst = f32::from_le_bytes(*bytes);
         if !dst.is_finite() || *dst < 0.0 {
             return Err("invalid cached MSD".into());
         }

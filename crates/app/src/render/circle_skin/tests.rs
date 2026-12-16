@@ -155,7 +155,7 @@ fn outline_rails_join_the_ring_stroke_in_both_directions() {
                     assert!(
                         head_r >= R * scale * 100.0 * RING_INNER && head_r <= R * scale * 100.0
                     );
-                    assert!(tail_r >= TAIL_R * 100.0 * RING_INNER && tail_r <= TAIL_R * 100.0);
+                    assert!((TAIL_R * 100.0 * RING_INNER..=TAIL_R * 100.0).contains(&tail_r));
                 }
             }
         }

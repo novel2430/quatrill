@@ -188,7 +188,7 @@ impl LogicalProvider<usize> for Rows {
                 "record",
                 [s.row.to_string().into(), s.col.to_string().into()],
             ),
-            enabled: s.col == 0 || s.row % 2 == 0,
+            enabled: s.col == 0 || s.row.is_multiple_of(2),
             rect: None,
             kind: TargetKind::RowBody,
             action: s.row,

@@ -1,4 +1,3 @@
-
 use super::*;
 #[test]
 fn hud_snap_pixels() {

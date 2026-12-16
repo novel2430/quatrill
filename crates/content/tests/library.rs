@@ -118,8 +118,8 @@ fn malformed_and_unsupported_are_isolated() {
         "Other",
         "#TITLE:other;#NOTES:dance-double::Hard:1:0,0,0,0,0:\n10000000\n00000000\n00000000\n00000000\n;",
     );
-    let mut lib = Library::open(&db, &[root.clone()]).unwrap();
-    let r = lib.refresh(&[root.clone()], |_| {}).unwrap();
+    let mut lib = Library::open(&db, std::slice::from_ref(&root)).unwrap();
+    let r = lib.refresh(std::slice::from_ref(&root), |_| {}).unwrap();
     assert_eq!(r.files_parsed, 3);
     assert_eq!(lib.charts().unwrap().len(), 1);
     assert_eq!(lib.diagnostics().unwrap().len(), 2);
@@ -138,12 +138,9 @@ fn ssc_and_worker() {
     fs::write(dir.join("chart.ssc"),"#VERSION:0.83;#TITLE:Split;#ARTIST:Artist;#MUSIC:global.ogg;#BPMS:0=60;#NOTEDATA:;#STEPSTYPE:dance-single;#CREDIT:Author;#DIFFICULTY:Hard;#METER:5;#MUSIC:local.ogg;#BPMS:0=120;#NOTES:\n1000\n0100\n0010\n0001\n;").unwrap();
     let rx = refresh_background(db.clone(), vec![root.clone()]).unwrap();
     loop {
-        match rx.recv_timeout(Duration::from_secs(60)).unwrap() {
-            ScanEvent::Finished(r) => {
-                assert_eq!(r.unwrap().charts_compiled, 1);
-                break;
-            }
-            _ => {}
+        if let ScanEvent::Finished(r) = rx.recv_timeout(Duration::from_secs(60)).unwrap() {
+            assert_eq!(r.unwrap().charts_compiled, 1);
+            break;
         }
     }
     let lib = Library::open(&db, &[root]).unwrap();
@@ -159,7 +156,7 @@ fn database_inside_root_rejected_before_creation() {
     let root = t.path().join("Songs");
     fs::create_dir(&root).unwrap();
     let db = root.join("nested/library.db");
-    assert!(Library::open(&db, &[root.clone()]).is_err());
+    assert!(Library::open(&db, std::slice::from_ref(&root)).is_err());
     assert!(!root.join("nested").exists());
 }
 #[test]
@@ -176,8 +173,8 @@ fn legacy_music_resolution_uses_same_file_for_catalog_and_gameplay() {
     let dir = f.parent().unwrap();
     let actual = dir.join("Black ｢ﾓ White.mp3");
     fs::write(&actual, b"fixture").unwrap();
-    let mut lib = Library::open(&db, &[root.clone()]).unwrap();
-    lib.refresh(&[root.clone()], |_| {}).unwrap();
+    let mut lib = Library::open(&db, std::slice::from_ref(&root)).unwrap();
+    lib.refresh(std::slice::from_ref(&root), |_| {}).unwrap();
     let c = lib.charts().unwrap().remove(0);
     assert_eq!(c.music, Some(actual.clone()));
     assert_eq!(c.load().unwrap().music, Some(actual.clone()));
@@ -198,7 +195,7 @@ fn cancelled_refresh_rolls_back_root_replacement() {
     make(&a, "Pack", "Song", &sm("Old", 120));
     make(&b, "Pack", "Song", &sm("New", 150));
     let mut lib = Library::open(&db, &[a.clone(), b.clone()]).unwrap();
-    lib.refresh(&[a.clone()], |_| {}).unwrap();
+    lib.refresh(std::slice::from_ref(&a), |_| {}).unwrap();
     let stop = AtomicBool::new(false);
     let result = lib.refresh_cancellable(
         &[b],

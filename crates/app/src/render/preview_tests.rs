@@ -59,8 +59,10 @@ fn production_width_and_reverse_geometry() {
         h: 270.0,
     };
     for w in [0.25, 0.30, 0.55] {
-        let mut o = Options::default();
-        o.width = w;
+        let mut o = Options {
+            width: w,
+            ..Default::default()
+        };
         let a = FieldGeometry::new(b, &PreviewPaint::new(&o).settings);
         assert!((a.lane_w * 4.0 - b.w * w).abs() < 0.001);
         assert!((a.left + a.lane_w * 2.0 - b.x - b.w * 0.5).abs() < 0.001);
@@ -113,13 +115,15 @@ fn palettes_use_real_lane_and_beat_indices() {
 }
 #[test]
 fn preview_payload_preserves_appearance_and_fixes_sample_transport() {
-    let mut o = Options::default();
-    o.xmod = true;
-    o.speed = 900.0;
-    o.reverse = true;
-    o.lane_colors = [[1, 2, 3]; 4];
-    o.beat_colors = [[4, 5, 6]; 5];
-    o.coloring = Coloring::Beat;
+    let mut o = Options {
+        xmod: true,
+        speed: 900.0,
+        reverse: true,
+        lane_colors: [[1, 2, 3]; 4],
+        beat_colors: [[4, 5, 6]; 5],
+        coloring: Coloring::Beat,
+        ..Default::default()
+    };
     for (style, _) in Style::CHOICES {
         o.style = style;
         let p = PreviewPaint::new(&o);

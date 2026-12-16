@@ -1209,7 +1209,7 @@ impl Session {
                 j.timing.render_seconds(render_seconds, viewing_rate)
             });
             let note_render_start = capture.then(Instant::now);
-            if let Err(e) = render::draw(
+            render::draw(
                 &mut g.painter.canvas,
                 &self.settings,
                 &self.input.lanes,
@@ -1219,9 +1219,7 @@ impl Session {
                 self.audio_rate,
                 self.attempt.as_ref().map(|j| (&j.engine, &j.feedback)),
                 !production || self.input.transport.accepts_input(),
-            ) {
-                return Err(e);
-            }
+            )?;
             note_render_ms = note_render_start.map(|start| start.elapsed().as_secs_f64() * 1000.0);
         }
         if let Some(texture) = self.native_texture.as_ref() {

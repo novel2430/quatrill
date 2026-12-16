@@ -178,7 +178,14 @@ mod tests {
         assert_eq!(first.size, [16, 8]);
         assert_eq!(still.size, first.size);
         assert_eq!(still.rgba, first.rgba);
-        assert!(first.rgba.chunks_exact(4).all(|pixel| pixel[3] == 255));
+        assert!(
+            first
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[3] == 255)
+        );
         let second = read(&mut stream, Limits::VIDEO).unwrap().unwrap();
         assert_eq!(second.rgba, first.rgba);
         assert!(read(&mut stream, Limits::VIDEO).unwrap().is_none());

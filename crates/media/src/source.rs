@@ -85,7 +85,7 @@ impl Source {
                 if pcm.len() * 8 + whole > MAX_BYTES {
                     return Err("decoded PCM exceeds 256 MiB limit".into());
                 }
-                for b in block[..whole].chunks_exact(8) {
+                for b in block[..whole].as_chunks::<8>().0 {
                     let l = f32::from_le_bytes(b[..4].try_into().unwrap());
                     let r = f32::from_le_bytes(b[4..].try_into().unwrap());
                     if !l.is_finite() || !r.is_finite() {
@@ -143,7 +143,11 @@ impl Source {
             Self::Metronome => {
                 let t = (frame / PCM_RATE as f64).rem_euclid(0.5);
                 let beat = (frame / (PCM_RATE as f64 * 0.5)).floor() as u64;
-                let hz = if beat % 4 == 0 { 1250.0 } else { 850.0 };
+                let hz = if beat.is_multiple_of(4) {
+                    1250.0
+                } else {
+                    850.0
+                };
                 let s = if t < 0.045 {
                     (0.35 * (-t * 110.0).exp() * (t * hz * std::f64::consts::TAU).sin()) as f32
                 } else {

@@ -220,16 +220,20 @@ fn calibration_apply_and_gameplay_reset_preserve_other_offsets() {
     assert_eq!(next.gameplay, expected);
     assert_eq!(next.song_correction("song1:a"), -35.4);
     next.gameplay.reset_gameplay();
-    let mut defaults = super::super::gameplay::Options::default();
-    defaults.offset_ms = -18.2;
-    defaults.visual_offset_ms = 25.3;
+    let defaults = super::super::gameplay::Options {
+        offset_ms: -18.2,
+        visual_offset_ms: 25.3,
+        ..Default::default()
+    };
     assert_eq!(next.gameplay, defaults);
     assert_eq!(next.song_correction("song1:a"), -35.4);
 }
 #[test]
 fn preference_roundtrip() {
-    let mut p = Preferences::default();
-    p.theme = "matcha".into();
+    let mut p = Preferences {
+        theme: "matcha".into(),
+        ..Default::default()
+    };
     p.favorites.insert("q1:test".into());
     p.root = Some("/tmp/Songs".into());
     let raw = toml::to_string(&p).unwrap();
