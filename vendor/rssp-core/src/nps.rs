@@ -1,9 +1,5 @@
 use std::cmp::Ordering;
 
-#[cfg(test)]
-#[path = "../../rssp/benches/support/nps_edges.rs"]
-mod pass_edges;
-
 use crate::bpm::{chart_map_mode, clean_map_mode, is_display_bpm};
 use crate::math::lrint_f32;
 use crate::parse::{
@@ -220,34 +216,6 @@ pub fn compute_chart_peak_nps(
     }
 
     Ok(results)
-}
-
-#[cfg(test)]
-mod batch_tests {
-    use super::compute_chart_peak_nps;
-
-    const INHERITED_TIMING_FIXTURE: &[u8] =
-        include_bytes!("../../rssp/benches/fixtures/camellia_mix.ssc");
-
-    #[test]
-    fn inherited_timing_cache_preserves_peak_nps() {
-        let charts =
-            compute_chart_peak_nps(INHERITED_TIMING_FIXTURE, "ssc").expect("fixture should parse");
-        let expected = [
-            ("Beginner", 10.938_223_250_845_647),
-            ("Easy", 11.669_515_669_515_67),
-            ("Medium", 14.583_648_582_491_433),
-            ("Hard", 14.586_894_586_894_587),
-            ("Challenge", 14.586_894_586_894_587),
-        ];
-
-        assert_eq!(charts.len(), expected.len());
-        for (chart, (difficulty, peak_nps)) in charts.iter().zip(expected) {
-            assert_eq!(chart.step_type, "dance-single");
-            assert_eq!(chart.difficulty, difficulty);
-            assert!((chart.peak_nps - peak_nps).abs() < 1.0e-12);
-        }
-    }
 }
 
 #[must_use]

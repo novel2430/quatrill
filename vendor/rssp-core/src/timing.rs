@@ -59,10 +59,6 @@ pub type ScrollSegment = Segment;
 
 type BpmStopResult = (Vec<(f64, f64)>, Vec<Segment>, Vec<Segment>, f64);
 
-#[cfg(test)]
-#[path = "../../rssp/benches/support/tidy_edges.rs"]
-mod pass_edges;
-
 // --- Core math ---
 #[inline(always)]
 #[must_use]

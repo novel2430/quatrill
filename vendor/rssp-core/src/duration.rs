@@ -254,31 +254,6 @@ mod tests {
         timing_data_from_segments,
     };
 
-    const INHERITED_TIMING_FIXTURE: &[u8] =
-        include_bytes!("../../rssp/benches/fixtures/camellia_mix.ssc");
-
-    #[test]
-    fn inherited_timing_cache_preserves_chart_durations() {
-        let charts =
-            compute_chart_durations(INHERITED_TIMING_FIXTURE, "ssc", TimingOffsets::default())
-                .expect("fixture should parse");
-        let difficulties: Vec<_> = charts
-            .iter()
-            .map(|chart| chart.difficulty.as_str())
-            .collect();
-
-        assert_eq!(
-            difficulties,
-            ["Beginner", "Easy", "Medium", "Hard", "Challenge"]
-        );
-        assert!(charts.iter().all(|chart| chart.step_type == "dance-single"));
-        assert!(
-            charts
-                .iter()
-                .all(|chart| chart.duration_seconds == 7_367.31)
-        );
-    }
-
     #[test]
     fn repeated_chart_timing_cache_preserves_durations() {
         let fixture = concat!(

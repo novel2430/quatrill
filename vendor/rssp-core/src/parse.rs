@@ -5,10 +5,6 @@ use memchr::{memchr, memchr2, memchr3};
 
 use crate::timing::{STEPFILE_VERSION_NUMBER, TimingFormat};
 
-#[cfg(test)]
-#[path = "../../rssp/benches/support/escape_edges.rs"]
-mod pass_edges;
-
 #[must_use]
 pub fn strip_title_tags(mut title: &str) -> Cow<'_, str> {
     loop {

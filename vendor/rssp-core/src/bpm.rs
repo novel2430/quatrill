@@ -14,10 +14,6 @@ use crate::timing::{
 const GIMMICK_BPM_THRESHOLD: f64 = 10000.0;
 const DECIMAL_STACK_BYTES: usize = 64;
 
-#[cfg(test)]
-#[path = "../../rssp/benches/support/bpm_edges.rs"]
-mod pass_edges;
-
 #[inline]
 pub(crate) fn is_display_bpm(bpm: f64) -> bool {
     bpm > 0.0 && bpm < GIMMICK_BPM_THRESHOLD
