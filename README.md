@@ -4,7 +4,7 @@
 
 A lightweight, low-latency 4K rhythm game written in Rust, focused on precise timing, responsive hit feedback, and keyboard-first interaction. Linux first; reads Etterna-compatible SM/SSC charts.
 
-**Status:** Phase 3 R06-R2.5-B CLI consolidation (local verification pending). R1/R2 automated checks and short captures passed locally. R05 features are implemented, including cross-pack search, NoteSkins, local scores, Replay, calibration and player analytics. The application uses one runtime and owning Activity Stack, shared QDS and charts, one SDL NoteField renderer, and a shared attempt-analysis pipeline. See [R06-R1 architecture notes](reports/P3/R06/round1-f.md) and [R06-R2 consolidation notes](reports/P3/R06/round2-d.md). Release/performance validation and full Etterna parity remain pending. Reference repositories are not build dependencies.
+**Status:** Phase 3 R06-R4-A automated release regression (local verification pending). Feature-complete R05, R1/R2 refactoring, and R3 performance/30-minute software audio-renderer Soak measurements are complete on the development machine. See [R06-R1 architecture notes](reports/P3/R06/round1-f.md), [R06-R2 consolidation notes](reports/P3/R06/round2-d.md) and [release validation coverage](docs/Validation_Coverage.md). Final RC acceptance, full Etterna parity, alternate backend verification and packaging remain pending. Reference repositories are not build dependencies.
 
 Quick start (after setup):
 
@@ -19,6 +19,7 @@ Default XDG paths: `~/.config/quatrill/`, `~/.local/share/quatrill/`, `~/.cache/
 
 ```bash
 ./tools/check.sh                       # tests + release build + CLI checks
+./tools/validate.sh --songs "$HOME/.local/share/etterna/Songs" # release regression
 ./tools/check-media.sh                 # optional FFmpeg fixtures
 ./tools/smoke.sh                       # optional short graphical/audio capture
 ./tools/benchmark.sh --quick           # automated short performance measurements

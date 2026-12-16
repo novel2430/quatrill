@@ -231,4 +231,23 @@ mod tests {
     }
     #[test] fn mine_same_timestamp_chord(){let c=CompiledChart::new(vec![n(100000,0,NoteKind::Tap,None),n(100000,1,NoteKind::Mine,None)]);let mut e=Engine::new(&c,1.0);assert_eq!(edge(&mut e,100000,0,true),Some(Judgment::W1));assert_eq!(edge(&mut e,100000,1,true),Some(Judgment::MineHit));assert_eq!(e.score.mines_hit,1);}
     #[test] fn missed_hold_and_late_edge(){let c=CompiledChart::new(vec![n(0,0,NoteKind::Hold,Some(500000))]);let mut e=Engine::new(&c,1.0);e.advance(200000);assert_eq!(e.score.points,-10.0);assert_eq!(edge(&mut e,0,0,true),None);assert_eq!(e.late_edges,1);}
+    // Characterize existing same-time ordering, not a new scoring contract.
+    // A synthetic compiled chart can contain adjacent long notes at the same
+    // timestamp. Real simfile reachability and Etterna parity remain unverified.
+    #[test]
+    fn adjacent_hold_tail_head_characterization() {
+        let c=CompiledChart::new(vec![n(0,0,NoteKind::Hold,Some(1_000_000)),n(1_000_000,0,NoteKind::Hold,Some(1_500_000))]);
+        for advance_tail_first in [false,true] {
+            let mut e=Engine::new(&c,1.0);
+            edge(&mut e,0,0,true);
+            edge(&mut e,999_999,0,false);
+            if advance_tail_first {e.advance(1_000_000);}
+            edge(&mut e,1_000_000,0,true);
+            e.advance(2_000_000);
+            assert_eq!(e.score.counts,[2,0,0,0,0,0]);
+            assert_eq!(e.score.dropped,if advance_tail_first {0}else{1});
+            assert_eq!(e.score.held,if advance_tail_first {2}else{1});
+        }
+    }
+
 }

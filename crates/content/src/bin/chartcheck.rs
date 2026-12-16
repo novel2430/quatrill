@@ -9,7 +9,7 @@ fn scan(dir:&Path,paths:&mut Vec<PathBuf>)->Result<(),String>{
         if ty.is_dir(){scan(&p,paths)?;} else if ty.is_file() && p.extension().and_then(|v|v.to_str()).is_some_and(|s|s.eq_ignore_ascii_case("sm")||s.eq_ignore_ascii_case("ssc")){paths.push(p);}
     } Ok(())
 }
-const USAGE: &str = "usage: chartcheck list FILE | dump FILE INDEX | scan ROOT [MAX_FILES] | msd FILE INDEX [RATE|all] | msd-rows FILE INDEX | scan-msd ROOT [MAX_FILES] | auto FILE INDEX [RATE] | scan-auto ROOT [MAX_FILES] [RATE] | patterns FILE INDEX [RATE] | scan-patterns ROOT [MAX_FILES]";
+const USAGE: &str = "usage: chartcheck list FILE | dump FILE INDEX | scan ROOT [MAX_FILES] | msd FILE INDEX [RATE|all] | msd-rows FILE INDEX | scan-msd ROOT [MAX_FILES] | auto FILE INDEX [RATE] | auto-trace FILE INDEX [RATE] [--legacy] | scan-auto ROOT [MAX_FILES] [RATE] | patterns FILE INDEX [RATE] | scan-patterns ROOT [MAX_FILES]";
 fn msd_line(rate:f32, scores:[f32;8])->String {
     format!("{rate:.3}\t{}",scores.iter().map(|v|format!("{v:.8}")).collect::<Vec<_>>().join("\t"))
 }
@@ -25,6 +25,35 @@ fn auto_line(c:&quatrill_content::LoadedChart,rate:f64)->Result<(String,bool),St
     Ok((row,perfect))
 }
 const AUTO_HEADER:&str="rate\theads\tw1\tw2\tw3\tw4\tw5\tmiss\theld\tdropped\tmines_hit\tmines_avoided\tlate_edges\twife3\tperfect";
+// A trace is a chronological stream of submitted physical edges and the
+// judgments emitted by each call. Passive deadlines may also emit judgments.
+// Source times and rate-adjusted judgment times are explicitly separate.
+fn trace_events(c:&quatrill_content::LoadedChart,e:&quatrill_core::judgment::Engine,from:usize,seq:usize,source:i64) {
+    for event in &e.events[from..] {
+        let n=&c.chart.notes()[event.note];
+        println!("judgment\t{seq}\t{source}\t{}\t{}\t\t\t{}\t{}\t{:?}\t{}\t{}\t{:?}\t{}",event.at_us,n.lane,event.note,n.row,n.kind,n.hit_us,n.end_us.map(|v|v.to_string()).unwrap_or_default(),event.kind,event.offset_us.map(|v|v.to_string()).unwrap_or_default());
+    }
+}
+fn auto_trace(c:&quatrill_content::LoadedChart,rate:f64,legacy:bool)->Result<(),String> {
+    use quatrill_core::judgment::Engine;
+    let edges=if legacy {autoplay::AutoPlayer::legacy_edges_for_diagnostics(&c.chart,rate)}else{autoplay::AutoPlayer::new(&c.chart,rate).edges().to_vec()};
+    let mut e=Engine::new(&c.chart,rate);
+    println!("record\tcall\tsource_us\treal_us\tlane\tdown\taccepted\tnote\trow\tnote_kind\thit_source_us\ttail_source_us\tjudgment\toffset_real_us");
+    for (seq,edge) in edges.iter().copied().enumerate() {
+        let from=e.events.len();let before=e.edges.len();
+        e.input(edge);
+        println!("edge\t{seq}\t{}\t{}\t{}\t{}\t{}\t\t\t\t\t\t\t",edge.source_us,(edge.source_us as f64/rate).round() as i64,edge.lane,edge.down,e.edges.len()!=before);
+        trace_events(c,&e,from,seq,edge.source_us);
+    }
+    let last=c.chart.notes().iter().map(|n|n.end_us.unwrap_or(n.hit_us).max(n.hit_us)).max().unwrap_or(0);
+    let end=last.saturating_add((rate*1_000_000.0).ceil() as i64);
+    let from=e.events.len();e.advance(end);
+    println!("advance\t{}\t{end}\t{}\t\t\t\t\t\t\t\t\t\t",edges.len(),(end as f64/rate).round() as i64);
+    trace_events(c,&e,from,edges.len(),end);
+    eprintln!("trace legacy={legacy} rate={rate} edges={} accepted={} judgments={} heads={} judged={} drops={} mines_hit={} late_edges={} wife3={:.6}",edges.len(),e.edges.len(),e.events.len(),e.score.total_heads,e.score.judged_heads,e.score.dropped,e.score.mines_hit,e.late_edges,e.score.final_accuracy());
+    if e.late_edges!=0 || !e.finished() || e.score.judged_heads!=e.score.total_heads {return Err("trace settlement incomplete".into());}
+    Ok(())
+}
 fn run()->Result<(),String>{
     let mut args=std::env::args_os().skip(1);
     let cmd=args.next().ok_or(USAGE)?;
@@ -117,6 +146,14 @@ fn run()->Result<(),String>{
             let (row,_)=auto_line(&c,rate)?;
             println!("{AUTO_HEADER}\n{row}");
             eprintln!("Autoplay settlement and dispatch-cadence comparison passed (unranked; not Etterna parity)");
+        },
+        Some("auto-trace")=>{
+            let index=args.next().ok_or("missing index")?.to_string_lossy().parse::<usize>().map_err(|_|"invalid index")?;
+            let rate=auto_rate(args.next())?;
+            let legacy=match args.next(){None=>false,Some(v) if v=="--legacy"=>true,_=>return Err(USAGE.into())};
+            if args.next().is_some(){return Err(USAGE.into());}
+            let c=Simfile::open(&path)?.compile(index)?;
+            auto_trace(&c,rate,legacy)?;
         },
         Some("scan-auto")=>{
             let limit=args.next().map(|v|v.to_string_lossy().parse::<usize>().map_err(|_|"invalid max files")).transpose()?.unwrap_or(50);

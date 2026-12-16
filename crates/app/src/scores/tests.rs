@@ -155,3 +155,31 @@ use quatrill_core::{chart::{Note,NoteKind},judgment::Edge};
     let raw:String=db.conn.query_row("SELECT inputs_tsv FROM scores WHERE chart_id='a' LIMIT 1",[],|r|r.get(0)).unwrap();assert!(raw.contains("0\t0\t1"));
     assert_eq!(rate_key(f64::from(1.1_f32)),rate_key(1.1));
 }
+
+#[test]
+fn failed_score_insert_does_not_report_saved_or_discard_existing_score() {
+    let chart = CompiledChart::new(vec![crate::test_support::note(0, 0, NoteKind::Tap, None)]);
+    let mut db = Store::init(Connection::open_in_memory().unwrap()).unwrap();
+    let mut game = Game::new(&chart, 1.0, false, 0.0, Mode::H0, false);
+    game.engine.input(Edge { source_us: 0, lane: 0, down: true });
+    game.engine.advance(500_000);
+    game.complete = true;
+    let SaveStatus::Saved { id, .. } = db.save("a", "Song", "Artist", "Hard", &chart, &game, 1.0, None, &Options::default()).unwrap() else { panic!("not saved") };
+    db.conn.execute_batch("CREATE TRIGGER r4_fail_insert BEFORE INSERT ON scores BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END;").unwrap();
+    assert!(db.save("b", "Song", "Artist", "Hard", &chart, &game, 1.0, None, &Options::default()).is_err());
+    assert_eq!(db.chart_count("a").unwrap(), 1);
+    assert_eq!(db.chart_count("b").unwrap(), 0);
+    assert!(db.replay(id, "a").unwrap().prepare(&chart).is_ok());
+    db.conn.execute_batch("DROP TRIGGER r4_fail_insert;").unwrap();
+    assert!(matches!(db.save("b", "Song", "Artist", "Hard", &chart, &game, 1.0, None, &Options::default()).unwrap(), SaveStatus::Saved { .. }));
+}
+
+#[test]
+fn corrupt_score_database_is_rejected_without_replacement() {
+    let temp = crate::test_support::TempDir::new("bad-scores-r4");
+    let path = temp.path().join("scores.db");
+    let invalid = b"not a SQLite database";
+    std::fs::write(&path, invalid).unwrap();
+    assert!(Store::open(&path).is_err());
+    assert_eq!(std::fs::read(&path).unwrap().as_slice(), invalid);
+}

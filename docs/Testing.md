@@ -6,6 +6,42 @@ and native build prerequisites in README. Use a new output directory per run;
 relative output paths are relative to the repository root. No new dependency is
 required. Python tools use the standard library.
 
+## Release regression — R06-R4-A
+
+```sh
+./tools/validate.sh --songs "$HOME/.local/share/etterna/Songs"
+```
+
+Headless, unattended release gate. Runs the ordinary locked workspace tests,
+locked release build of workspace binaries, existing CLI checks, Python tool
+suite, both ignored FFmpeg fixtures, synthetic SM/SSC parser/MSD/autoplay and
+cold/warm cache checks, real chart corpus scans (bounded to 500 files by default),
+Clippy and a read-only rustfmt check. No game window, manual gameplay, Full,
+Quick or Soak is launched. Build and scan time depends on the local machine.
+
+- `--songs ROOT` is read-only and necessary for complete real-chart coverage.
+  Omitting it, or testing fewer than 500 files and 500 valid 4K charts, leaves
+  that stage UNVERIFIED. `--max-files N` can increase the sample limit; smaller
+  values are diagnostic only. `--output NEW_DIR` selects a new output directory.
+- Output includes `report.md`, `validation.json`, `status.tsv`, environment and
+  release binary hashes, exact commands, per-stage exit/timeout data and logs.
+  Share `results.tar.gz`; fixtures and isolated XDG directories/databases are
+  excluded. Real-chart paths and diagnostic messages, plus formatting diffs,
+  can appear in logs; inspect before sharing.
+- Exit 0 = all required automated stages pass; 1 = required failure; 2 =
+  incomplete required coverage. A failed advisory format check is still
+  reported as FAIL, but does not alone block the gate. Clippy warnings are
+  logged; no new blanket warning-denial or automatic formatting policy.
+- All app/test XDG config, data, cache and state paths are isolated; normal
+  Cargo environment is retained. Processes have timeouts and group cleanup
+  (independently detached sessions are outside that boundary). No real score DB,
+  configuration, Replay files, or song writes. SIGKILL cannot produce a report.
+- See [feature coverage and remaining RC acceptance](Validation_Coverage.md).
+  Automated PASS is not final RC approval. Existing R3 performance results and
+  Soak are reviewed rather than rerun; real GUI, physical inputs, backend and
+  subjective acceptance are separate. The original `check.sh` remains the short
+  everyday correctness entry point.
+
 ## Normal development
 
 ```sh

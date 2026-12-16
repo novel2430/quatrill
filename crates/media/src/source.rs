@@ -113,6 +113,16 @@ mod tests {
         assert_eq!(s.sample(2.0), [0.0, 0.0]);
     }
     #[test]
+    fn missing_music_and_invalid_preview_fail_before_decode() {
+        let fixture = crate::test_temp_dir::TempDir::new("missing-audio-r4");
+        let missing = fixture.path().join("missing.wav");
+        assert!(Source::decode(&missing).err().unwrap().contains("music path"));
+        assert!(Source::decode(fixture.path()).err().unwrap().contains("must be a file"));
+        for (start, length) in [(-1.0, 1.0), (f64::NAN, 1.0), (0.0, 0.0), (0.0, 31.0)] {
+            assert!(Source::decode_preview(&missing, start, length).err().unwrap().contains("invalid preview range"));
+        }
+    }
+    #[test]
     #[ignore = "requires installed FFmpeg"]
     fn ffmpeg_fixture() {
         let fixture = crate::test_temp_dir::TempDir::new("ffmpeg-audio");
