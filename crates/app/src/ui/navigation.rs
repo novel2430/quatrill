@@ -4,9 +4,9 @@
 pub mod controller;
 #[allow(dead_code)]
 pub mod keymap;
-pub mod sdl;
 pub mod menu;
 pub mod preferences;
+pub mod sdl;
 #[allow(dead_code)]
 pub mod widgets;
 

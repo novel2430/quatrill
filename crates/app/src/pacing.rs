@@ -8,13 +8,22 @@ pub struct Pacer {
 }
 
 impl Pacer {
-    pub fn reset(&mut self) { self.next = None; }
+    pub fn reset(&mut self) {
+        self.next = None;
+    }
 
     // Pure scheduling logic, separated from the OS wait for deterministic tests.
     fn deadline(&mut self, start: Instant, now: Instant, fps: u32) -> Option<Instant> {
-        if fps == 0 { self.reset(); self.fps = 0; return None; }
+        if fps == 0 {
+            self.reset();
+            self.fps = 0;
+            return None;
+        }
         let period = Duration::from_secs_f64(1.0 / f64::from(fps));
-        if self.fps != fps { self.reset(); self.fps = fps; }
+        if self.fps != fps {
+            self.reset();
+            self.fps = fps;
+        }
         let target = self.next.unwrap_or(start + period);
         // Never accumulate a debt of missed deadlines or render catch-up bursts.
         // Ordinary sleep overshoot is absorbed by the next absolute deadline.
@@ -27,15 +36,22 @@ impl Pacer {
     }
 
     pub fn wait(&mut self, start: Instant, fps: u32) {
-        let Some(target) = self.deadline(start, Instant::now(), fps) else { return; };
+        let Some(target) = self.deadline(start, Instant::now(), fps) else {
+            return;
+        };
         // Short final spin reduces scheduler granularity without busy-waiting
         // for the entire frame. The OS can still preempt us at any time.
         let spin = Duration::from_micros(150);
         loop {
             let remaining = target.saturating_duration_since(Instant::now());
-            if remaining.is_zero() { break; }
-            if remaining > spin { std::thread::sleep(remaining - spin); }
-            else { std::hint::spin_loop(); }
+            if remaining.is_zero() {
+                break;
+            }
+            if remaining > spin {
+                std::thread::sleep(remaining - spin);
+            } else {
+                std::hint::spin_loop();
+            }
         }
     }
 }

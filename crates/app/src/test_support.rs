@@ -6,7 +6,16 @@ pub(crate) use temp_dir::TempDir;
 
 /// The simple row-zero fixture used by Attempt and Replay tests.
 pub(crate) fn note(t: i64, lane: u8, kind: NoteKind, end: Option<i64>) -> Note {
-    Note { row: 0, lane, kind, hit_us: t, tail_row: end.map(|_| 48), end_us: end, judgable: true, keysound_index: None }
+    Note {
+        row: 0,
+        lane,
+        kind,
+        hit_us: t,
+        tail_row: end.map(|_| 48),
+        end_us: end,
+        judgable: true,
+        keysound_index: None,
+    }
 }
 
 #[test]

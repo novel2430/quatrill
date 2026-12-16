@@ -9,15 +9,28 @@ pub(crate) struct Presentation {
 }
 impl Presentation {
     pub fn resolve(self, options: &Options) -> (bool, u32) {
-        (self.vsync.unwrap_or(options.vsync),
-         self.fps.unwrap_or(if self.vsync == Some(true) { 0 } else { options.fps_limit }))
+        (
+            self.vsync.unwrap_or(options.vsync),
+            self.fps.unwrap_or(if self.vsync == Some(true) {
+                0
+            } else {
+                options.fps_limit
+            }),
+        )
     }
 }
 
 #[derive(Debug)]
 pub(crate) enum SessionSource {
-    Chart { path: PathBuf, index: usize, diagnostic: bool },
-    Synthetic { idle: bool, audio: bool },
+    Chart {
+        path: PathBuf,
+        index: usize,
+        diagnostic: bool,
+    },
+    Synthetic {
+        idle: bool,
+        audio: bool,
+    },
 }
 #[derive(Debug, Default)]
 pub(crate) enum PlayMode {
@@ -49,36 +62,73 @@ pub(crate) struct SessionRequest {
 }
 impl SessionRequest {
     fn new(source: SessionSource) -> Self {
-        Self { source, mode: PlayMode::Manual, rate: 1.0, offset_ms: 0.0,
-            song_offset_ms: 0.0, music: None, buffer: None, xmod: None,
-            presentation: Presentation::default(), capture: CapturePolicy::default() }
+        Self {
+            source,
+            mode: PlayMode::Manual,
+            rate: 1.0,
+            offset_ms: 0.0,
+            song_offset_ms: 0.0,
+            music: None,
+            buffer: None,
+            xmod: None,
+            presentation: Presentation::default(),
+            capture: CapturePolicy::default(),
+        }
     }
     pub fn chart(path: PathBuf, index: usize) -> Self {
-        Self::new(SessionSource::Chart { path, index, diagnostic: false })
+        Self::new(SessionSource::Chart {
+            path,
+            index,
+            diagnostic: false,
+        })
     }
     pub fn synthetic() -> Self {
-        Self::new(SessionSource::Synthetic { idle: false, audio: false })
+        Self::new(SessionSource::Synthetic {
+            idle: false,
+            audio: false,
+        })
     }
     pub fn chart_path(&self) -> Option<&Path> {
-        match &self.source { SessionSource::Chart { path, .. } => Some(path), _ => None }
+        match &self.source {
+            SessionSource::Chart { path, .. } => Some(path),
+            _ => None,
+        }
     }
     pub fn chart_index(&self) -> usize {
-        match &self.source { SessionSource::Chart { index, .. } => *index, _ => 0 }
+        match &self.source {
+            SessionSource::Chart { index, .. } => *index,
+            _ => 0,
+        }
     }
     pub fn production(&self) -> bool {
-        matches!(&self.source, SessionSource::Chart { diagnostic: false, .. })
+        matches!(
+            &self.source,
+            SessionSource::Chart {
+                diagnostic: false,
+                ..
+            }
+        )
     }
     pub fn idle(&self) -> bool {
         matches!(&self.source, SessionSource::Synthetic { idle: true, .. })
     }
     pub fn audio_enabled(&self) -> bool {
-        matches!(&self.source, SessionSource::Chart { .. } | SessionSource::Synthetic { audio: true, .. })
+        matches!(
+            &self.source,
+            SessionSource::Chart { .. } | SessionSource::Synthetic { audio: true, .. }
+        )
     }
     pub fn effective_rate(&self) -> f64 {
-        match &self.mode { PlayMode::Replay(r) => r.rate, _ => self.rate }
+        match &self.mode {
+            PlayMode::Replay(r) => r.rate,
+            _ => self.rate,
+        }
     }
     pub fn effective_offset(&self) -> f64 {
-        match &self.mode { PlayMode::Replay(r) => r.offset_ms, _ => self.offset_ms }
+        match &self.mode {
+            PlayMode::Replay(r) => r.offset_ms,
+            _ => self.offset_ms,
+        }
     }
 }
 
