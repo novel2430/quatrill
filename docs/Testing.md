@@ -37,7 +37,7 @@ Quick or Soak is launched. Build and scan time depends on the local machine.
   (independently detached sessions are outside that boundary). No real score DB,
   configuration, Replay files, or song writes. SIGKILL cannot produce a report.
 - See [feature coverage](Validation_Coverage.md) and the
-  [R06 final acceptance report](../reports/P3/R06/final-acceptance.md).
+  [R06 final acceptance report](../reports/v1.0.0/phase03/release-candidate-validation.md).
   Automated PASS is not final RC approval. Existing R3 performance results and
   Soak are reviewed rather than rerun; real GUI, physical inputs, backend and
   subjective acceptance are separate. The original `check.sh` remains the short

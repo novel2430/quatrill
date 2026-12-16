@@ -303,7 +303,7 @@ cargo run --release -- play /path/to/song/chart.sm
 
 ### P3-R06 — Regression & Release Candidate
 
-**状态：已验收结案（ACCEPTED）；保留明确验证边界。** 依据 [Final Acceptance Report](../reports/P3/R06/final-acceptance.md)，测试基线为 `ae622f0c53fba6e4949a6e00b5aa3972b5f3f1d4`。
+**状态：已验收结案（ACCEPTED）；保留明确验证边界。** 依据 [Final Acceptance Report](../reports/v1.0.0/phase03/release-candidate-validation.md)，测试基线为 `ae622f0c53fba6e4949a6e00b5aa3972b5f3f1d4`。
 
 - [x] 扩大真实曲包覆盖，运行 workspace golden tests：470 个 Rust 测试通过、500 个文件及 1,877 个有效 4K 谱面通过内部回归。
 - [x] 完成必要自动化 gate、Quick 性能采集及 X11 / Wayland 渲染、音讯与核心人工游玩验收；长时间稳定性采用历史证据。
@@ -458,29 +458,13 @@ project/
 4. **Verification**：执行测试、对照、benchmark 或实机游玩，保留真实结果。
 5. **Acceptance**：记录通过项、未通过项、局限与后续任务，形成独立 Git commit。
 
-建议结果目录（按需，不要求每轮都生成 CSV）：
+报告按目标发布版本、可选 Phase 与实际工程主题组织；不再要求每个 Round 或 Patch 单独生成报告。原始 CSV、日志与 benchmark 输出留在本地隔离目录。参见 [报告编写规范](../reports/README.md)。例如：
 
 ```text
-reports/P1/R02/
-├── report.md
-├── environment.toml
-├── clock_measurements.csv
-├── buffer_benchmark.csv
-└── logs/
+reports/v1.0.0/phase01/audio-foundation.md
 ```
 
-最小 Round 报告格式：
-
-```markdown
-# P1-RXX — Round Title
-
-## Scope & references
-## Implementation
-## Test environment & commands
-## Results / acceptance
-## Known issues & next steps
-## Commit
-```
+报告保留目标、重要决策、实现成果、实际验证证据及限制；版本发布后原则上冻结。
 
 基础检查采用 `cargo fmt --all -- --check`、`cargo test --workspace` 及对应 Round 的专项测试；适用时增加 `cargo clippy`、Release 构建与 benchmark。需要系统库或实机设备的测试注明环境，不把未执行的测试写为通过。非核心问题允许记录后延，不为形式上的验收无限优化；阻断正确游玩的问题必须解决或明确收窄验收范围并确认。
 

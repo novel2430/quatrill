@@ -4,7 +4,7 @@
 
 A lightweight, low-latency 4K rhythm game written in Rust, focused on precise timing, responsive hit feedback, and keyboard-first interaction. Linux first; reads Etterna-compatible SM/SSC charts.
 
-**Status:** Phase 3 R06 accepted and closed; ready for R07 — Linux Packaging & Release. The release-candidate source passed the required automated regression gate, X11/Wayland runtime captures and operator-reported core gameplay on both backends. See [final acceptance and known limitations](reports/P3/R06/final-acceptance.md), [R06-R1 architecture notes](reports/P3/R06/round1-f.md), [R06-R2 consolidation notes](reports/P3/R06/round2-d.md) and [validation coverage](docs/Validation_Coverage.md). Long-duration performance evidence is historical; full independent Etterna parity, repository/licensing work and distribution-package acceptance remain outstanding. Reference repositories are not build dependencies.
+**Status:** Phase 3 R06 accepted and closed; ready for R07 — Linux Packaging & Release. The release-candidate source passed the required automated regression gate, X11/Wayland runtime captures and operator-reported core gameplay on both backends. See [final acceptance and known limitations](reports/v1.0.0/phase03/release-candidate-validation.md), [application lifecycle report](reports/v1.0.0/phase03/application-lifecycle-refactoring.md), [component consolidation report](reports/v1.0.0/phase03/component-and-domain-consolidation.md) and [validation coverage](docs/Validation_Coverage.md). Long-duration performance evidence is historical; full independent Etterna parity, repository/licensing work and distribution-package acceptance remain outstanding. Reference repositories are not build dependencies.
 
 Quick start (after setup):
 
@@ -28,7 +28,7 @@ Default XDG paths: `~/.config/quatrill/`, `~/.local/share/quatrill/`, `~/.cache/
 ```
 
 See [CLI reference](docs/CLI.md) for the supported commands and migration from old flags.
-See [Testing and benchmark tools](docs/Testing.md) and [R2.5-A report](reports/P3/R06/round2.5-a.md) for targeted tests, real-library checks, reference oracles, and the mapping from historical phase scripts. Performance capture is not a substitute for correctness or manual UI acceptance. The remaining phase-numbered sections and reports record historical development context.
+See [Testing and benchmark tools](docs/Testing.md) and [developer tooling report](reports/v1.0.0/phase03/developer-tooling-and-regression.md) for targeted tests, real-library checks, reference oracles, and the mapping from historical phase scripts. Performance capture is not a substitute for correctness or manual UI acceptance. The remaining phase-numbered sections and [versioned reports](reports/README.md) record historical development context.
 
 ## P2-R01 — Local library (headless)
 
@@ -54,7 +54,7 @@ The default cache is `$XDG_CACHE_HOME/quatrill/library.db` or
 bash tools/check-library.sh "$SONGS"
 ```
 
-Results land in `benchmark-output/library-check-*/`. See `reports/P2/R01/report.md` for
+Results land in `benchmark-output/library-check-*/`. See `reports/v1.0.0/phase02/local-library.md` for
 implementation decisions and acceptance limits. UI direction is recorded in
 `docs/UI_Design_v0.1.md`; the Phase 01 gameplay and CLI remain available.
 
@@ -120,10 +120,10 @@ If a session isn't available, leave that check pending. Test at the actual monit
 
 The output directory includes frames.csv, inputs.csv, summary.json, capture.txt, environment.txt, run.log and build-environment.txt. Frame interval = time between consecutive frame starts, work = CPU-side time before present, present = time spent in the present call. None of these are GPU completion timestamps or physical input-to-display latency. Input event age = SDL monotonic now minus SDL event timestamp, and is not end-to-end latency. Captures are bounded and dropped rows are counted. For controlled FPS runs leave the animation and rendering settings unchanged; use separate captures for each setting. Idle summaries are not comparable to continuous-animation FPS.
 
-See `reports/P1/R01/report.md` for the test checklist. Package actual results after running:
+See `reports/v1.0.0/phase01/foundation-and-rendering.md` for historical context and [Testing](docs/Testing.md) for current checks. Package actual results after running:
 
 ```bash
-tar -czf P1-R01-results.tar.gz benchmark-output reports/P1/R01 build.log test.log Cargo.lock
+tar -czf P1-R01-results.tar.gz benchmark-output reports/v1.0.0/phase01/foundation-and-rendering.md build.log test.log Cargo.lock
 ```
 
 ## 5. Architecture
@@ -140,15 +140,15 @@ API references: https://docs.rs/egui-sdl3/0.4.0/egui_sdl3/ ; https://docs.rs/sdl
 
 ## P1-R02 Audio Lab
 
-See [R02 test protocol](reports/P1/R02/report.md). Install FFmpeg and CPAL Linux build dependencies, then `cargo run --release -p quatrill-app -- dev lab --audio` or `quatrill dev lab --music /path/song.ogg`. `--buffer 128` is an optional device buffer request. R01 remains available without audio flags.
+See [audio foundation report](reports/v1.0.0/phase01/audio-foundation.md). Install FFmpeg and CPAL Linux build dependencies, then `cargo run --release -p quatrill-app -- dev lab --audio` or `quatrill dev lab --music /path/song.ogg`. `--buffer 128` is an optional device buffer request. R01 remains available without audio flags.
 
 ## P1-R04: real gameplay and scoring
 
-See `reports/P1/R04/report.md` for implementation and initial validation. Use `cargo run --release -p quatrill-app -- play /path/to/chart.sm --chart 0 --buffer 128` for gameplay. DFJK judges notes, F2 retries, F1 switches input mode, Esc quits in game mode. `--rate` fixes rate for an attempt, `dev capture gameplay FILE --output DIR` exports judgment/input/score logs on exit. The audio and render labs remain available without a simfile. R04 was compiled and a complete manual gameplay session was validated locally; full parity is pending.
+See `reports/v1.0.0/phase01/judgment-and-engine-integration.md` for implementation and initial validation. Use `cargo run --release -p quatrill-app -- play /path/to/chart.sm --chart 0 --buffer 128` for gameplay. DFJK judges notes, F2 retries, F1 switches input mode, Esc quits in game mode. `--rate` fixes rate for an attempt, `dev capture gameplay FILE --output DIR` exports judgment/input/score logs on exit. The audio and render labs remain available without a simfile. R04 was compiled and a complete manual gameplay session was validated locally; full parity is pending.
 
 ## P1-R05: chart difficulty (MinaCalc v527)
 
-See [R05 report](reports/P1/R05/report.md). Install a C++20 compiler, Git, clang and libclang (`sudo apt install build-essential git clang libclang-dev`). Cargo uses exact crates.io releases `minacalc-rs` and `minacalc-sys` 527.1.0. Run `cargo build --workspace --locked`, then `cargo test --workspace --locked`. Reference repositories are not build dependencies.
+See [MinaCalc integration report](reports/v1.0.0/phase01/minacalc-integration.md). Install a C++20 compiler, Git, clang and libclang (`sudo apt install build-essential git clang libclang-dev`). Cargo uses exact crates.io releases `minacalc-rs` and `minacalc-sys` 527.1.0. Run `cargo build --workspace --locked`, then `cargo test --workspace --locked`. Reference repositories are not build dependencies.
 
 ```sh
 cargo run --release -p quatrill-content --bin chartcheck -- msd /path/to/chart.sm 0 all
@@ -176,7 +176,7 @@ the same judge rather than forcing a score. `--exit-on-complete` is useful with
 `dev capture gameplay FILE --output DIR` for unattended single-chart integration checks. CPAL tries an
 explicit requested buffer first, then larger standard sizes and backend default
 on stream creation/start failure; inspect the selected and actual size in logs.
-See `reports/P1/R06/report.md` for scope and outstanding validation.
+See `reports/v1.0.0/phase01/judgment-and-engine-integration.md` for scope and outstanding validation.
 
 ## P2-R02 — Library UI and QDS
 
@@ -194,7 +194,7 @@ Settings offers eight square-geometry QDS themes and user TOML themes, with live
 Copy `assets/themes/example.toml` into `${XDG_CONFIG_HOME:-$HOME/.config}/quatrill/themes/`
 and reload themes. For Japanese/Chinese glyph fallback on Debian, optionally install
 `fonts-noto-cjk`. Preview and artwork use installed FFmpeg. Preferences are separate from
-original simfiles and the cache. See `reports/P2/R02/report.md` for limitations and acceptance.
+original simfiles and the cache. See `reports/v1.0.0/phase02/library-ui-and-media-preview.md` for limitations and acceptance.
 
 ```sh
 bash tools/check.sh
@@ -214,7 +214,7 @@ background media and formal hit-feedback system are later rounds.
 
 Use `dev lab --simfile FILE` to retain the diagnostic windows and F1
 input-mode switch. `--output DIR` records timing/score logs for `dev lab` or `dev capture`.
-See `reports/P2/R03/report.md` for scope and the local acceptance checklist.
+See `reports/v1.0.0/phase02/gameplay-presentation-and-feedback.md` for historical scope and validation limits.
 
 ## P2-R09 — Frame stability (local acceptance pending)
 
@@ -228,7 +228,7 @@ Settings → Audio / timing / display offers VSync, Fixed FPS and Unlimited.
 Fixed 120 FPS is now the default after local acceptance. Existing saved
 presentation settings are retained. Explicit FPS caps use absolute-deadline
 pacing. Use `--vsync --fps 0` to benchmark uncapped VSync. See
-`reports/P2/R09/report.md` and `tools/bench-pacing.sh`.
+`reports/v1.0.0/phase02/frame-pacing-and-diagnostics.md` and `tools/bench-pacing.sh`.
 
 
 ## P3-R04 — Navigation and Vim keymap
@@ -273,4 +273,4 @@ bash tools/check.sh /tmp/quatrill-check
 cargo test --locked -p quatrill-app ui::navigation
 ```
 
-See [R04 specification](reports/P3/R04/spec.md) and [final regression checklist](reports/P3/R04/round5.md).
+See the [keyboard navigation report](reports/v1.0.0/phase03/keyboard-navigation.md).

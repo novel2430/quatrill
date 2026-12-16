@@ -49,4 +49,4 @@ Distribution note: the Linux metadata compatibility screen found no
 explicit conflict. This source-tree notice collection is not a final
 binary SBOM. Exact missing upstream notices, embedded font attributions,
 actual bundled native libraries and corresponding-source delivery must be
-checked for the selected release package. See reports/P3/R07/R1/license-audit.md.
+checked for the selected release package. See reports/v1.0.0/phase03/license-audit.md.

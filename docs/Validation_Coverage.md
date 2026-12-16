@@ -1,7 +1,7 @@
 # Release validation coverage — R06-R4-A
 
 Status: **R06 accepted for R07 with documented limitations**. See the
-[final acceptance report](../reports/P3/R06/final-acceptance.md) for actual results
+[final acceptance report](../reports/v1.0.0/phase03/release-candidate-validation.md) for actual results
 and evidence identity. This is a coverage map, not a per-feature PASS table.
 The headless gate passed; the real corpus and X11/Wayland runtime and ordinary
 manual gameplay were accepted. The last column records limitations or

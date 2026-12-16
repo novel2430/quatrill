@@ -1,7 +1,0 @@
-# R05-R5 — Complete Block skins (feedback iteration)
-
-- Block Flat, Arrow and Circle retain their legacy gameplay rendering. Layered and Outline taps retain the accepted geometry. The two new skins now select corresponding hold/roll heads, bodies, tails, mines, lifts and receptors together. Fake notes retain their ignored color and use the selected skin's head geometry.
-- Shared rectangle emitters feed SDL and the static egui preview. Roll decoration is anchored to the tail and iterates only over the clipped visible body. No new per-note allocation, texture, configuration field or timer. Additional draw calls are expected for the new skins; benchmark on real hardware.
-- Mine retains square bounds with X; lift retains rectangular bounds with a release chevron. Layered has hard contrasting bands; Outline has a transparent interior. Receptor brightness/fill uses existing input, sustain and hit feedback. Existing timing, judgments, visible-range queries and hit-effect calculations are unchanged.
-- The preview now includes hold, roll, mine, lift and all five beat palette colors in a static sample. The label is NoteSkin; the existing style key and IDs remain unchanged. No independent component selection or new submenu.
-- Added tests for outline idle/pressed geometry, special head bounds, clipped hold/roll geometry and stable roll stripe phase; the previous base-style test now verifies the legacy/custom dispatch. Rust compilation and runtime testing remain pending (no cargo/rustc in container).
