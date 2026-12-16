@@ -13,13 +13,13 @@ subjective/UI and environment-dependent checks before RC approval.
 | M04 Gameplay control | `ui::gameplay`, `ui::session_nav`, `ui::runtime`, `session`, Replay tests; R3 scenario pause/resume/retry/return | Manual physical inputs and complete ranked Session; actual close during audio playback not repeated here |
 | M05 Rendering / HUD | `render` skins, scroll, NoteField and preview tests; `ui_canvas` RGBA equivalence; R3 FPS/skin/video/Soak | Visual equivalence, DPI and alternate display backend |
 | M06 Hit feedback | `feedback`, `render::hit_effect`, `quatrill-media` mixer tests; R3 short gameplay | Subjective feedback, physical latency and audible output |
-| M07 Media | PCM, PAM, video, process cancellation and preview tests; both ignored FFmpeg integration fixtures; missing audio/invalid preview tests; R3 video | Actual absent FFmpeg UI degradation and audio device failure, video visuals |
+| M07 Media | PCM, PAM, video, process cancellation and preview tests; ignored audio, RGBA and configured avatar FFmpeg integration fixtures; missing audio/invalid preview tests; R3 video | Actual absent FFmpeg UI degradation and audio device failure, video visuals |
 | M08 Scoring / difficulty | Core judgment/Wife3 tests, MinaCalc v527 MSD/SSR committed golden fixtures, app aggregate grid and rating tests; real chartcheck MSD | No new native oracle run; full Etterna parser/timing/scoring parity remains unverified |
 | M09 Scores / local statistics | `scores`, `analytics` tests (attempt, timing, pattern, progression, profile, rating, migrations), new failing insert/corrupt DB checks; R3 scale | Real ranked save + Profile/History visual confirmation; failure Toast appearance |
 | M10 Replay | `replay::tests` deterministic cadence, seek, tampering, legacy and retry; scores migration/replay roundtrip | Real Recorded Results → Replay → Back; no audit of personal DB by default |
 | M11 Calibration | `calibration`, `timing`, settings/navigation and offset persistence tests | Actual device calibration and physical end-to-end timing |
-| M12 System and settings | Activity Stack, Vim controller/keymap, settings routes, QDS, Toast, CLI process checks; disk preferences roundtrip/failure tests | Manual persistence, actual X11/Wayland smoke, keyboard/IME/visual behavior |
-| R05 additions | `ui::profile` six pages, `analytics` pattern/timing/progression, QDS charts/Toast, cross-pack search, skin/feedback tests | Full visual inspection and real user interactions |
+| M12 System and settings | Activity Stack, Vim controller/keymap, settings routes, QDS, Toast, CLI process checks; split config/state migration, HEX and disk preferences roundtrip/failure tests | Manual persistence, actual X11/Wayland smoke, keyboard/IME/visual behavior |
+| R05 additions | `ui::profile` six pages, `analytics` pattern/timing/progression, QDS charts/Toast, cross-pack search, skin/feedback and read-only avatar path/cancellation tests | Full visual inspection and real user interactions |
 
 ## Evidence and policy
 

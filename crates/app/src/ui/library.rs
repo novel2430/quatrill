@@ -93,7 +93,7 @@ pub(super) enum BrowseStep { Continue, Launch(Launch) }
 pub(super) struct BrowseFrame { visual_paced:bool, text:bool, dpi_logged:bool, pub(super) presented:Option<Instant> }
 pub(super) struct BrowseState {
     pub scores:Option<crate::scores::Store>,replay_id:Option<i64>,
-    db:PathBuf,pref_path:PathBuf,prefs:Preferences,roots:Vec<PathBuf>,root_input:String,
+    db:PathBuf,preferences_store:model::persistence::Store,prefs:Preferences,roots:Vec<PathBuf>,root_input:String,
     charts:Vec<ChartEntry>,hay:Vec<String>,packs:Vec<(PathBuf,String)>,
     themes:Vec<Theme>,theme_idx:usize,theme_dirty:bool,theme_dir:PathBuf,
     refresh:Option<RefreshJob>,status:String,refresh_manual:bool,refresh_partial:bool,refresh_saved:bool,pub(crate) toasts:super::qds::toast::Toasts,preview:Preview,
@@ -101,21 +101,26 @@ pub(super) struct BrowseState {
 }
 impl BrowseState {
     pub fn new(db:PathBuf,explicit:Vec<PathBuf>)->Result<Self,String>{
-        let dir=model::config_dir()?;let pref_path=dir.join("library-ui.toml");
-        let (mut prefs,notice)=match Preferences::load(&pref_path){Ok(p)=>(p,String::new()),Err(e)=>(Preferences::default(),format!("Preferences: {e}"))};
-        prefs.gameplay.normalize();let key_draft=prefs.gameplay.keys.clone();
+        let dir=model::config_dir()?;
+        let (preferences_store,prefs,notices)=model::persistence::Store::open(&dir);
+        let key_draft=prefs.gameplay.keys.clone();
         let theme_dir=dir.join("themes");let (themes,errors)=theme::registry(&theme_dir);let theme_idx=themes.iter().position(|t|t.id==prefs.theme).unwrap_or(0);
         let media_db=db.with_extension("media.db");
         let score_result=crate::scores::path().and_then(|p|crate::scores::Store::open(&p));
         let (scores,score_notice)=match score_result{Ok(db)=>(Some(db),String::new()),Err(e)=>(None,format!("Scores: {e}"))};
-        let mut s=Self{scores,replay_id:None,db,pref_path,prefs,roots:vec![],root_input:String::new(),charts:vec![],hay:vec![],packs:vec![],themes,theme_idx,theme_dirty:true,theme_dir,refresh:None,status:String::new(),refresh_manual:false,refresh_partial:false,refresh_saved:false,toasts:Default::default(),preview:Preview::new(media_db),fonts_installed:false,activities:ActivityStack::default(),nav_router:InputRouter::default(),ime_active:false,suppress_text:None,help:false,rating_worker:Default::default(),available:HashSet::new(),history_launch:None,key_draft,launch:false};
-        if !notice.is_empty(){s.toasts.error("Unable to load preferences.",&notice);}
+        let mut s=Self{scores,replay_id:None,db,preferences_store,prefs,roots:vec![],root_input:String::new(),charts:vec![],hay:vec![],packs:vec![],themes,theme_idx,theme_dirty:true,theme_dir,refresh:None,status:String::new(),refresh_manual:false,refresh_partial:false,refresh_saved:false,toasts:Default::default(),preview:Preview::new(media_db),fonts_installed:false,activities:ActivityStack::default(),nav_router:InputRouter::default(),ime_active:false,suppress_text:None,help:false,rating_worker:Default::default(),available:HashSet::new(),history_launch:None,key_draft,launch:false};
+        for notice in notices{s.toasts.error("Unable to load or initialize preferences.",&notice);}
         if !errors.is_empty(){s.toasts.warn_detail("Some themes could not be loaded.",&errors.join("; "));}
         if !score_notice.is_empty(){s.toasts.error("Unable to open local scores.",&score_notice);}
         if s.db.exists(){if let Err(e)=s.reload(){s.toasts.error("Unable to load library.",&e);}}
         if !explicit.is_empty(){s.roots=explicit;}else if let Some(roots)=s.prefs.songs_dirs.clone(){s.roots=roots;}else if s.roots.is_empty(){if let Some(h)=std::env::var_os("HOME").map(PathBuf::from){s.roots=[h.join(".local/share/etterna/Songs"),h.join("Games/etterna/Songs")].into_iter().filter(|p|p.is_dir()).collect();}}
         s.refresh_recent();
-        if !s.roots.is_empty(){s.start_refresh(false);}else{s.transition(Transition::Push(Destination::Settings));s.status="Add a Songs directory to begin".into();}
+        if !s.roots.is_empty(){s.start_refresh(false,false);}else{
+            // An explicitly empty songs_dirs must not show old cached charts.
+            // Leave the on-disk library intact until a nonempty root list is applied.
+            s.charts.clear();s.hay.clear();s.packs.clear();s.available.clear();
+            s.transition(Transition::Push(Destination::Settings));s.status="Add a Songs directory to begin".into();
+        }
         Ok(s)
     }
     // Developer scenario only. Use the production query, selection, launch and
@@ -146,13 +151,14 @@ impl BrowseState {
     }
     pub fn error(&mut self,message:&'static str,e:String){self.toasts.session_error(message,&e);}
     fn refresh_recent(&mut self){if let Some(db)=&self.scores{match db.recent(){Ok(ids)=>{self.prefs.recent=ids;self.activities.library.dirty=true;},Err(e)=>eprintln!("{} {e}",terminal::stderr().paint(TermStyle::Warning,"Recent scores:"))}}}
-    fn save(&mut self)->bool{match self.prefs.save(&self.pref_path){Ok(())=>true,Err(e)=>{self.toasts.error("Unable to save preferences.",&e);false}}}
+    fn save_config(&mut self)->bool{match self.preferences_store.save_config(&self.prefs){Ok(())=>true,Err(e)=>{self.toasts.error("Unable to save configuration.",&e);false}}}
+    fn save_state(&mut self)->bool{match self.preferences_store.save_state(&self.prefs){Ok(())=>true,Err(e)=>{self.toasts.error("Unable to save application state.",&e);false}}}
     fn reload(&mut self)->Result<(),String>{let db=Library::open_reader(&self.db)?;self.roots=db.roots()?;self.charts=db.charts()?;self.activities.profile_memory().invalidate();self.rating_worker.request();self.available=self.charts.iter().filter(|c|Self::can_play(c)).map(|c|c.chart_id.clone()).collect();self.hay=model::haystacks(&self.charts);self.packs=self.charts.iter().map(|c|(c.root.clone(),c.pack.clone())).collect::<std::collections::BTreeSet<_>>().into_iter().collect();self.activities.library.selected=None;self.activities.library.correction_key=None;self.activities.library.offset_focus=false;self.activities.library.dirty=true;Ok(())}
-    fn start_refresh(&mut self,manual:bool){
+    fn start_refresh(&mut self,manual:bool,apply_directories:bool){
         if self.refresh.is_some(){return;}
         if self.roots.is_empty(){self.toasts.warning("Add a Songs directory first.");return;}
         match library::refresh_background(self.db.clone(),self.roots.clone()){
-            Ok(rx)=>{self.prefs.songs_dirs=Some(self.roots.clone());self.refresh_saved=self.save();self.refresh=Some(rx);self.refresh_manual=manual;self.refresh_partial=false;self.status="Scanning library…".into();},
+            Ok(rx)=>{self.refresh_saved=if apply_directories{self.prefs.songs_dirs=Some(self.roots.clone());self.save_config()}else{true};self.refresh=Some(rx);self.refresh_manual=manual;self.refresh_partial=false;self.status="Scanning library…".into();},
             Err(e)=>self.toasts.error("Unable to refresh library.",&e),
         }
     }
@@ -170,8 +176,8 @@ impl BrowseState {
     fn select_chart(&mut self,i:usize){self.activities.library.selected=Some(i);self.prefs.selected=Some(self.charts[i].chart_id.clone());}
     fn select_row(&mut self,r:usize,scroll:bool){if let Some(row)=self.activities.library.rows.get(r){let i=row.charts[0];self.activities.library.cursor=r;self.select_chart(i);self.activities.library.scroll_to=scroll;}}
     fn move_chart(&mut self,delta:isize){if let Some(row)=self.activities.library.rows.get(self.activities.library.cursor){let pos=row.charts.iter().position(|i|Some(*i)==self.activities.library.selected).unwrap_or(0);let i=row.charts[pos.saturating_add_signed(delta).min(row.charts.len()-1)];self.select_chart(i);}}
-    fn scope(&mut self,scope:&str,pack:String,root:Option<PathBuf>){self.prefs.scope=scope.into();self.prefs.pack=pack;self.prefs.root=root;if scope=="recent"{self.activities.library.filter.sort=Sort::Recent;}else if self.activities.library.filter.sort==Sort::Recent{self.activities.library.filter.sort=Sort::Relevance;}self.activities.library.dirty=true;self.save();}
-    fn favorite(&mut self){if let Some(i)=self.activities.library.selected{let id=self.charts[i].chart_id.clone();if !self.prefs.favorites.remove(&id){self.prefs.favorites.insert(id);}self.activities.library.dirty=true;self.save();}}
+    fn scope(&mut self,scope:&str,pack:String,root:Option<PathBuf>){self.prefs.scope=scope.into();self.prefs.pack=pack;self.prefs.root=root;if scope=="recent"{self.activities.library.filter.sort=Sort::Recent;}else if self.activities.library.filter.sort==Sort::Recent{self.activities.library.filter.sort=Sort::Relevance;}self.activities.library.dirty=true;self.save_state();}
+    fn favorite(&mut self){if let Some(i)=self.activities.library.selected{let id=self.charts[i].chart_id.clone();if !self.prefs.favorites.remove(&id){self.prefs.favorites.insert(id);}self.activities.library.dirty=true;self.save_state();}}
     fn random(&mut self){if !self.activities.library.rows.is_empty(){let r=(crate::ticks_ns() as usize)%self.activities.library.rows.len();self.select_row(r,true);}}
     // Browse-local transitions commit at the existing event/UI boundary.
     // Cross-session transitions are owned by the application runtime.
@@ -252,7 +258,7 @@ impl BrowseState {
             Action::GoToSong(chart,rate)=>{
                 if let Some(i)=self.charts.iter().position(|c|c.chart_id==chart){
                     self.transition(Transition::ResetToRoot);
-                    self.activities.library.filter=Filter{rate:(rate as f32).clamp(0.7,2.0),..Filter::default()};self.scope("",String::new(),None);self.select_chart(i);self.rebuild();if let Some(r)=self.activities.library.rows.get(self.activities.library.cursor){let id=ln::song_id(r);self.focus_item(id);self.activities.library.nav_ui.reveal=true;}self.save();
+                    self.activities.library.filter=Filter{rate:(rate as f32).clamp(0.7,2.0),..Filter::default()};self.scope("",String::new(),None);self.select_chart(i);self.rebuild();if let Some(r)=self.activities.library.rows.get(self.activities.library.cursor){let id=ln::song_id(r);self.focus_item(id);self.activities.library.nav_ui.reveal=true;}self.save_state();
                 }else{self.toasts.warning("Chart is no longer available.");}
             },
         }
@@ -308,9 +314,9 @@ impl BrowseState {
         let Some(edit)=self.activities.library.nav_ui.edit.take()else{return;};let search=matches!(&edit,Edit::Search);let mut transition=if !commit&&explicit{FocusTransition::Restore}else{FocusTransition::Stay};
         match edit{
             Edit::Search=>{self.activities.library.search_focus=false;self.activities.library.search_request=false;self.rebuild();if commit&&explicit{if self.activities.library.rows.is_empty(){transition=FocusTransition::Item(A::Search.fixed());}else{self.select_row(0,true);transition=FocusTransition::Item(ln::song_id(&self.activities.library.rows[0]));}}},
-            Edit::Slider{action,old,other}=>{if !commit{self.set_slider(&action,old,Some(other));}else if action==A::Speed{self.save();}},
+            Edit::Slider{action,old,other}=>{if !commit{self.set_slider(&action,old,Some(other));}else if action==A::Speed{self.save_config();}},
             Edit::Sort{old,draft}=>{self.activities.library.filter.sort=if commit{draft}else{old};self.activities.library.dirty=true;self.rebuild();},
-            Edit::Number{key,old,draft,request}=>{let _=request;self.activities.library.offset_focus=false;if commit{match draft.trim().parse::<f64>().ok().filter(|n|n.is_finite()){Some(n)=>{self.prefs.set_song_correction(key,n);self.save();},None=>{self.toasts.warning("Enter a valid offset value.");}}}else{self.prefs.set_song_correction(key,old);}},
+            Edit::Number{key,old,draft,request}=>{let _=request;self.activities.library.offset_focus=false;if commit{match draft.trim().parse::<f64>().ok().filter(|n|n.is_finite()){Some(n)=>{self.prefs.set_song_correction(key,n);self.save_state();},None=>{self.toasts.warning("Enter a valid offset value.");}}}else{self.prefs.set_song_correction(key,old);}},
         }
         if let Some(id)=self.activities.library.nav_ui.native_focus.take(){self.activities.library.nav_ui.release_focus=Some(id);}self.ime_active=false;self.nav_router.reset();
         self.with_nav(|f,r|{
@@ -323,7 +329,7 @@ impl BrowseState {
     fn activate(&mut self,a:A)->ActionOutcome<Option<Destination>>{
         let mut focus=FocusTransition::Stay;let mut page=None;
         match a{
-            A::Settings=>page=Some(Destination::Settings),A::Scores=>page=Some(Destination::Scores),A::Profile=>page=Some(Destination::Profile),A::Refresh=>self.start_refresh(true),
+            A::Settings=>page=Some(Destination::Settings),A::Scores=>page=Some(Destination::Scores),A::Profile=>page=Some(Destination::Profile),A::Refresh=>self.start_refresh(true,false),
             A::Search=>self.begin_edit(EditKind::Search,A::Search),A::Clear=>{self.activities.library.filter.text.clear();self.activities.library.dirty=true;},A::Sort=>self.begin_edit(EditKind::Popup,A::Sort),
             A::Limit=>{self.activities.library.filter.limit=!self.activities.library.filter.limit;self.activities.library.dirty=true;},A::Random=>{self.random();if let Some(r)=self.activities.library.rows.get(self.activities.library.cursor){focus=FocusTransition::Item(ln::song_id(r));}},
             A::Pack(row)=>{self.choose_pack(row);if let Some(r)=self.activities.library.rows.get(self.activities.library.cursor){focus=FocusTransition::Item(ln::song_id(r));}},
@@ -337,8 +343,8 @@ impl BrowseState {
                 if let Some(i)=i{self.select_chart(i);}
             },
             A::Cmod=>self.prefs.gameplay.xmod=false,A::Xmod=>self.prefs.gameplay.xmod=true,
-            A::ResetOffset=>{if let Some((idx,Ok(key)))=&self.activities.library.correction_key{if Some(*idx)==self.activities.library.selected{self.prefs.set_song_correction(key.clone(),0.0);self.save();}}},
-            A::Autoplay=>self.activities.library.autoplay=!self.activities.library.autoplay,A::Favorite=>self.favorite(),A::Preview=>{self.prefs.preview=!self.prefs.preview;self.save();},
+            A::ResetOffset=>{if let Some((idx,Ok(key)))=&self.activities.library.correction_key{if Some(*idx)==self.activities.library.selected{self.prefs.set_song_correction(key.clone(),0.0);self.save_state();}}},
+            A::Autoplay=>self.activities.library.autoplay=!self.activities.library.autoplay,A::Favorite=>self.favorite(),A::Preview=>{self.prefs.preview=!self.prefs.preview;self.save_config();},
             A::Min|A::Max|A::Rate|A::Speed=>self.begin_edit(EditKind::Adjustment,a),A::Offset=>self.begin_edit(EditKind::Number,A::Offset),
         }
         self.rebuild();ActionOutcome{page,focus}
@@ -502,14 +508,13 @@ impl BrowseState {
         settings::content(root,t,category,|ui|{match category{
             Category::Appearance=>{
             let (nav_state,nav)=self.activities.settings();let (chosen,reload)=settings::appearance::draw(ui,t,&self.themes,self.theme_idx,&self.theme_dir,nav_state,nav);
-            if let Some(i)=chosen{self.theme_idx=i;self.theme_dirty=true;}
+            if let Some(i)=chosen{self.theme_idx=i;self.theme_dirty=true;if self.prefs.theme!=self.themes[i].id{self.prefs.theme=self.themes[i].id.clone();save=true;}}
             if reload{let (themes,errors)=theme::registry(&self.theme_dir);self.themes=themes;self.theme_idx=self.themes.iter().position(|t|t.id==self.prefs.theme).unwrap_or(0);self.theme_dirty=true;if errors.is_empty(){themes_reloaded=true;}else{self.toasts.warn_detail("Some themes could not be loaded.",&errors.join("; "));}}
-            if self.prefs.theme!=self.themes[self.theme_idx].id{self.prefs.theme=self.themes[self.theme_idx].id.clone();save=true;}
             },
             Category::Library=>{
                 let (nav_state,nav)=self.activities.settings();let outcome=settings::library::draw(ui,t,&mut self.roots,&mut self.root_input,&mut self.prefs.preview,self.refresh.is_none(),nav_state,nav);
                 save|=outcome.preview_changed;if outcome.invalid_path{self.toasts.warning("Invalid or duplicate Songs directory.");}
-                if outcome.refresh{self.start_refresh(true);}
+                if outcome.refresh{self.start_refresh(true,true);}
             },
             Category::NoteField=>{let (nav_state,nav)=self.activities.settings();settings::notefield::draw(ui,t,&mut self.prefs.gameplay,nav_state,nav)},
             Category::HitFeedback=>{let (nav_state,nav)=self.activities.settings();settings::feedback::draw(ui,t,&mut self.prefs.gameplay,nav_state,nav)},
@@ -526,10 +531,10 @@ impl BrowseState {
         save|=self.prefs.gameplay!=old;
         use super::settings::controls::Feedback;
         match feedback{
-            Some(Feedback::Keys)=>{if self.save(){self.toasts.success("Lane keys updated.");}},
-            Some(Feedback::Reset)=>{if self.save(){self.toasts.success("Gameplay defaults restored.");}},
-            Some(Feedback::Invalid(e))=>{let msg=if e.starts_with("Reserved control:"){"This key is reserved."}else if e=="Each lane needs a different key"{"Each lane needs a different key."}else{"Invalid key name."};self.toasts.warn_detail(msg,&e);if save{self.save();}},
-            None=>{let saved=!save||self.save();if themes_reloaded&&saved{self.toasts.success("Themes reloaded.");}},
+            Some(Feedback::Keys)=>{if self.save_config(){self.toasts.success("Lane keys updated.");}},
+            Some(Feedback::Reset)=>{if self.save_config(){self.toasts.success("Gameplay defaults restored.");}},
+            Some(Feedback::Invalid(e))=>{let msg=if e.starts_with("Reserved control:"){"This key is reserved."}else if e=="Each lane needs a different key"{"Each lane needs a different key."}else{"Invalid key name."};self.toasts.warn_detail(msg,&e);if save{self.save_config();}},
+            None=>{let saved=!save||self.save_config();if themes_reloaded&&saved{self.toasts.success("Themes reloaded.");}},
         }
         let (nav_state,nav)=self.activities.settings();nav_state.finish(root.ctx(),nav,self.prefs.navigation);
         if nav_state.back{self.transition(Transition::Pop);}else if calibrate{self.transition(Transition::Push(Destination::Calibration));}
@@ -561,7 +566,7 @@ impl BrowseState {
         if self.activities.current()==Kind::Calibration{
             if !self.activities.calibration_running(){super::qds::bottom_line::bar(root,&t,"calibration-bottom-line",super::navigation::preferences::status(self.activities.nav(),self.prefs.navigation),None);}
             let (p,nav)=self.activities.calibration();match p.draw(root,&t,&self.prefs.gameplay,nav){
-                super::calibration::Outcome::Apply(mode,offset)=>{self.prefs.gameplay.apply_calibration(mode,offset);if self.save(){self.toasts.success(match mode{crate::calibration::Mode::Audio=>"Audio calibration applied.",crate::calibration::Mode::Visual=>"Visual calibration applied."});}},super::calibration::Outcome::Back=>self.transition(Transition::Pop),super::calibration::Outcome::None=>{},
+                super::calibration::Outcome::Apply(mode,offset)=>{self.prefs.gameplay.apply_calibration(mode,offset);if self.save_config(){self.toasts.success(match mode{crate::calibration::Mode::Audio=>"Audio calibration applied.",crate::calibration::Mode::Visual=>"Visual calibration applied."});}},super::calibration::Outcome::Back=>self.transition(Transition::Pop),super::calibration::Outcome::None=>{},
             }
             return;
         }
@@ -744,7 +749,7 @@ impl BrowseState {
                     self.activities.library.nav_ui.track(&mut self.activities.library.nav,ui,&t,ln::DETAILS,A::Offset.fixed(),A::Offset,TargetKind::Number,&response);
                     button!(self,ui,&t,ln::DETAILS,A::ResetOffset,qw::action_button(ui,&t,Icon::Retry,"Reset",true));
                 }));
-                if !editing&&value!=previous{self.prefs.set_song_correction(key,value);self.save();}
+                if !editing&&value!=previous{self.prefs.set_song_correction(key,value);self.save_state();}
                 if mouse_edit{self.begin_edit(EditKind::Number,A::Offset);self.activities.library.nav.hide();ui.ctx().request_repaint();}
             }else{ui.small("Song Offset unavailable");}
             self.activities.library.nav_ui.start_row(ln::DETAILS);
@@ -872,7 +877,7 @@ impl BrowseState {
             if boundary{break;}
         }
         if self.activities.current()==Kind::Calibration{self.activities.calibration().0.tick();}self.preview.select(if self.activities.current()!=Kind::Library{None}else{self.activities.library.selected.map(|i|&self.charts[i])},self.prefs.preview);self.preview.tick();
-        g.run(|ctx|{if !frame.dpi_logged{eprintln!("{} egui pixels_per_point={}",terminal::stderr().paint(TermStyle::Heading,"Quatrill UI:"),ctx.pixels_per_point());frame.dpi_logged=true;}let profile=self.activities.current()==Kind::Profile;self.activities.profile_memory().avatar_feedback(ctx,&mut self.toasts,profile);self.draw(ctx);super::navigation::preferences::help(ctx,&mut self.help,self.prefs.navigation);let profile=self.activities.current()==Kind::Profile;self.activities.profile_memory().avatar_feedback(ctx,&mut self.toasts,profile);if let Some(p)=self.activities.active_calibration(){p.feedback(&mut self.toasts);}if !self.activities.calibration_running(){let t=self.theme().clone();self.toasts.draw(ctx,&t);}});
+        g.run(|ctx|{if !frame.dpi_logged{eprintln!("{} egui pixels_per_point={}",terminal::stderr().paint(TermStyle::Heading,"Quatrill UI:"),ctx.pixels_per_point());frame.dpi_logged=true;}let profile=self.activities.current()==Kind::Profile;self.activities.profile_memory().avatar_feedback(ctx,&mut self.toasts,profile,self.prefs.avatar.as_deref(),self.preview.reaper());self.draw(ctx);super::navigation::preferences::help(ctx,&mut self.help,self.prefs.navigation);let profile=self.activities.current()==Kind::Profile;self.activities.profile_memory().avatar_feedback(ctx,&mut self.toasts,profile,self.prefs.avatar.as_deref(),self.preview.reaper());if let Some(p)=self.activities.active_calibration(){p.feedback(&mut self.toasts);}if !self.activities.calibration_running(){let t=self.theme().clone();self.toasts.draw(ctx,&t);}});
         let want_text=driver.focused()&&match self.activities.current(){Kind::Library=>self.activities.library.search_focus||self.activities.library.offset_focus,Kind::Scores=>self.activities.active_scores().is_some_and(|p|p.search_focus),Kind::Settings=>self.activities.settings().0.wants_text(),Kind::ChartHistory|Kind::RecordedResults|Kind::Calibration|Kind::Profile=>false,Kind::Gameplay=>unreachable!("browse step during session")};if frame.text!=want_text{unsafe{if want_text{sdl3::sys::keyboard::SDL_StartTextInput(g.painter.canvas.window().raw());}else{sdl3::sys::keyboard::SDL_StopTextInput(g.painter.canvas.window().raw());}}frame.text=want_text;}
         // The visual test shares the gameplay frame pacing, not the idle
         // Library's 30 Hz polling. Restore Library VSync on every exit.
@@ -902,7 +907,7 @@ impl BrowseState {
                 return BrowseStep::Launch(Launch{navigation:self.prefs.navigation,chart:c,rate,song_offset_ms,options:self.prefs.gameplay.clone(),autoplay:false,artwork,replay_id});
             }else{self.toasts.warning("Chart or song audio unavailable.");}
         }
-        if self.launch&&self.activities.current()==Kind::Library{self.launch=false;let replay_id=self.replay_id.take();if let Some(i)=self.activities.library.selected{let c=self.charts[i].clone();if !c.root_available||!c.music.as_ref().is_some_and(|p|p.is_file()){self.toasts.push("Song audio unavailable.");}else{let artwork=self.preview.result_art(&c);self.prefs.selected=Some(c.chart_id.clone());self.save();let song_offset_ms=self.launch_song_correction(&c,replay_id);return BrowseStep::Launch(Launch{navigation:self.prefs.navigation,chart:c,rate:f64::from(self.activities.library.filter.rate),song_offset_ms,options:self.prefs.gameplay.clone(),autoplay:self.activities.library.autoplay,artwork,replay_id});}}}
+        if self.launch&&self.activities.current()==Kind::Library{self.launch=false;let replay_id=self.replay_id.take();if let Some(i)=self.activities.library.selected{let c=self.charts[i].clone();if !c.root_available||!c.music.as_ref().is_some_and(|p|p.is_file()){self.toasts.push("Song audio unavailable.");}else{let artwork=self.preview.result_art(&c);self.prefs.selected=Some(c.chart_id.clone());self.save_config();self.save_state();let song_offset_ms=self.launch_song_correction(&c,replay_id);return BrowseStep::Launch(Launch{navigation:self.prefs.navigation,chart:c,rate:f64::from(self.activities.library.filter.rate),song_offset_ms,options:self.prefs.gameplay.clone(),autoplay:self.activities.library.autoplay,artwork,replay_id});}}}
         if frame.visual_paced {
             driver.pace(start,fps_override.unwrap_or(if vsync_override==Some(true){0}else{self.prefs.gameplay.fps_limit}));
             return BrowseStep::Continue;
@@ -931,7 +936,7 @@ impl BrowseState {
         self.preview.shutdown();self.rating_worker.shutdown();
         if let Some(scan)=self.refresh.take(){scan.shutdown();}
         if let Some(i)=self.activities.library.selected{if let Some(c)=self.charts.get(i){self.prefs.selected=Some(c.chart_id.clone());}}
-        self.save();
+        self.save_config();self.save_state();
     }
 
 }
@@ -943,7 +948,7 @@ mod activity_transition_tests {
     fn failed_database_destination_does_not_suspend_or_pop_source(){
         // No store, catalog, media or filesystem access in this fixture.
         let prefs=Preferences::default();let key_draft=prefs.gameplay.keys.clone();
-        let mut screen=BrowseState{scores:None,replay_id:None,db:PathBuf::new(),pref_path:PathBuf::new(),prefs,roots:vec![],root_input:String::new(),charts:vec![],hay:vec![],packs:vec![],themes:vec![],theme_idx:0,theme_dirty:true,theme_dir:PathBuf::new(),refresh:None,status:String::new(),refresh_manual:false,refresh_partial:false,refresh_saved:false,toasts:Default::default(),preview:Preview::new(PathBuf::new()),fonts_installed:false,activities:ActivityStack::default(),nav_router:InputRouter::default(),ime_active:false,suppress_text:None,help:false,rating_worker:Default::default(),available:HashSet::new(),history_launch:None,key_draft,launch:false};
+        let mut screen=BrowseState{scores:None,replay_id:None,db:PathBuf::new(),preferences_store:model::persistence::Store::disabled(),prefs,roots:vec![],root_input:String::new(),charts:vec![],hay:vec![],packs:vec![],themes:vec![],theme_idx:0,theme_dirty:true,theme_dir:PathBuf::new(),refresh:None,status:String::new(),refresh_manual:false,refresh_partial:false,refresh_saved:false,toasts:Default::default(),preview:Preview::new(PathBuf::new()),fonts_installed:false,activities:ActivityStack::default(),nav_router:InputRouter::default(),ime_active:false,suppress_text:None,help:false,rating_worker:Default::default(),available:HashSet::new(),history_launch:None,key_draft,launch:false};
         screen.transition(Transition::Push(Destination::Scores));
         screen.activities.nav().begin_edit(EditKind::Search);screen.activities.active_scores().unwrap().search_focus=true;
         screen.transition(Transition::Push(Destination::ChartHistory("missing".into(),1.0)));

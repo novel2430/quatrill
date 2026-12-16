@@ -1,4 +1,5 @@
 //! Library state and pure query model; no rendering or audio dependency.
+pub(super) mod persistence;
 use quatrill_content::library::ChartEntry;
 use super::search::FuzzyQuery;
 use serde::{Serialize,Deserialize};
@@ -6,15 +7,14 @@ use std::{collections::{BTreeMap,BTreeSet},path::{Path,PathBuf}};
 #[derive(Clone,Default,Serialize,Deserialize)]
 #[serde(default)]
 pub struct Preferences { pub theme:String,pub pack:String,pub root:Option<PathBuf>,pub scope:String,pub favorites:BTreeSet<String>,pub recent:Vec<String>,pub selected:Option<String>,pub preview:bool,
-    pub songs_dirs:Option<Vec<PathBuf>>,pub pack_panel_width:Option<f32>,pub detail_panel_width:Option<f32>, pub gameplay:super::gameplay::Options, pub song_offsets:BTreeMap<String,f64>, pub navigation:super::navigation::preferences::Preferences }
+    pub songs_dirs:Option<Vec<PathBuf>>,pub pack_panel_width:Option<f32>,pub detail_panel_width:Option<f32>, pub gameplay:super::gameplay::Options, pub song_offsets:BTreeMap<String,f64>, pub navigation:super::navigation::preferences::Preferences, pub avatar:Option<PathBuf> }
 impl Preferences {
     pub fn song_correction(&self,key:&str)->f64{crate::timing::normalize_ms(self.song_offsets.get(key).copied().unwrap_or(0.0))}
     pub fn set_song_correction(&mut self,key:String,value:f64){
         let value=crate::timing::normalize_ms(value);
         if value==0.0{self.song_offsets.remove(&key);}else{self.song_offsets.insert(key,value);}
     }
-    pub fn load(p:&Path)->Result<Self,String>{match std::fs::read_to_string(p){Ok(s)=>toml::from_str(&s).map_err(|e|e.to_string()),Err(e) if e.kind()==std::io::ErrorKind::NotFound=>Ok(Self{theme:"fog".into(),preview:true,..Default::default()}),Err(e)=>Err(e.to_string())}}
-    pub fn save(&self,p:&Path)->Result<(),String>{std::fs::create_dir_all(p.parent().ok_or("invalid preferences path")?).map_err(|e|e.to_string())?;let tmp=p.with_extension("tmp");std::fs::write(&tmp,toml::to_string(self).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;std::fs::rename(tmp,p).map_err(|e|e.to_string())}
+
 }
 /// Widths are egui logical points, including panel margins.
 /// Scale down minimums on narrow windows instead of starving the song list.

@@ -197,7 +197,11 @@ def execute(g, args):
         text=(d/'stdout.log').read_text()
         for test in ('source::tests::ffmpeg_fixture','frame::tests::ffmpeg_fixture_rgba'):
             if not re.search(r'^test '+re.escape(test)+r'\s+\.\.\. ok$',text,re.M): raise ValueError('missing passed fixture: '+test)
-        return 'both FFmpeg integration fixtures passed'
+        d=g.command('media','avatar',['cargo','test','--locked','-p','quatrill-app','--bin','quatrill','configured_image_decodes_without_modifying_source','--','--ignored','--color','never'],300)
+        text=(d/'stdout.log').read_text()
+        test='ui::profile::avatar::tests::configured_image_decodes_without_modifying_source'
+        if not re.search(r'^test '+re.escape(test)+r'\s+\.\.\. ok$',text,re.M): raise ValueError('missing passed fixture: '+test)
+        return 'audio, RGBA and configured avatar FFmpeg fixtures passed'
     g.stage('media',media)
     g.stage('clippy',lambda: g.command('clippy','lint',['cargo','clippy','--locked','--workspace','--all-targets'],900) and 'Clippy completed; warnings retained in log (not -D warnings)')
     g.stage('format',lambda: g.command('format','check',['cargo','fmt','--all','--','--check'],120) and 'rustfmt check')

@@ -14,8 +14,8 @@ const TILE_HEIGHT:f32=76.0;
 const TILE_HEIGHT_COMPACT:f32=64.0;
 const CHART_HEIGHT_MIN:f32=280.0;
 const CHART_HEIGHT_MAX:f32=420.0;
-// Avatar controls live in the filter bar, outside the body viewport. Reserve
-// only chart headings and incidental layout spacing here.
+// The filter bar is outside the body viewport. Reserve only chart headings
+// and incidental layout spacing here.
 const HEADER_EXTRA:f32=64.0;
 const CHART_BOTTOM_PAD:f32=12.0;
 #[derive(Clone,Copy,Debug)]

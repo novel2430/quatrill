@@ -35,9 +35,8 @@ struct Custom { meta: Meta, colors: BTreeMap<String,String> }
 struct Meta { name:String, base:String, #[serde(default)] author:Option<String>, #[serde(default="version")] version:u32 }
 fn version()->u32{1}
 fn parse_color(s:&str)->Result<Color32,String>{
-    let hex=s.strip_prefix('#').ok_or("expected #RRGGBB")?;
-    if hex.len()!=6 || !hex.bytes().all(|b|b.is_ascii_hexdigit()){return Err("expected #RRGGBB".into());}
-    Ok(color(u32::from_str_radix(hex,16).map_err(|e|e.to_string())?))
+    let [r,g,b]=crate::ui::model::persistence::parse_rgb(s)?;
+    Ok(Color32::from_rgb(r,g,b))
 }
 fn custom(id:String, source:&str, bases:&[Theme])->Result<Theme,String>{
     let c:Custom=toml::from_str(source).map_err(|e|e.to_string())?;

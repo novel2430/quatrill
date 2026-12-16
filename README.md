@@ -13,7 +13,7 @@ cargo run --release -p quatrill-app -- play /path/to/chart.sm --chart 0 --buffer
 ```
 
 Executable: `target/release/quatrill`. Headless diagnostic: `target/release/chartcheck`.
-Default XDG paths: `~/.config/quatrill/`, `~/.local/share/quatrill/`, `~/.cache/quatrill/` (preferences, scores and library cache).
+Default XDG paths: `~/.config/quatrill/`, `~/.local/share/quatrill/`, `~/.cache/quatrill/` (preferences, scores and library cache). User settings live in `config.toml`; favorites, per-song offsets and browsing state live in `state.toml`. See [Configuration](docs/Configuration.md) and [the example](assets/config.example.toml). Existing `library-ui.toml` files migrate automatically and are retained as backups.
 
 ## Verification and maintenance
 
@@ -206,7 +206,7 @@ bash tools/check-media.sh
 Normal Library play and direct `play FILE` now use a centered NoteField and
 Standard/Minimal HUD. Library Settings exposes note shape, lane/beat colors,
 width, opacity, reverse and four SDL scancode bindings. Settings persist in
-`library-ui.toml`; C-Mod/X-Mod, rate and autoplay are chosen before launching.
+`config.toml` (formerly `library-ui.toml`); C-Mod/X-Mod, rate and autoplay are chosen before launching.
 F3 pauses/resumes with a three-second cancellable countdown; F2 retries, Esc
 exits. Focus loss pauses. Held keys are cleared on pause; re-grip after resume.
 No Fail remains the sole mode, and autoplay is unranked. The full results screen,

@@ -192,10 +192,7 @@ fn cached_audio_with(key:&Key,pcm:&Mutex<ByteLru<Source>>,decode:impl FnOnce(&Pa
 pub(super) fn parse_artwork(bytes:Vec<u8>)->Result<Artwork,String>{
     frame::decode(bytes,Limits::ARTWORK)
 }
-pub(super) fn image(p:&Path)->Result<Artwork,String>{
-    image_cancellable(p,&AtomicBool::new(false))
-}
-fn image_cancellable(p:&Path,stop:&AtomicBool)->Result<Artwork,String>{
+pub(super) fn image_cancellable(p:&Path,stop:&AtomicBool)->Result<Artwork,String>{
     check_cancel(stop)?;
     let p=p.canonicalize().map_err(|e|e.to_string())?;
     let mut cmd=std::process::Command::new("ffmpeg");
@@ -266,6 +263,7 @@ impl Preview {
     }
     pub fn shutdown(&mut self){self.stop();self.reaper.shutdown();}
     pub fn reap(&self){self.reaper.poll();}
+    pub(super) fn reaper(&self)->&Reaper{&self.reaper}
     fn accept(&mut self,generation:u64,result:Result<Decoded,String>){
         // Even a failed/panicking retired worker belongs to its old request.
         // It must not mark a new selection settled or clear its loading state.
