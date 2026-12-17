@@ -1,0 +1,28 @@
+# Normalize owned source and documentation, not the entire repository.
+/.editorconfig text eol=lf
+/.gitattributes text eol=lf
+/.gitignore text eol=lf
+/Cargo.toml text eol=lf
+/Cargo.lock text eol=lf
+/rust-toolchain.toml text eol=lf
+/*.md text eol=lf
+/.github/workflows/*.yml text eol=lf
+/.github/workflows/*.yaml text eol=lf
+/crates/**/*.rs text eol=lf
+/crates/**/Cargo.toml text eol=lf
+/tests/**/*.rs text eol=lf
+/tools/**/*.sh text eol=lf
+/tools/**/*.py text eol=lf
+/tools/**/*.md text eol=lf
+/assets/**/*.toml text eol=lf
+/docs/**/*.md text eol=lf
+/reports/**/*.md text eol=lf
+
+# Preserve exact fixture and third-party bytes regardless of core.autocrlf.
+**/fixtures/** -text
+**/golden/** -text
+/vendor/** -text
+/licenses/** -text
+/references/** -text
+/LICENSE -text
+/THIRD_PARTY_NOTICES -text
