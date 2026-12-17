@@ -1,5 +1,7 @@
 """Headless tests for the R3-A Python infrastructure, not Rust/SDL validation."""
 import argparse
+import contextlib
+import io
 import csv
 import hashlib
 import json
@@ -117,6 +119,24 @@ class BenchmarkTests(unittest.TestCase):
         b.dump(p/'audio-summary.json',audio)
         (p/'judgment-summary.txt').write_text('autoplay=true\ncomplete=true\n')
         with self.assertRaisesRegex(ValueError,'chart ended'): b.capture_metrics(p,'gameplay',20,True)
+
+    def test_targeted_options_keep_default_suites_unchanged(self):
+        chart=self.root/'song.sm';chart.touch()
+        audio=self.root/'song.wav';audio.touch()
+        a,_=b.parse_args(['--full'])
+        self.assertEqual(a.mode,'full'); self.assertIsNone(a.fps); self.assertIsNone(a.vsync)
+        self.assertIsNone(a.buffer); self.assertEqual(a.rate,1.0)
+        a,_=b.parse_args(['--case','renderer','--vsync','--fps','0'])
+        self.assertTrue(a.vsync); self.assertEqual(a.fps,0)
+        a,_=b.parse_args(['--case','audio','--buffer','128','--audio-file',str(audio)])
+        self.assertEqual(a.buffer,128);self.assertEqual(a.audio_file,audio)
+        a,_=b.parse_args(['--case','pace-120','--simfile',str(chart),'--rate','1.5'])
+        self.assertEqual(a.case,['pace-120']);self.assertEqual(a.rate,1.5)
+        for args in (['--full','--fps','60'], ['--case','renderer','--buffer','128'],
+                     ['--case','audio','--buffer','1'], ['--case','gameplay','--rate','1.5'],
+                     ['--case','audio','--audio-file',str(audio),'--output',str(self.root/'inside')]):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                b.parse_args(args)
 
     def test_missing_toolchain_report(self):
         args=argparse.Namespace(case=['binary'],library_count=1,songs=[])

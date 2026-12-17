@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Called by check.sh after the release build. All cases must be headless.
+# Called by validate.py after the release build. All cases must be headless.
 set -euo pipefail
 [[ $# == 2 ]] || { echo 'Usage: check-cli.sh RELEASE_BINARY CHECK_OUTPUT' >&2; exit 2; }
 bin=$(realpath -- "$1"); out=$(realpath -- "$2")/cli

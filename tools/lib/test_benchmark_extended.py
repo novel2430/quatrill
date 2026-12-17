@@ -19,7 +19,8 @@ class ExtendedTests(unittest.TestCase):
 
     def test_matrix_and_fixture(self):
         self.assertEqual(len(set(b.CASES)),len(b.CASES));self.assertEqual(len(b.QUICK),6)
-        self.assertEqual(len(b.CASES),22)
+        self.assertEqual(len(b.ALL),22);self.assertEqual(len(b.CASES),23)
+        self.assertIn('pace-120',b.CASES);self.assertNotIn('pace-120',b.ALL)
         make(self.root/'fixture',0)
         songs=e.make_scenario(self.root/'scenario',self.root/'fixture'/'tone.wav')
         charts=list(songs.rglob('*.sm'));self.assertEqual(len(charts),1000)

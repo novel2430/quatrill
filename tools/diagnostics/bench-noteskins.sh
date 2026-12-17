@@ -6,15 +6,19 @@ if [[ $# -lt 4 || $# -gt 6 ]]; then
 fi
 simfile=$(realpath -- "$1"); chart=$2; rate=$3; out=$(realpath -m -- "$4"); seconds=${5:-30}; suite=${6:-smoke}
 [[ -f "$simfile" && "$chart" =~ ^[0-9]+$ ]] || { echo 'Invalid simfile or chart index' >&2; exit 2; }
+song_dir=$(dirname -- "$simfile")
+[[ "$out" != "$song_dir" && "$out" != "$song_dir/"* ]] || { echo 'Output must be outside the song directory' >&2; exit 2; }
 [[ ! -e "$out" ]] || { echo 'Choose a new output directory' >&2; exit 2; }
 case "$suite" in smoke|full) ;; *) echo 'suite: smoke|full' >&2; exit 2;; esac
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/../.."
 source tools/lib/cargo.sh
 mkdir -p -- "$out"
 stage=build
 trap 'rc=$?; if (( rc != 0 )); then printf "FAILED: %s (exit %s)\n" "$stage" "$rc" > "$out/status.txt"; fi' EXIT
 cargo build --release --locked -p quatrill-app 2>&1 | tee "$out/build.log"
 bin=$(cargo_release_bin quatrill)
+export XDG_CONFIG_HOME="$out/isolated/config" XDG_DATA_HOME="$out/isolated/data" XDG_CACHE_HOME="$out/isolated/cache" XDG_STATE_HOME="$out/isolated/state"
+mkdir -p -- "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
 { printf 'simfile=%s\nchart=%s\nrate=%s\nseconds=%s\nsuite=%s\n' "$simfile" "$chart" "$rate" "$seconds" "$suite"; git rev-parse HEAD; git status --short; uname -sm; rustc -Vv; } > "$out/session.txt"
 # Do not let debug environment override the per-case settings.
 unset QUATRILL_FEEDBACK_MODE QUATRILL_DEBUG_RESULTS
@@ -42,7 +46,7 @@ TOML
     esac
     printf '\n=== %s ===\n' "$name"
     "$bin" dev capture gameplay "$simfile" --chart "$chart" --rate "$rate" --autoplay --seconds "$seconds" --exit-on-complete --output "$dir" --capture-options "$dir/options.toml" "${flags[@]}" 2>&1 | tee "$dir/run.log"
-    python3 tools/summarize.py "$dir" > /dev/null
+    python3 tools/lib/summarize.py "$dir" > /dev/null
 }
 styles=(block-flat circle-flat arrow-flat classic)
 if [[ $suite == full ]]; then

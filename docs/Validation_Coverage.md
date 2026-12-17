@@ -1,4 +1,4 @@
-# Release validation coverage — R06-R4-A
+# Release validation coverage
 
 Status: **R06 accepted for R07 with documented limitations**. See the
 [final acceptance report](../reports/v1.0.0/phase03/release-candidate-validation.md) for actual results
@@ -36,13 +36,12 @@ reruns.
   in the bounded sample; actual counts and diagnostics are preserved. Skipped
   unsupported charts are not counted as tested 4K charts. No download, cache
   writes in Songs, or personal scores/replay access is performed.
-- Build, workspace tests, CLI, Python tooling, media, synthetic corpus/cache,
-  real corpus and Clippy (without `-D warnings`) are required for an automated
-  PASS. Missing real corpus or FFmpeg is UNVERIFIED, not a pass. Formatting is
-  advisory for the existing compact-style tree; review its log without a global
-  reformat. The final gate passed with warnings and advisory formatting FAIL;
-  the missing vendor test module and independent full-workspace format commit
-  are R07 handoff tasks.
+- Full Validation requires build, workspace tests, CLI, Python tooling, media,
+  synthetic corpus/cache, real corpus, rustfmt on the four owned crates, and
+  Clippy execution (without `-D warnings`). Missing real corpus or FFmpeg is
+  UNVERIFIED. Quick and targeted scopes cannot certify Full. The historical
+  R06 gate used an advisory format check; the current policy supersedes it
+  after the R07 format cleanup. See [Testing](Testing.md).
 - Performance evidence comes from R3, not this tool. The R4-A development baseline
   `07a07a79d3ba3f79ff8b8f975d889da5f4222f3f` matches the reconstructed R3-C Memory
   tree (all `crates/` contents and `Cargo.lock` compared). R4-A modifies only

@@ -17,12 +17,27 @@ from benchmark_process import run
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# Required failures block the gate. Advisory checks are reported, not silently passed.
+# All selected stages are required; a subset never certifies a release.
 STAGES = {
     'tooling': True, 'workspace': True, 'release': True, 'cli': True,
     'python': True, 'media': True, 'synthetic-charts': True, 'synthetic-library': True,
-    'real-charts': True, 'clippy': True, 'format': False,
+    'real-charts': True, 'clippy': True, 'format': True, 'real-library': True,
 }
+
+QUICK = ('tooling', 'python', 'workspace', 'release', 'format', 'cli')
+FULL = (*QUICK, 'media', 'clippy', 'synthetic-charts', 'synthetic-library', 'real-charts')
+TARGETS = ('charts', 'library', 'media', 'clippy', 'format', 'cli')
+FMT = ['cargo', 'fmt', '-p', 'quatrill-app', '-p', 'quatrill-core', '-p', 'quatrill-content', '-p', 'quatrill-media', '--', '--check']
+
+
+def selection(mode, case, songs):
+    if mode == 'quick': return QUICK
+    if mode == 'full': return FULL
+    stages = {'charts': ('real-charts' if songs else 'synthetic-charts',),
+              'library': ('real-library' if songs else 'synthetic-library',),
+              'media': ('media',), 'clippy': ('clippy',), 'format': ('format',), 'cli': ('cli',)}
+    return (
+        'tooling', *(['release'] if case in ('charts', 'library', 'cli') else []), *stages[case])
 
 
 def write_json(path, value):
@@ -38,8 +53,9 @@ def isolated(root, base):
     # Explicit invalid drivers protect the headless CLI from accidental GUI dispatch.
     env.update(SDL_VIDEO_DRIVER='quatrill-invalid', SDL_VIDEODRIVER='quatrill-invalid',
                SDL_AUDIO_DRIVER='quatrill-invalid', NO_COLOR='1', CARGO_TERM_COLOR='never')
-    for key in ('QUATRILL_FEEDBACK_MODE', 'QUATRILL_DEBUG_RESULTS', 'QUATRILL_UI_LEGACY_BLEND'):
-        env.pop(key, None)
+    for key in list(env):
+        if key.startswith('QUATRILL_'):
+            env.pop(key)
     return env
 
 
@@ -89,8 +105,9 @@ def fixtures(root):
 
 
 class Gate:
-    def __init__(self, out, env):
+    def __init__(self, out, env, selected=FULL, scope='full'):
         self.out, self.env, self.results = out, env, {}
+        self.selected, self.scope = selected, scope
 
     def record(self, name, status, reason):
         self.results[name] = dict(status=status, required=STAGES[name], reason=reason)
@@ -107,6 +124,8 @@ class Gate:
         return directory
 
     def stage(self, name, function):
+        if name not in self.selected:
+            return
         try:
             reason = function()
             self.record(name, 'PASS', reason or 'completed')
@@ -116,27 +135,27 @@ class Gate:
             self.record(name, 'FAIL', str(exc))
 
     def report(self):
-        for name in STAGES:
+        for name in self.selected:
             if name not in self.results:
                 self.record(name, 'UNVERIFIED', 'not reached or interrupted')
         # Required UNVERIFIED is distinct from a tested failure, but cannot certify release.
         failed = any(r['required'] and r['status']=='FAIL' for r in self.results.values())
         incomplete = any(r['required'] and r['status']!='PASS' for r in self.results.values())
         status = 'FAIL' if failed else 'INCOMPLETE' if incomplete else 'PASS'
-        write_json(self.out/'validation.json', {'status':status, 'stages':self.results})
+        write_json(self.out/'validation.json', {'status':status, 'scope':self.scope, 'release_gate_passed':self.scope=='full' and status=='PASS', 'stages':self.results})
         with (self.out/'status.tsv').open('w', newline='') as f:
             w=csv.writer(f,delimiter='\t'); w.writerow(['stage','status','required','reason'])
             for name,r in self.results.items(): w.writerow([name,r['status'],r['required'],r['reason']])
-        lines = ['# Quatrill R06-R4-A validation', '', f'**Automated gate: {status}**', '',
+        lines = ['# Quatrill validation', '', f'**{self.scope} validation: {status}**', '',
                  '| Stage | Status | Policy | Evidence / reason |', '|---|---|---|---|']
         for name,r in self.results.items():
             reason=r['reason'].replace('|','\\|').replace('\n',' ')
             lines.append(f'| {name} | {r["status"]} | {"required" if r["required"] else "advisory"} | {reason} |')
         lines += ['', '## Outside this automated gate', '',
-                  '- Full/Quick benchmark and 30-minute Soak: not rerun; R3 evidence must be reviewed against the release source in R4-B.',
+                  '- Full/Quick benchmark and 30-minute Soak: separate performance evidence.',
                   '- Native Etterna oracle: not rerun; committed v527 golden fixtures run in workspace tests. Full parity is not certified.',
                   '- Real audio/display backends, graphical Replay navigation and visual/subjective acceptance: UNVERIFIED by this headless run.',
-                  '- Formatting is advisory because the existing tree is not rustfmt-clean; no automatic reformat.',
+                  '- Quick and targeted PASS apply only to selected stages, never to the full release gate.',
                   '- See docs/Validation_Coverage.md for feature-level coverage and remaining gaps. Automated PASS is not RC approval.']
         (self.out/'report.md').write_text('\n'.join(lines)+'\n')
         (self.out/'status.txt').write_text(status+'\n')
@@ -189,7 +208,15 @@ def execute(g, args):
     if g.results['tooling']['status']!='PASS':
         return
     g.stage('workspace', lambda: g.command('workspace','tests',['cargo','test','--locked','--workspace'],1800) and 'workspace tests including committed golden fixtures')
-    g.stage('release', lambda: g.command('release','build',['cargo','build','--locked','--release','--workspace','--bins'],1800) and 'locked release binaries')
+    binary_packages = {'quatrill':'quatrill-app', 'chartcheck':'quatrill-content', 'librarycheck':'quatrill-content'}
+    names = ('quatrill','chartcheck','librarycheck') if g.scope in ('quick','full') else (
+        ('chartcheck',) if g.scope=='case:charts' else ('librarycheck',) if g.scope=='case:library' else ('quatrill',))
+    build=['cargo','build','--locked','--release']
+    if g.scope in ('quick','full'):
+        build+=['--workspace','--bins']
+    else:
+        build+=['-p',binary_packages[names[0]],'--bin',names[0]]
+    g.stage('release', lambda: g.command('release','build',build,1800,env=os.environ.copy()) and 'locked release binaries')
     def media():
         if not shutil.which('ffmpeg'):
             raise CoverageGap('FFmpeg unavailable; external decode fixtures not run')
@@ -204,23 +231,23 @@ def execute(g, args):
         return 'audio, RGBA and configured avatar FFmpeg fixtures passed'
     g.stage('media',media)
     g.stage('clippy',lambda: g.command('clippy','lint',['cargo','clippy','--locked','--workspace','--all-targets'],900) and 'Clippy completed; warnings retained in log (not -D warnings)')
-    g.stage('format',lambda: g.command('format','check',['cargo','fmt','--all','--','--check'],120) and 'rustfmt check')
-    if g.results['release']['status']!='PASS': return
+    g.stage('format',lambda: g.command('format','check',FMT,120) and 'rustfmt check')
+    if 'release' not in g.selected or g.results['release']['status']!='PASS': return
     # Resolve actual release target directory, including Cargo config overrides.
     try:
-        meta=g.command('release','metadata',['cargo','metadata','--locked','--no-deps','--format-version','1'],60)
+        meta=g.command('release','metadata',['cargo','metadata','--locked','--no-deps','--format-version','1'],60,env=os.environ.copy())
         target=Path(json.loads((meta/'stdout.log').read_text())['target_directory'])/'release'
     except (OSError,ValueError,KeyError) as exc:
         g.record('release','FAIL',f'cannot resolve release binaries: {exc}'); return
-    for name in ('quatrill','chartcheck','librarycheck'):
+    for name in names:
         if not os.access(target/name,os.X_OK):
             g.record('release','FAIL',f'missing release binary: {name}'); return
     info=json.loads((g.out/'environment.json').read_text())
-    info['release_binary_sha256']={name:hashlib.sha256((target/name).read_bytes()).hexdigest() for name in ('quatrill','chartcheck','librarycheck')}
+    info['release_binary_sha256']={name:hashlib.sha256((target/name).read_bytes()).hexdigest() for name in names}
     write_json(g.out/'environment.json',info)
     def cli():
         try:
-            g.command('cli','dispatch',['bash','tools/check-cli.sh',target/'quatrill',g.out/'isolated'],120)
+            g.command('cli','dispatch',['bash','tools/lib/check-cli.sh',target/'quatrill',g.out/'isolated'],120)
         finally:
             # Preserve detailed CLI evidence even on failure; never archive its DB or fixture.
             source=g.out/'isolated'/'cli'
@@ -231,7 +258,7 @@ def execute(g, args):
                         shutil.copyfile(p,evidence/p.name)
         return 'headless dispatch, exit codes, color and isolated analytics'
     g.stage('cli',cli)
-    songs=fixtures(g.out/'fixtures')
+    songs=fixtures(g.out/'fixtures') if any(n in g.selected for n in ('synthetic-charts','synthetic-library')) else None
     def scans(stage, root, limit):
         counts=[]
         for name,cmd in [('parse','scan'),('msd','scan-msd'),('auto-08x','scan-auto'),('auto-1x','scan-auto'),('auto-15x','scan-auto')]:
@@ -256,29 +283,51 @@ def execute(g, args):
     g.stage('synthetic-library',library)
     def real():
         if not args.songs: raise CoverageGap('no --songs provided; real chart compatibility not tested')
-        files,charts=scans('real-charts',args.songs,args.max_files)
-        if min(files,charts)<500: raise CoverageGap(f'{files} files / {charts} charts passed, below 500-file and 500-chart release coverage target')
+        files,charts=scans('real-charts',args.songs[0],args.max_files)
+        if g.scope=='full' and min(files,charts)<500: raise CoverageGap(f'{files} files / {charts} charts passed, below 500-file and 500-chart release coverage target')
         return f'{files} files / {charts} 4K charts, parse/MSD/autoplay scans at three rates; not independent Etterna parity'
     g.stage('real-charts',real)
+    def real_library():
+        base=[target/'librarycheck','--db',g.out/'isolated'/'real-library.db']
+        d=[g.command('real-library',name,[*base,*cmd],900) for name,cmd in
+           [('cold',['scan',*args.songs]),('warm',['scan']),('list',['list']),('errors',['errors'])]]
+        a,b,entries,diagnostics=(read_tsv(p/'stdout.log') for p in d)
+        if len(a)!=1 or len(b)!=1: raise ValueError('missing library scan summary')
+        a,b=a[0],b[0]
+        if int(a['files_seen'])<=0 or int(a['charts_compiled'])<=0 or not entries:
+            raise ValueError('empty real library')
+        if any(int(r['roots_failed']) for r in (a,b)) or int(a['roots_ok'])!=len(args.songs):
+            raise ValueError('library root failure')
+        if a['files_seen']!=b['files_seen'] or b['files_reused']!=b['files_seen'] or any(int(b[k]) for k in ('files_parsed','msd_calculated','charts_compiled')):
+            raise ValueError('real library warm cache not fully reused')
+        return f"{a['files_seen']} files / {len(entries)} entries; {len(diagnostics)} diagnostics (see logs); warm cache reused"
+    g.stage('real-library',real_library)
 
 
 def main():
-    parser=argparse.ArgumentParser(description='Headless release regression; no Full or Soak')
-    parser.add_argument('--songs',type=Path,help='optional read-only real Songs root (required for complete gate)')
+    parser=argparse.ArgumentParser(description='Headless correctness validation; no performance captures')
+    modes=parser.add_mutually_exclusive_group()
+    modes.add_argument('--quick', action='store_const', const='quick', dest='mode')
+    modes.add_argument('--full', action='store_const', const='full', dest='mode')
+    modes.add_argument('--case', choices=TARGETS, help='one targeted check')
+    parser.add_argument('--songs',type=Path,action='append',default=[],help='read-only Songs root; repeatable for library case')
     parser.add_argument('--max-files',type=int,default=500,help='limit real corpus scans (default 500)')
     parser.add_argument('--output',type=Path,help='new output directory')
     args=parser.parse_args()
     if args.max_files<1: parser.error('max-files must be positive')
-    if args.songs:
-        args.songs=args.songs.resolve()
-        if not args.songs.is_dir(): parser.error('Songs root missing')
+    args.mode=args.mode or ('case' if args.case else 'full')
+    args.songs=[p.resolve() for p in args.songs]
+    if any(not p.is_dir() for p in args.songs): parser.error('Songs root missing')
+    if len(args.songs)>1 and args.case!='library': parser.error('multiple Songs roots require --case library')
+    if args.songs and args.mode!='full' and args.case not in ('charts','library'): parser.error('--songs requires full, charts or library validation')
     out=(args.output or ROOT/'benchmark-output'/f'validate-{time.strftime("%Y%m%d-%H%M%S")}-{os.getpid()}').resolve()
-    if args.songs and (out==args.songs or args.songs in out.parents): parser.error('output must be outside Songs')
+    if any(out==p or p in out.parents for p in args.songs): parser.error('output must be outside Songs')
     try: out.mkdir(parents=True,exist_ok=False)
     except OSError as exc: parser.error(f'choose new output directory: {exc}')
     def interrupt(*_): raise KeyboardInterrupt
     signal.signal(signal.SIGTERM,interrupt)
-    g=Gate(out,isolated(out/'isolated',os.environ))
+    g=Gate(out,isolated(out/'isolated',os.environ),selection(args.mode,args.case,args.songs),
+           f'case:{args.case}' if args.case else args.mode)
     try:
         environment(out)
         execute(g,args)

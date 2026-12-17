@@ -2,17 +2,13 @@
 """Read-only local Replay storage audit. No song titles, paths or raw inputs in output."""
 import argparse
 import json
-import os
 import sqlite3
 from pathlib import Path
 
 
 def main():
-    data = Path(os.environ.get('XDG_DATA_HOME', ''))
-    if not data.is_absolute():
-        data = Path.home() / '.local/share'
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--db', type=Path, default=data / 'quatrill/scores.db')
+    parser.add_argument('--db', type=Path, required=True)
     args = parser.parse_args()
     db = args.db.resolve(strict=True)
     with sqlite3.connect(db.as_uri() + '?mode=ro', uri=True) as conn:

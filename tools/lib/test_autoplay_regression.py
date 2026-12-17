@@ -5,7 +5,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-spec = importlib.util.spec_from_file_location('autoplay_regression', Path(__file__).resolve().parents[1]/'autoplay-regression.py')
+spec = importlib.util.spec_from_file_location('autoplay_regression', Path(__file__).resolve().parents[1]/'diagnostics/autoplay-regression.py')
 auto = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(auto)
 

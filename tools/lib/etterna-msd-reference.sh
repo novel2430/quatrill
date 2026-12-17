@@ -2,7 +2,7 @@
 # Native oracle: compares calculation only, not Etterna's original SM/SSC parser.
 set -euo pipefail
 if [[ $# -lt 1 || $# -gt 2 ]]; then
-    echo 'Usage: tools/etterna-msd-reference.sh MSD_ROWS.tsv [ETTERNA_SOURCE_ROOT]' >&2
+    echo 'Usage: tools/lib/etterna-msd-reference.sh MSD_ROWS.tsv [ETTERNA_SOURCE_ROOT]' >&2
     exit 2
 fi
 rows=$1

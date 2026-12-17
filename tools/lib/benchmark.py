@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""R06-R3 benchmark coordinator, Python standard library only."""
+"""Benchmark coordinator, Python standard library only."""
 import argparse
 import csv
 import hashlib
@@ -24,8 +24,10 @@ import benchmark_extended as ext
 
 ROOT = Path(__file__).resolve().parents[2]
 QUICK = ('binary', 'renderer', 'idle', 'gameplay', 'audio', 'library')
-CASES = (*QUICK, *ext.FULL, 'soak')
-GRAPHICAL = {'renderer', 'idle', 'gameplay', 'audio', *ext.MATRIX, *ext.SCENARIOS, 'soak'}
+ALL = (*QUICK, *ext.FULL, 'soak')
+CASES = (*ALL, 'pace-120')
+PACE = {'pace-60', 'pace-120', 'pace-144', 'pace-240', 'pace-vsync'}
+GRAPHICAL = {'renderer', 'idle', 'gameplay', 'audio', *ext.MATRIX, *ext.SCENARIOS, 'soak', 'pace-120'}
 SCHEMA = 2
 
 
@@ -153,6 +155,7 @@ def environment(out, args):
                 cargo_lock_sha256=hashlib.sha256((ROOT/'Cargo.lock').read_bytes()).hexdigest(),
                 label=args.label, conditions=args.conditions, sample_interval_s=1, fps=120, gpu_utilization='UNVERIFIED',
                 seconds=args.seconds, library_count=args.library_count, mode=args.mode, cycles=args.cycles, soak_seconds=args.soak_seconds,
+                fps_override=args.fps, vsync_override=args.vsync, rate=args.rate, buffer=args.buffer, audio_file=str(args.audio_file) if args.audio_file else None,
                 simfile=str(args.simfile) if args.simfile else None, chart=args.chart,
                 songs=[str(p) for p in args.songs])
     diff = output(['git','diff','--binary','HEAD','--'])
@@ -170,7 +173,7 @@ def report(out, info, cases):
             writer.writerow([name,case['status'],'reason',case['reason']])
             for key,value in sorted(case.get('metrics', {}).items()):
                 writer.writerow([name,case['status'],key,value])
-    lines = ['# Quatrill R06-R3 benchmark', '', f"Source: `{info.get('commit')}`", '',
+    lines = ['# Quatrill benchmark', '', f"Source: `{info.get('commit')}`", '',
              '| Case | Status | Reason |', '| --- | --- | --- |']
     for name, case in cases.items():
         lines.append(f"| {name} | {case['status']} | {case['reason'].replace('|', '/').replace(chr(10), ' ')} |")
@@ -199,7 +202,7 @@ def graphical(env):
     return any(env.get(k) for k in ('DISPLAY','WAYLAND_DISPLAY','SDL_VIDEO_DRIVER','SDL_VIDEODRIVER'))
 
 def execute(args, out, info):
-    selected = args.case or {'quick':QUICK,'full':(*QUICK,*ext.FULL),'soak':('soak',),'all':CASES}[getattr(args,'mode','quick')]
+    selected = args.case or {'quick':QUICK,'full':(*QUICK,*ext.FULL),'soak':('soak',),'all':ALL}[getattr(args,'mode','quick')]
     cases = {name:dict(status='UNVERIFIED', reason='not run', metrics={}, commands=[]) for name in selected}
     env = dict(os.environ)
     for name in ('CONFIG', 'DATA', 'CACHE', 'STATE'):
@@ -323,14 +326,15 @@ def execute(args, out, info):
                 else:
                     if not graphical(env):
                         case.update(status='SKIP', reason='no graphical session advertised'); continue
-                    kind = 'renderer' if name == 'idle' else ('gameplay' if name in ext.MATRIX else 'audio' if name=='soak' else name)
+                    kind = 'renderer' if name == 'idle' else ('gameplay' if name in ext.MATRIX or name=='pace-120' else 'audio' if name=='soak' else name)
                     fps,vsync,seconds=120,False,args.seconds
                     source=args.simfile or fixture/'medium.sm'
                     options=fixture/'options.toml'
-                    local=bool(args.simfile)
-                    if name in ext.MATRIX:
-                        density,skin,fps,vsync,video=ext.MATRIX[name]
-                        source=fixture/f'{density}.sm';local=False
+                    local=bool(args.simfile) and kind=='gameplay'
+                    if name in ext.MATRIX or name=='pace-120':
+                        density,skin,fps,vsync,video=ext.MATRIX.get(name, ('high','block-flat',120,False,False))
+                        local=bool(args.simfile) and bool(args.case) and name in PACE
+                        source=args.simfile if local else fixture/f'{density}.sm'
                         options=directory/'options.toml'
                         text=(fixture/'options.toml').read_text().replace('block-flat',skin)
                         if video:
@@ -340,15 +344,24 @@ def execute(args, out, info):
                             source=fixture/'video.sm';source.write_text((fixture/'high.sm').read_text().replace('#NOTES:', '#BGCHANGES:0=benchmark.mp4=1=0=0=1;\n#NOTES:',1))
                             text=text.replace('background_video = false','background_video = true').replace('background_brightness = 0.0','background_brightness = 0.2')
                         options.write_text(text)
+                    if name in ('renderer','idle','gameplay','audio'):
+                        if args.fps is not None: fps=args.fps
+                        if args.vsync is not None:
+                            vsync=args.vsync
+                            if vsync and args.fps is None: fps=0
                     if name=='soak':fps,seconds=60,args.soak_seconds
-                    case['parameters']=dict(kind=kind,fps=fps,vsync=vsync,seconds=seconds,source=source.name if kind=='gameplay' else None,skin=ext.MATRIX[name][1] if name in ext.MATRIX else None)
+                    case['parameters']=dict(kind=kind,fps=fps,vsync=vsync,seconds=seconds,source=source.name if kind=='gameplay' else None,skin=ext.MATRIX[name][1] if name in ext.MATRIX else None,
+                                            rate=args.rate if local else 1.0, buffer=args.buffer if name=='audio' else (128 if name=='soak' else None),
+                                            audio_file=str(args.audio_file) if name=='audio' and args.audio_file else None)
                     argv = [binary,'--color','never','dev','capture',kind]
                     if kind=='gameplay':
                         argv += [source,'--chart',args.chart if local else 0,'--autoplay','--unattended','--capture-options',options]
+                        if local: argv += ['--rate',args.rate]
                     elif name=='idle':
                         argv += ['--idle']
                     elif name=='audio':
-                        argv += ['--music',fixture/'tone.wav']
+                        argv += ['--music',args.audio_file or fixture/'tone.wav']
+                        if args.buffer is not None: argv += ['--buffer',args.buffer]
                     elif name=='soak':
                         argv += ['--buffer','128'] # infinite metronome; real CPAL output, no 40s EOF
                     argv += ['--output',directory,'--seconds',seconds,'--vsync' if vsync else '--no-vsync','--fps',fps]
@@ -356,9 +369,9 @@ def execute(args, out, info):
                     require(len(rows) >= 5 and rows[-1]['elapsed_s'] >= seconds*.75, 'insufficient resource sample duration')
                     require(case['metrics'].get('resource_warm_samples',0) >= 3, 'insufficient warm resource samples')
                     # Reuse historical summarizers; never export idle FPS.
-                    command([sys.executable,'-B',ROOT/'tools/summarize.py',directory], directory/'frame-summary', 90 if name=='soak' else 30)
+                    command([sys.executable,'-B',ROOT/'tools/lib/summarize.py',directory], directory/'frame-summary', 90 if name=='soak' else 30)
                     if kind in ('gameplay','audio'):
-                        command([sys.executable,'-B',ROOT/'tools/summarize-audio.py',directory], directory/'audio-summary', 180 if name=='soak' else 30)
+                        command([sys.executable,'-B',ROOT/'tools/lib/summarize-audio.py',directory], directory/'audio-summary', 180 if name=='soak' else 30)
                         shutil.copyfile(directory/'audio-summary'/'stdout.log',directory/'audio-summary.json')
                     case['capture_environment']=read_kv(directory/'environment.txt')
                     metrics, _ = capture_metrics(directory,'idle' if name=='idle' else kind,seconds,not local,fps,vsync,name=='soak')
@@ -384,8 +397,8 @@ def execute(args, out, info):
     return report(out,info,cases)
 
 
-def main():
-    parser = argparse.ArgumentParser(description='Quatrill R06-R3 benchmark (no manual play)')
+def parse_args(argv=None):
+    parser = argparse.ArgumentParser(description='Quatrill benchmark (no manual play)')
     modes=parser.add_mutually_exclusive_group()
     for mode in ('quick','full','soak','all'):
         modes.add_argument('--'+mode,dest='mode',action='store_const',const=mode,help={'quick':'original short six cases (default)','full':'quick plus comprehensive cases','soak':'30 minute continuous audio','all':'full and soak'}[mode])
@@ -398,10 +411,30 @@ def main():
     parser.add_argument('--songs', type=Path, action='append', default=[], help='existing Songs root, read-only; repeatable')
     parser.add_argument('--simfile', type=Path, help='optional long local chart; read-only')
     parser.add_argument('--chart', type=int, default=0)
+    parser.add_argument('--rate', type=float, default=1.0, help='local gameplay/pacing chart rate (0.5..2.0)')
+    parser.add_argument('--fps', type=int, help='targeted renderer/idle/gameplay/audio cap (0..1000)')
+    pacing=parser.add_mutually_exclusive_group()
+    pacing.add_argument('--vsync', dest='vsync', action='store_true', default=None)
+    pacing.add_argument('--no-vsync', dest='vsync', action='store_false')
+    parser.add_argument('--buffer', type=int, help='targeted audio buffer request (32..8192)')
+    parser.add_argument('--audio-file', type=Path, help='targeted audio input, read-only')
     parser.add_argument('--cycles',type=int,default=8,choices=range(1,51),metavar='1..50',help='scenario Session cycles')
     parser.add_argument('--soak-seconds',type=int,default=1800,choices=range(20,1801),metavar='20..1800',help='shorter runs are diagnostic only')
-    args=parser.parse_args()
+    args=parser.parse_args(argv)
     if args.mode and args.case: parser.error('benchmark mode and --case are mutually exclusive')
+    selected=set(args.case or [])
+    if args.fps is not None or args.vsync is not None:
+        if not selected or not selected <= {'renderer','idle','gameplay','audio'}:
+            parser.error('pacing overrides require targeted renderer/idle/gameplay/audio cases')
+        if args.fps is not None and not 0<=args.fps<=1000: parser.error('FPS must be 0..1000')
+    if args.audio_file or args.buffer is not None:
+        if 'audio' not in selected: parser.error('audio overrides require --case audio')
+        if args.buffer is not None and not 32<=args.buffer<=8192: parser.error('buffer must be 32..8192')
+        if args.audio_file:
+            args.audio_file=args.audio_file.resolve()
+            if not args.audio_file.is_file(): parser.error('audio file missing')
+    if not 0.5<=args.rate<=2.0 or (args.rate!=1.0 and (not args.simfile or not selected.intersection({'gameplay',*PACE}))):
+        parser.error('rate must be 0.5..2.0 and a non-default rate requires targeted local gameplay/pacing')
     args.mode=args.mode or 'quick'
     args.label=args.label or ('selected' if args.case else args.mode)
     args.library_count=args.library_count or (1000 if args.mode in ('full','all') else 100)
@@ -414,14 +447,21 @@ def main():
     args.songs=[p.resolve() for p in args.songs]
     if any(not p.is_dir() for p in args.songs): parser.error('Songs root missing')
     if sys.platform!='linux': parser.error('Linux /proc required')
-    out=(args.output or ROOT/'benchmark-output'/f"r06-{args.label}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}").resolve()
+    out=(args.output or ROOT/'benchmark-output'/f"benchmark-{args.label}-{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}").resolve()
     # Never create an output inside an explicitly supplied local media tree.
-    if any(out==p or p in out.parents for p in [*args.songs,*([args.simfile.parent] if args.simfile else [])]):
+    if any(out==p or p in out.parents for p in [*args.songs,*([args.simfile.parent] if args.simfile else []), *([args.audio_file.parent] if args.audio_file else [])]):
         parser.error('output must be outside local media directories')
+    if out.exists(): parser.error('choose a new output directory')
+    return args, out
+
+
+def main():
+    args,out=parse_args()
     try:
         out.mkdir(parents=True,exist_ok=False)
     except OSError as exc:
-        parser.error(f'choose a new output directory: {exc}')
+        print(f'choose a new output directory: {exc}',file=sys.stderr)
+        return 2
     def interrupt(_sig,_frame):
         raise KeyboardInterrupt
     signal.signal(signal.SIGTERM,interrupt)

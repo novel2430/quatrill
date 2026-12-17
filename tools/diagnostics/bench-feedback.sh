@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Same chart and fixed direct-CLI defaults in all four modes. No library writes.
 set -euo pipefail
-repo=$(cd "$(dirname "$0")/.." && pwd)
+repo=$(cd "$(dirname "$0")/../.." && pwd)
 if [[ $# -lt 4 || $# -gt 5 ]]; then
     echo "Usage: $0 SIMFILE CHART_INDEX RATE NEW_OUTPUT_DIR [manual|auto]" >&2
     exit 2
@@ -10,6 +10,8 @@ simfile=$(realpath -- "$1"); chart=$2; rate=$3; out=$(realpath -m -- "$4"); kind
 [[ -f "$simfile" ]] || { echo 'Missing simfile' >&2; exit 2; }
 [[ "$chart" =~ ^[0-9]+$ ]] || { echo 'Invalid chart index' >&2; exit 2; }
 [[ "$kind" == manual || "$kind" == auto ]] || { echo 'Use manual or auto' >&2; exit 2; }
+song_dir=$(dirname -- "$simfile")
+[[ "$out" != "$song_dir" && "$out" != "$song_dir/"* ]] || { echo 'Output must be outside the song directory' >&2; exit 2; }
 [[ ! -e "$out" ]] || { echo 'Choose a new output directory' >&2; exit 2; }
 mkdir -p -- "$out"
 cd "$repo"
@@ -17,6 +19,8 @@ source tools/lib/cargo.sh
 # Build once, so every mode runs the identical binary.
 cargo build --release --locked -p quatrill-app
 bin=$(cargo_release_bin quatrill)
+export XDG_CONFIG_HOME="$out/isolated/config" XDG_DATA_HOME="$out/isolated/data" XDG_CACHE_HOME="$out/isolated/cache" XDG_STATE_HOME="$out/isolated/state"
+mkdir -p -- "$XDG_CONFIG_HOME" "$XDG_DATA_HOME" "$XDG_CACHE_HOME" "$XDG_STATE_HOME"
 args=(dev capture gameplay "$simfile" --chart "$chart" --rate "$rate" --buffer 128 --exit-on-complete)
 if [[ "$kind" == auto ]]; then args+=(--autoplay); fi
 printf 'simfile=%s\nchart=%s\nrate=%s\nkind=%s\n' "$simfile" "$chart" "$rate" "$kind" > "$out/session.txt"
@@ -28,8 +32,8 @@ for mode in H0 H1 H2 H3; do
     fi
     QUATRILL_FEEDBACK_MODE="$mode" "$bin" "${args[@]}" --output "$out/$mode" | tee "$out/$mode/run.log"
     grep -qx 'complete=true' "$out/$mode/judgment-summary.txt" || { echo "$mode incomplete; comparison stopped" >&2; exit 1; }
-    python3 tools/summarize.py "$out/$mode" > /dev/null
-    python3 tools/summarize-audio.py "$out/$mode" > "$out/$mode/audio-summary.json"
+    python3 tools/lib/summarize.py "$out/$mode" > /dev/null
+    python3 tools/lib/summarize-audio.py "$out/$mode" > "$out/$mode/audio-summary.json"
 done
 python3 - "$out" "$kind" <<'PY'
 import json, sys

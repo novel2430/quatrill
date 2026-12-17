@@ -45,5 +45,5 @@ CPP
     # First field is the expected output, remaining fields are input SSRs.
     awk -F '\t' '{printf "%d",NF-1;for(i=2;i<=NF;i++)printf " %s",$i;printf "\n"}' crates/app/tests/fixtures/etterna-aggregate-v527.tsv | "$tmp/probe"
 else
-    echo 'Usage: tools/etterna-ssr-reference.sh [ETTERNA_SOURCE_ROOT] [ssr|aggregate]' >&2; exit 2
+    echo 'Usage: tools/lib/etterna-ssr-reference.sh [ETTERNA_SOURCE_ROOT] [ssr|aggregate]' >&2; exit 2
 fi

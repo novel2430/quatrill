@@ -18,17 +18,16 @@ Default XDG paths: `~/.config/quatrill/`, `~/.local/share/quatrill/`, `~/.cache/
 ## Verification and maintenance
 
 ```bash
-./tools/check.sh                       # tests + release build + CLI checks
-./tools/validate.sh --songs "$HOME/.local/share/etterna/Songs" # release regression
-./tools/check-media.sh                 # optional FFmpeg fixtures
-./tools/smoke.sh                       # legacy optional capture; redundant with Quick for RC
+./tools/validate.sh --quick            # tests + release build + CLI + format
+./tools/validate.sh --full --songs "$HOME/.local/share/etterna/Songs" # release regression
+./tools/validate.sh --case media       # targeted FFmpeg fixtures
 ./tools/benchmark.sh --quick           # automated short performance measurements
 ./tools/benchmark.sh --full            # comprehensive benchmark (unattended)
 ./tools/benchmark.sh --soak            # 30-minute continuous audio (unattended)
 ```
 
 See [CLI reference](docs/CLI.md) for the supported commands and migration from old flags.
-See [Testing and benchmark tools](docs/Testing.md) and [developer tooling report](reports/v1.0.0/phase03/developer-tooling-and-regression.md) for targeted tests, real-library checks, reference oracles, and the mapping from historical phase scripts. Performance capture is not a substitute for correctness or manual UI acceptance. The remaining phase-numbered sections and [versioned reports](reports/README.md) record historical development context.
+See [Testing and benchmark tools](docs/Testing.md) and [developer tooling report](reports/v1.0.0/phase03/developer-tooling-and-regression.md) for targeted tests, real-library checks, reference oracles, and specialized diagnostics. Performance capture is not a substitute for correctness or manual UI acceptance. The remaining phase-numbered sections and [versioned reports](reports/README.md) record historical development context.
 
 ## P2-R01 — Local library (headless)
 
@@ -51,7 +50,7 @@ The default cache is `$XDG_CACHE_HOME/quatrill/library.db` or
 `~/.cache/quatrill/library.db`. Source songs are never written by the scanner.
 
 ```bash
-bash tools/check-library.sh "$SONGS"
+./tools/validate.sh --case library --songs "$SONGS"
 ```
 
 Results land in `benchmark-output/library-check-*/`. See `reports/v1.0.0/phase02/local-library.md` for
@@ -93,7 +92,7 @@ cargo test --workspace --locked 2>&1 | tee test.log
 cargo run --release --locked -p quatrill-app
 ```
 
-Optional after build: `cargo fmt --all`, `cargo clippy --workspace --all-targets`. If the build fails, send the full first error block and `bash tools/check-env.sh` output; don't change several dependency versions simultaneously.
+Optional after build: `./tools/validate.sh --case format`, `cargo clippy --workspace --all-targets`. If the build fails, send the full first error block and `bash tools/check-env.sh` output; don't change several dependency versions simultaneously.
 
 In the render lab: DFJK triggers four visual lane pulses, F1 toggles UI text input vs game input, Escape quits in game mode. Click the text box in UI mode to test typing, clipboard and IME. The debug window allows changing style, scroll speed, synthetic note density, width, opacity, effects, reverse, animation, VSync and FPS cap. The checkerboard at the top right is a native SDL streaming texture; the debug panel is egui. Without audio or simfile flags, this diagnostic mode performs no judgment or audio. The temporary stage is on the right to leave space for debugging.
 
@@ -105,20 +104,20 @@ See `references/README.md`. SDL3-rs, egui-sdl3, DeadSync, Etterna, RSSP, CPAL an
 
 ```bash
 # VSync only: cap 0 avoids interference from a second limiter.
-bash tools/bench.sh auto 0 30 vsync
+./tools/benchmark.sh --case renderer --fps 0 --seconds 30 --vsync
 # Native Wayland (run within a Wayland session)
-bash tools/bench.sh wayland 0 30 vsync
+SDL_VIDEO_DRIVER=wayland ./tools/benchmark.sh --case renderer --fps 0 --seconds 30 --vsync
 # X11; under Wayland this may be XWayland, not a native X11 session.
-bash tools/bench.sh x11 0 30 vsync
+SDL_VIDEO_DRIVER=x11 ./tools/benchmark.sh --case renderer --fps 0 --seconds 30 --vsync
 # Explicit software cap, no vsync
-bash tools/bench.sh auto 144 30 no-vsync
+./tools/benchmark.sh --case renderer --fps 144 --seconds 30 --no-vsync
 # No continuous animation: event-driven UI wakeups
-bash tools/bench.sh auto 0 30 idle
+./tools/benchmark.sh --case idle
 ```
 
 If a session isn't available, leave that check pending. Test at the actual monitor refresh (144 Hz if supported). Use a real X11 session to claim native X11 validation. For a manual capture with no time limit, run `cargo run --release -p quatrill-app -- dev capture renderer --output benchmark-output/manual`, then exit normally.
 
-The output directory includes frames.csv, inputs.csv, summary.json, capture.txt, environment.txt, run.log and build-environment.txt. Frame interval = time between consecutive frame starts, work = CPU-side time before present, present = time spent in the present call. None of these are GPU completion timestamps or physical input-to-display latency. Input event age = SDL monotonic now minus SDL event timestamp, and is not end-to-end latency. Captures are bounded and dropped rows are counted. For controlled FPS runs leave the animation and rendering settings unchanged; use separate captures for each setting. Idle summaries are not comparable to continuous-animation FPS.
+The benchmark output includes per-case raw frames.csv, inputs.csv, summary.json, capture.txt, environment.txt and command logs, with run-level reports and results.tar.gz. Frame interval = time between consecutive frame starts, work = CPU-side time before present, present = time spent in the present call. None of these are GPU completion timestamps or physical input-to-display latency. Input event age = SDL monotonic now minus SDL event timestamp, and is not end-to-end latency. Captures are bounded and dropped rows are counted. For controlled FPS runs leave the animation and rendering settings unchanged; use separate captures for each setting. Idle summaries are not comparable to continuous-animation FPS.
 
 See `reports/v1.0.0/phase01/foundation-and-rendering.md` for historical context and [Testing](docs/Testing.md) for current checks. Package actual results after running:
 
@@ -166,7 +165,7 @@ cargo run --release -p quatrill-app -- play "$SM_FILE" --chart 0 --buffer 128
 cargo run --release -p quatrill-app -- play "$SM_FILE" --chart 0 --autoplay --xmod 2.0
 cargo run --release -p quatrill-app -- play "$SM_FILE" --chart 0 --offset-ms 20
 cargo run --release -p quatrill-content --bin chartcheck -- auto "$SM_FILE" 0 1.0
-bash tools/check-charts.sh "$HOME/.local/share/etterna/Songs" 500
+./tools/validate.sh --case charts --songs "$HOME/.local/share/etterna/Songs" --max-files 500
 ```
 
 F3 pauses/resumes; F2 retries. C-Mod remains default; X-Mod uses beat-based RSSP
@@ -197,8 +196,8 @@ and reload themes. For Japanese/Chinese glyph fallback on Debian, optionally ins
 original simfiles and the cache. See `reports/v1.0.0/phase02/library-ui-and-media-preview.md` for limitations and acceptance.
 
 ```sh
-bash tools/check.sh
-bash tools/check-media.sh
+./tools/validate.sh --quick
+./tools/validate.sh --case media
 ```
 
 ## P2-R03 — Gameplay Presentation & Control
@@ -228,7 +227,7 @@ Settings → Audio / timing / display offers VSync, Fixed FPS and Unlimited.
 Fixed 120 FPS is now the default after local acceptance. Existing saved
 presentation settings are retained. Explicit FPS caps use absolute-deadline
 pacing. Use `--vsync --fps 0` to benchmark uncapped VSync. See
-`reports/v1.0.0/phase02/frame-pacing-and-diagnostics.md` and `tools/bench-pacing.sh`.
+`reports/v1.0.0/phase02/frame-pacing-and-diagnostics.md` and the targeted pacing cases in [Testing](docs/Testing.md).
 
 
 ## P3-R04 — Navigation and Vim keymap
@@ -269,7 +268,7 @@ Space toggles replay playback in Normal. F1/? help is a menu function, not a
 new gameplay shortcut.
 
 ```sh
-bash tools/check.sh /tmp/quatrill-check
+./tools/validate.sh --quick --output /tmp/quatrill-check
 cargo test --locked -p quatrill-app ui::navigation
 ```
 
