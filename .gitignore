@@ -30,3 +30,6 @@ __pycache__/
 # Local diagnostic exports at the repository root
 /timing-backfill*.tsv
 /progression-summary.tsv
+
+# Local distribution artifacts
+/dist/

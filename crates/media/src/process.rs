@@ -23,10 +23,11 @@ pub fn read_process<T: Send + 'static>(
     read: impl FnOnce(ChildStdout) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     check_cancel(stop)?;
+    let program = cmd.get_program().to_owned();
     let mut child = cmd
         .stdout(Stdio::piped())
         .spawn()
-        .map_err(|e| format!("start decoder: {e}"))?;
+        .map_err(|e| format!("start decoder {program:?}: {e}"))?;
     let stdout = match child.stdout.take() {
         Some(pipe) => pipe,
         None => {

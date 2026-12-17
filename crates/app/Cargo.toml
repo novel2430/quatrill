@@ -27,5 +27,5 @@ sdl3 = { version = "=0.18.4" }
 
 [features]
 default = ["bundled-sdl"]
-bundled-sdl = ["sdl3/build-from-source"]
+bundled-sdl = ["sdl3/build-from-source-static"]
 system-sdl = ["sdl3/use-pkg-config"]

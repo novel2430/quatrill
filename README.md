@@ -70,19 +70,18 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/quatrill-rustu
 # Inspect the installer first if desired.
 sh /tmp/quatrill-rustup.sh -y --profile minimal
 . "$HOME/.cargo/env"
-rustup update stable
-rustup component add rustfmt clippy
+# From the repository root: rustup reads rust-toolchain.toml.
+rustup toolchain install
 bash tools/check-env.sh
 ```
 
-The default Cargo feature builds the SDL3 native library from source using the version selected by sdl3-rs; it does not require you to replace Debian's SDL3 installation. This is to avoid older system ABI/version mismatches. The other native packages support X11/Wayland/graphics. To try the system version instead:
+The default build compiles SDL3 from the Cargo-locked sources and statically links it into Quatrill. It does not require system `libsdl3-dev` or `libSDL3.so` once the static build is verified. CPAL, the system graphics stack, glibc and the external FFmpeg executable remain system dependencies. For the optional system SDL3 build and release ABI checks, see [Linux builds](packaging/README.md).
 
 ```bash
-pkg-config --modversion sdl3
-cargo build -p quatrill-app --release --no-default-features --features system-sdl
+cargo build --release --locked
 ```
 
-Use the bundled default first. System SDL may be too old for the crate; if so, use the default build. The first Cargo invocation needs network access to crates.io and to any source dependencies. The committed Cargo.lock locks transitive dependencies; use `--locked` for reproducible builds. Rust toolchain is stable, not yet pinned to an exact release.
+The first Cargo invocation needs access to dependency sources (or a populated local cache). The lockfile and pinned Rust toolchain constrain versions; they do not guarantee bit-for-bit identical builds across native environments.
 
 ## 2. Build and run
 

@@ -436,7 +436,7 @@ pub(super) fn parse_artwork(bytes: Vec<u8>) -> Result<Artwork, String> {
 pub(super) fn image_cancellable(p: &Path, stop: &AtomicBool) -> Result<Artwork, String> {
     check_cancel(stop)?;
     let p = p.canonicalize().map_err(|e| e.to_string())?;
-    let mut cmd = std::process::Command::new("ffmpeg");
+    let mut cmd = quatrill_media::ffmpeg::command()?;
     cmd.args(["-nostdin", "-v", "error", "-i"])
         .arg(p)
         .args([

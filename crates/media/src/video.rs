@@ -2,7 +2,7 @@
 use std::{
     io::{BufRead, BufReader},
     path::PathBuf,
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -42,7 +42,13 @@ impl Decoder {
                 if stop.load(Ordering::Relaxed) {
                     return;
                 }
-                let mut cmd = Command::new("ffmpeg");
+                let mut cmd = match crate::ffmpeg::command() {
+                    Ok(cmd) => cmd,
+                    Err(e) => {
+                        let _ = tx.send(Err(e));
+                        return;
+                    }
+                };
                 cmd.args([
                     "-nostdin",
                     "-hide_banner",
@@ -88,7 +94,7 @@ impl Decoder {
                 {
                     Ok(c) => c,
                     Err(e) => {
-                        let _ = tx.send(Err(format!("start ffmpeg: {e}")));
+                        let _ = tx.send(Err(format!("start {:?}: {e}", cmd.get_program())));
                         return;
                     }
                 };

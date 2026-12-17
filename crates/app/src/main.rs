@@ -1,3 +1,11 @@
+// Cargo features are additive; exactly one SDL linking policy is required.
+#[cfg(all(feature = "bundled-sdl", feature = "system-sdl"))]
+compile_error!(
+    "Choose either bundled-sdl or system-sdl, not both. Use --no-default-features --features system-sdl for the system library."
+);
+#[cfg(not(any(feature = "bundled-sdl", feature = "system-sdl")))]
+compile_error!("An SDL3 linking policy is required: bundled-sdl (default) or system-sdl.");
+
 mod analytics;
 mod background;
 mod calibration;

@@ -38,10 +38,11 @@ pub fn path() -> Result<PathBuf, String> {
         .or_else(|| {
             std::env::var_os("HOME")
                 .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
                 .map(|p| p.join(".local/share"))
         })
         .map(|p| p.join("quatrill/scores.db"))
-        .ok_or("HOME or XDG_DATA_HOME required".into())
+        .ok_or("Absolute HOME or XDG_DATA_HOME required".into())
 }
 // Library rate controls use tenths; milli-rate keys avoid floating point lookup drift.
 pub fn rate_key(rate: f64) -> i64 {

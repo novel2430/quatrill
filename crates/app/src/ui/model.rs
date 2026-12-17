@@ -79,9 +79,14 @@ pub fn config_dir() -> Result<PathBuf, String> {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .or_else(|| std::env::var_os("HOME").map(|p| PathBuf::from(p).join(".config")))
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .map(|p| p.join(".config"))
+        })
         .map(|p| p.join("quatrill"))
-        .ok_or("HOME or XDG_CONFIG_HOME required".into())
+        .ok_or("Absolute HOME or XDG_CONFIG_HOME required".into())
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SongKey(pub PathBuf, pub String, pub String);

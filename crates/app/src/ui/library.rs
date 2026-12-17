@@ -317,7 +317,10 @@ impl BrowseState {
         } else if let Some(roots) = s.prefs.songs_dirs.clone() {
             s.roots = roots;
         } else if s.roots.is_empty() {
-            if let Some(h) = std::env::var_os("HOME").map(PathBuf::from) {
+            if let Some(h) = std::env::var_os("HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute())
+            {
                 s.roots = [
                     h.join(".local/share/etterna/Songs"),
                     h.join("Games/etterna/Songs"),

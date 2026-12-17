@@ -143,9 +143,9 @@ mod tests {
     #[test]
     #[ignore = "requires installed FFmpeg"]
     fn ffmpeg_fixture_rgba() {
-        use std::{process::Command, sync::atomic::AtomicBool, time::Duration};
+        use std::{sync::atomic::AtomicBool, time::Duration};
         let bytes = crate::process::read_bounded(
-            Command::new("ffmpeg").args([
+            crate::ffmpeg::command().unwrap().args([
                 "-nostdin",
                 "-hide_banner",
                 "-v",

@@ -385,6 +385,12 @@ pub(crate) fn run(
                 .map(Ok)
                 .unwrap_or_else(quatrill_content::library::default_db_path)?;
             let mut screen = Box::new(BrowseState::new(db, request.songs)?);
+            if let Err(e) = quatrill_media::ffmpeg::probe() {
+                screen.toasts.warn_detail(
+                    "FFmpeg unavailable. Install or configure FFmpeg for media playback.",
+                    &e,
+                );
+            }
             if scenario.is_some() {
                 screen.benchmark_prepare();
             }

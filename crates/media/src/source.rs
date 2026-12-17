@@ -1,10 +1,4 @@
-use std::{
-    io::Read,
-    path::Path,
-    process::{Command, Stdio},
-    sync::atomic::AtomicBool,
-    time::Duration,
-};
+use std::{io::Read, path::Path, process::Stdio, sync::atomic::AtomicBool, time::Duration};
 
 pub const PCM_RATE: u32 = 48_000;
 const MAX_BYTES: usize = 256 * 1024 * 1024;
@@ -16,7 +10,7 @@ pub enum Source {
     Metronome,
 }
 impl Source {
-    /// Temporary FFmpeg process adapter. Decoding is completed before opening CPAL.
+    /// External FFmpeg process adapter. Decoding is completed before opening CPAL.
     /// The bound protects against unexpectedly long or malformed media.
     pub fn decode(path: &Path) -> Result<Self, String> {
         Self::decode_segment(path, None, &AtomicBool::new(false))
@@ -53,7 +47,7 @@ impl Source {
         if !path.is_file() {
             return Err("music path must be a file".into());
         }
-        let mut cmd = Command::new("ffmpeg");
+        let mut cmd = crate::ffmpeg::command()?;
         cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error"]);
         if let Some((start, _)) = segment {
             cmd.arg("-ss").arg(start.to_string());
@@ -205,7 +199,8 @@ mod tests {
     fn ffmpeg_fixture() {
         let fixture = crate::test_temp_dir::TempDir::new("ffmpeg-audio");
         let p = fixture.path().join("source.wav");
-        let status = Command::new("ffmpeg")
+        let status = crate::ffmpeg::command()
+            .unwrap()
             .args([
                 "-nostdin",
                 "-v",

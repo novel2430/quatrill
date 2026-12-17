@@ -319,7 +319,8 @@ mod tests {
     fn configured_image_decodes_without_modifying_source() {
         let fixture = TempDir::new("avatar-image");
         let p = fixture.path().join("face.png");
-        let status = std::process::Command::new("ffmpeg")
+        let status = quatrill_media::ffmpeg::command()
+            .unwrap()
             .args([
                 "-nostdin",
                 "-v",
