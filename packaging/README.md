@@ -59,9 +59,9 @@ existing benchmark and normal gameplay. Do not infer GPU backend availability
 from the ELF table. Release build, workspace tests and actual device checks
 are required before packaging acceptance.
 
-The DEB builder below targets Debian 13 amd64. AppImage remains subsequent
-work. No broader package compatibility or minimum supported Linux ABI is
-claimed until target builds and runtime tests have been completed.
+The DEB builder targets Debian 13 amd64; AppImage targets Ubuntu 24.04
+(x86_64). No broader compatibility or minimum supported Linux ABI is claimed
+until target builds and runtime tests have been completed.
 
 ## Linux runtime layout
 
@@ -89,8 +89,8 @@ remain available. This check is not a guarantee of codec support. Direct-play
 and developer CLI sessions report actual decode errors when they need media;
 `--help`, `--version` and headless chart/analytics commands do not probe FFmpeg.
 All audio, video, artwork and avatar decoding share the same selection policy.
-Source and DEB use system FFmpeg; AppImage will supply the private decoder.
-No FFmpeg payload is included yet. Installed private FFmpeg binaries must be
+Source and DEB use system FFmpeg; AppImage supplies the private decoder.
+Installed private FFmpeg binaries must be
 trusted, executable, and shipped with their required libraries and notices.
 The process supervisor expects a direct decoder executable, not a shell
 wrapper that leaves descendant processes holding its media pipes open.
@@ -106,8 +106,8 @@ system-provided with egui's bundled fallback; full CJK coverage requires suitabl
 system fonts.
 
 `linux/quatrill.desktop` is the shared desktop entry for DEB and AppImage.
-The `quatrill` icon is a named resource to be supplied in the identity round;
-there is no new icon payload or file association in this round.
+The AppImage includes a temporary packaging icon, to be replaced in the
+identity round. The DEB icon name remains reserved; no file association is added.
 
 For an isolated, relocated runtime check after a locked release build:
 
@@ -191,3 +191,94 @@ immutable build inputs, desktop icon and real Linux runtime validation remain
 release gates. Only the repository's existing license and notice evidence is
 included at this stage; it is not a final binary SBOM or corresponding-source
 bundle. Do not distribute the test DEB publicly before those gates pass.
+
+## AppImage (Linux x86_64)
+
+Use the same rootless Podman setup as DEB. No host compiler, FFmpeg build
+packages, FUSE device or privileged container is needed for packaging:
+
+```sh
+./packaging/build.sh appimage
+# Both independently tested targets, in order:
+./packaging/build.sh all
+```
+
+If the official Ubuntu APT endpoints are unreachable, optionally select a mirror:
+
+```sh
+QUATRILL_UBUNTU_MIRROR=http://mirrors.tuna.tsinghua.edu.cn/ubuntu/ \
+    ./packaging/build.sh appimage
+```
+
+This replaces both official Ubuntu archive and security URIs in the Ubuntu
+builder and Ubuntu runtime test container. APT connects directly to the
+selected mirror; existing proxy variables and Podman network settings are
+unchanged for Rust, Cargo, FFmpeg and appimagetool downloads. Debian containers
+are unaffected, including the Debian AppImage test. The default (unset or
+empty) retains official sources and existing proxy behavior. APT signature
+verification and strict update checks remain enabled. Mirrors can lag security
+updates; prefer official sources for release builds when reachable. HTTP mirrors
+work before CA certificates are installed; HTTPS mirrors require trusted CA
+certificates already available in the base image.
+
+The output is `dist/Quatrill-<Cargo version>-x86_64.AppImage`, executable,
+only promoted after both Ubuntu 24.04 and Debian 13 tests succeed. `all`
+builds the targets sequentially and is not an atomic multi-package release.
+DEB-specific maintainer/revision settings do not affect AppImage. Keep
+source files unchanged during the build; each target captures its own snapshot.
+The Ubuntu 24.04 builder reuses the native package list and Rust toolchain,
+with independent Cargo target and cached image layers for FFmpeg.
+
+`appimage/sources.lock` records the pinned source tarball and release asset
+URLs with SHA256 digests, including FFmpeg 8.1.3, appimagetool 1.9.1 and the
+Type-2 runtime 20251108. All three downloads must match before use. The
+FFmpeg hash is cross-checked against Fossies and the Flathub VLC manifest;
+the tool/runtime hashes are from the upstream expanded release asset lists.
+Build FFmpeg from unmodified official source with its own libraries linked
+statically and a dynamically linked system libc, disable external library
+autodetection, explicitly enable system zlib (PNG), disable network, GPL,
+nonfree and version3 components, and omit ffplay/ffprobe. Native codecs and
+filters are not individually trimmed. No network protocols are needed by
+Quatrill's local media playback. This is a candidate build policy, not an
+assertion that all possible codecs or containers are supported.
+
+The builder generates independent media fixtures with the distro FFmpeg,
+runs the existing ignored media tests with the newly compiled private FFmpeg,
+and validates 17 audio/video/image fixtures. Only the new private executable
+is shipped, at `usr/libexec/quatrill/ffmpeg`. The upstream appimagetool is
+executed in extract-and-run mode with an explicit runtime file; the packer
+itself is not included in the output. The placeholder SVG is not final branding.
+
+This first candidate intentionally leaves system libraries on the host rather
+than copying the builder's `ldd` closure. The baseline is a Linux desktop with
+compatible glibc (2.39 or newer), libstdc++, libgcc, zlib, ALSA and PipeWire
+client libraries, system window/graphics/audio stacks and drivers; fontconfig
+and suitable fonts are recommended. In particular this is not a self-contained
+bare-container image, and installations without PipeWire client libraries may
+require those libraries even when using ALSA. Do not copy system GPU drivers,
+PipeWire plugins or libc into the AppDir. If ABI/linkage tests demonstrate a
+need for private libraries, review each library and its dependency closure
+before adopting a relative RUNPATH. No global LD_LIBRARY_PATH or PATH injection
+is used. FUSE support is needed for conventional mounting; extract-and-run is
+available as an alternative. For example:
+
+```sh
+chmod +x dist/Quatrill-0.0.1-x86_64.AppImage
+./dist/Quatrill-0.0.1-x86_64.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 ./dist/Quatrill-0.0.1-x86_64.AppImage
+QUATRILL_FFMPEG=/usr/bin/ffmpeg ./dist/Quatrill-0.0.1-x86_64.AppImage
+```
+
+Fresh Ubuntu 24.04 and Debian 13 containers install only direct runtime
+libraries and binutils for auditing. They assert no system FFmpeg or compiler,
+check extracted ELF linkage, run CLI as nobody from a different working
+folder with spaces, create an isolated XDG score DB, and decode the synthetic
+fixtures with the extracted private decoder. These checks are not live GUI,
+FUSE, GPU, audio-device or actual system-FFmpeg override tests; perform those
+in R2-05. Results, source/tool hashes, FFmpeg configuration and codec inventory,
+original FFmpeg source tarball (`corresponding-source-inputs/`) and logs are
+retained under `dist/appimage-build.*`. Failed builds do not replace an earlier
+accepted image. Final corresponding source and attribution for Quatrill, FFmpeg,
+Type-2 runtime and all incorporated dependencies (including runtime libraries),
+security review and official icon remain release gates. Do not publish the
+development candidate as a release yet.

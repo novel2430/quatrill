@@ -19,6 +19,9 @@
 /packaging/**/Containerfile text eol=lf
 /packaging/**/*.in text eol=lf
 /packaging/**/*.desktop text eol=lf
+/packaging/**/AppRun text eol=lf
+/packaging/**/*.lock text eol=lf
+/packaging/**/*.svg text eol=lf
 /assets/**/*.toml text eol=lf
 /docs/**/*.md text eol=lf
 /reports/**/*.md text eol=lf
