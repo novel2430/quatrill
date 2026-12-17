@@ -14,6 +14,11 @@
 /tools/**/*.sh text eol=lf
 /tools/**/*.py text eol=lf
 /tools/**/*.md text eol=lf
+/packaging/**/*.sh text eol=lf
+/packaging/**/*.md text eol=lf
+/packaging/**/Containerfile text eol=lf
+/packaging/**/*.in text eol=lf
+/packaging/**/*.desktop text eol=lf
 /assets/**/*.toml text eol=lf
 /docs/**/*.md text eol=lf
 /reports/**/*.md text eol=lf

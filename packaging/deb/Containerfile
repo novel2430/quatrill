@@ -1,0 +1,17 @@
+FROM docker.io/library/debian:13
+ENV DEBIAN_FRONTEND=noninteractive
+COPY setup-debian.sh /tmp/setup-debian.sh
+RUN apt-get -o APT::Update::Error-Mode=any update \
+    && packages=$(bash /tmp/setup-debian.sh --print-packages) \
+    && printf '%s\n' "$packages" | xargs apt-get install -y --no-install-recommends dpkg-dev desktop-file-utils \
+    && rm -rf /var/lib/apt/lists/* /tmp/setup-debian.sh
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
+ENV PATH=/opt/cargo/bin:$PATH
+COPY rust-toolchain.toml /opt/toolchain/rust-toolchain.toml
+WORKDIR /opt/toolchain
+RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o /tmp/rustup-init.sh \
+    && sh /tmp/rustup-init.sh -y --no-modify-path --default-toolchain none \
+    && rm /tmp/rustup-init.sh \
+    && rustup toolchain install \
+    && rustc -Vv && cargo -V
+WORKDIR /src

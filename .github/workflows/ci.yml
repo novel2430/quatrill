@@ -27,13 +27,8 @@ jobs:
       - name: Install native dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build pkg-config python3 clang libclang-dev \
-            libasound2-dev libpulse-dev libpipewire-0.3-dev \
-            libwayland-dev wayland-protocols libxkbcommon-dev libdecor-0-dev libdbus-1-dev libibus-1.0-dev \
-            libx11-dev libxext-dev libxcursor-dev libxi-dev libxfixes-dev libxrandr-dev libxss-dev libxtst-dev libxinerama-dev \
-            libgl-dev libegl-dev libgles-dev libdrm-dev libgbm-dev libudev-dev libvulkan-dev
-          # SDL3 and SQLite are built by the default Cargo features.
+          packages=$(bash tools/setup-debian.sh --print-packages)
+          printf '%s\n' "$packages" | xargs sudo apt-get install -y --no-install-recommends
 
       - name: Prepare Rust
         run: |

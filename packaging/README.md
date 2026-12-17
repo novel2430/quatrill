@@ -59,9 +59,9 @@ existing benchmark and normal gameplay. Do not infer GPU backend availability
 from the ELF table. Release build, workspace tests and actual device checks
 are required before packaging acceptance.
 
-DEB and AppImage packaging are subsequent work. No package compatibility or
-minimum supported Linux ABI is claimed until builds on the selected baselines
-and runtime tests have been completed.
+The DEB builder below targets Debian 13 amd64. AppImage remains subsequent
+work. No broader package compatibility or minimum supported Linux ABI is
+claimed until target builds and runtime tests have been completed.
 
 ## Linux runtime layout
 
@@ -127,3 +127,67 @@ an explicit FFmpeg override, then with a private decoder in `usr/libexec/quatril
 A broken absolute override must show a warning without falling back. Keep all
 XDG directories isolated and close the application before removing the temporary
 workspace. Do not add these local artifacts to Git.
+
+## Debian 13 amd64 package
+
+On the host, install and configure rootless Podman (plus Git and tar), then:
+
+```sh
+./packaging/build.sh deb
+```
+
+The builder reads the current workspace version from `Cargo.toml` and uses
+Debian revision `1` by default. `QUATRILL_DEB_REVISION=2` can build another
+revision without changing the Cargo version. Maintainer metadata uses the
+configured Git `user.name` and `user.email` unless explicitly overridden:
+
+```sh
+QUATRILL_MAINTAINER='Your Name <your-email@example.org>' ./packaging/build.sh deb
+```
+
+Use a real, publication-appropriate name and email; these are embedded in
+public DEB metadata. No address is invented. The example is a placeholder.
+The source snapshot includes selected tracked and nonignored untracked
+working-tree files (including uncommitted packaging edits), not host `target/`,
+HOME, Songs or local score databases. Review the recorded source status before
+publishing; only a known clean release commit should be distributed.
+
+The Debian 13 builder image installs the same native package list used by
+`tools/setup-debian.sh` and CI, plus Debian packaging tools. It installs the
+pinned Rust toolchain, compiles the default static SDL3 release binary into a
+fresh container-local target directory, strips a copy and checks ELF linkage.
+Only the image layers are cached at present; Cargo target/registry caches are
+not shared between runs or with the host. The image tag and apt inputs are
+mutable during development; image IDs, installed package versions, source
+file hashes and toolchain details are recorded, not a reproducibility claim.
+
+`dpkg-shlibdeps` derives versioned ELF dependencies. FFmpeg and SDL3's
+non-ELF (dlopen) graphics/window/audio dependencies are declared explicitly;
+fontconfig, Noto fonts and GTK window decorations are recommended. The actual
+window system, GPU driver/ICD and audio server are provided by the user system.
+No `-dev` packages, private FFmpeg, SDL3 shared library or maintenance scripts
+are installed by Quatrill. The icon name is reserved for R07-R3; the current
+package intentionally has no Quatrill icon payload.
+
+A separate fresh Debian 13 container installs a synthetic older revision and
+upgrades to the new candidate through APT with `--no-install-recommends`.
+It verifies ELF linkage, version/help, chart listing, system FFmpeg and
+remove/purge with isolated user-data sentinels. This tests package upgrade
+mechanics, not an older application's database migration or real GPU/audio
+runtime. The package is moved to `dist/` only after the gate passes.
+
+```sh
+sudo apt install ./dist/quatrill_0.0.1-1_amd64.deb
+quatrill
+sudo apt remove quatrill
+```
+
+Per-run build evidence (including failures) is under `dist/deb-build.*`:
+image identities, source hashes, native package versions, ELF and dependency
+reports, package manifest, SHA256 and build/install logs. A failed run does
+not replace a previously accepted DEB. No automatic host installation occurs.
+The test package is not an official release: final source/notice compliance,
+immutable build inputs, desktop icon and real Linux runtime validation remain
+release gates. Only the repository's existing license and notice evidence is
+included at this stage; it is not a final binary SBOM or corresponding-source
+bundle. Do not distribute the test DEB publicly before those gates pass.
