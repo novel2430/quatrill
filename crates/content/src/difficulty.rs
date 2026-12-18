@@ -307,9 +307,12 @@ mod tests {
         assert_eq!(table.at_rate(2.2).unwrap(), [22.0; 8]);
         assert!(table.at_rate(f32::NAN).is_err());
     }
-    // Cross-compiler/libm tolerance for C++ minacalc-sys (e.g. GCC 13/glibc 2.39
-    // on Ubuntu 24.04 vs GCC 14/glibc 2.41 on Debian 13 differs by ~0.008 on Stamina).
-    const MINACALC_GOLDEN_TOLERANCE: f32 = 0.015;
+    // Cross-compiler/libm/CPU tolerance for C++ minacalc-sys: GCC/glibc/FMA
+    // differences scale proportionally with MSD (~0.08% observed on Stamina).
+    fn minacalc_within_tolerance(got: f32, expected: f32) -> bool {
+        let tol = 0.01_f32.max(expected.abs() * 0.002);
+        (got - expected).abs() <= tol
+    }
 
     #[test]
     fn ssr_matches_etterna_v527_oracle() {
@@ -328,7 +331,7 @@ mod tests {
             let got = c.calculate_ssr_rows(&rows, fields[0], fields[1]).unwrap();
             for k in 0..8 {
                 assert!(
-                    (got[k] - fields[k + 2]).abs() < MINACALC_GOLDEN_TOLERANCE,
+                    minacalc_within_tolerance(got[k], fields[k + 2]),
                     "rate {} goal {} skill {}: {} vs {}",
                     fields[0],
                     fields[1],
@@ -380,7 +383,7 @@ mod tests {
             assert_eq!(fields.len(), 9);
             for k in 0..8 {
                 assert!(
-                    (a.rates[i][k] - fields[k + 1]).abs() < MINACALC_GOLDEN_TOLERANCE,
+                    minacalc_within_tolerance(a.rates[i][k], fields[k + 1]),
                     "rate {} skill {}: {} vs {}",
                     RATES[i],
                     SKILLSETS[k],
