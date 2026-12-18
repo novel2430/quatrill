@@ -177,7 +177,7 @@ mechanics, not an older application's database migration or real GPU/audio
 runtime. The package is moved to `dist/` only after the gate passes.
 
 ```sh
-sudo apt install ./dist/quatrill_0.0.1-1_amd64.deb
+sudo apt install ./dist/quatrill_<version>-1_amd64.deb
 quatrill
 sudo apt remove quatrill
 ```
@@ -272,10 +272,10 @@ is used. FUSE support is needed for conventional mounting; extract-and-run is
 available as an alternative. For example:
 
 ```sh
-chmod +x dist/Quatrill-0.0.1-x86_64.AppImage
-./dist/Quatrill-0.0.1-x86_64.AppImage
-APPIMAGE_EXTRACT_AND_RUN=1 ./dist/Quatrill-0.0.1-x86_64.AppImage
-QUATRILL_FFMPEG=/usr/bin/ffmpeg ./dist/Quatrill-0.0.1-x86_64.AppImage
+chmod +x dist/Quatrill-<version>-x86_64.AppImage
+./dist/Quatrill-<version>-x86_64.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 ./dist/Quatrill-<version>-x86_64.AppImage
+QUATRILL_FFMPEG=/usr/bin/ffmpeg ./dist/Quatrill-<version>-x86_64.AppImage
 ```
 
 Fresh Ubuntu 24.04 and Debian 13 containers install only direct runtime
