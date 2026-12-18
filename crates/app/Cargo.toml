@@ -2,6 +2,7 @@
 name = "quatrill-app"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [[bin]]
 name = "quatrill"
@@ -9,6 +10,8 @@ path = "src/main.rs"
 
 [dependencies]
 log = "0.4"
+# Already used by egui-sdl3/ecolor; borrow packed Color32 pixels for SDL uploads.
+bytemuck = "1"
 serde = { version = "1", features = ["derive"] }
 toml = "1"
 nucleo-matcher = "=0.3.1"
@@ -24,5 +27,5 @@ sdl3 = { version = "=0.18.4" }
 
 [features]
 default = ["bundled-sdl"]
-bundled-sdl = ["sdl3/build-from-source"]
+bundled-sdl = ["sdl3/build-from-source-static"]
 system-sdl = ["sdl3/use-pkg-config"]

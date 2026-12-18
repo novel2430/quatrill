@@ -1,0 +1,24 @@
+epaint_default_fonts 0.34.3 — separately licensed embedded fonts
+
+The resolved egui and epaint features include default_fonts. The supplied
+package contains OFL.txt, UFL.txt and emoji-icon-font-mit-license.txt;
+these are preserved here. The package declares (MIT OR Apache-2.0) AND
+OFL-1.1 AND Ubuntu-font-1.0. Preserve separate font terms, not GPL-only.
+
+Upstream egui documents Hack-Regular.ttf (Hack / MIT), Ubuntu-Light.ttf
+(Ubuntu Font Licence), NotoEmoji-Regular.ttf (SIL OFL), and
+emoji-icon-font.ttf (MIT; John Slegers). Hack additionally derives from
+Bitstream Vera (Copyright 2003 Bitstream Inc.; reserved names) and DejaVu
+(public domain changes); upstream Hack currently states Copyright 2018
+Source Foundry Authors, MIT. See MIT terms and Bitstream-Vera-DejaVu.txt.
+References:
+https://github.com/emilk/egui
+https://github.com/source-foundry/Hack/blob/master/LICENSE.md
+https://github.com/googlefonts/noto-emoji
+https://ubuntu.com/legal/font-licence
+
+The actual font binaries and their name-table copyright/permission strings
+were not collected. Confirm the exact embedded font versions, copyright
+strings and any additional notices (including Hack) at binary packaging;
+this file does not claim that current upstream notices equal the embedded
+version's complete notice set.

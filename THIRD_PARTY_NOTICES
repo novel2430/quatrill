@@ -1,0 +1,52 @@
+Quatrill — licensing and third-party notices
+
+Quatrill's original code is licensed under GNU GPL version 3 only
+(SPDX: GPL-3.0-only); see LICENSE. Third-party works retain their own
+copyrights and applicable license terms. This does not relicense them.
+
+Etterna: Wife3, judgment/grade and player-rating ports, and upstream
+MinaCalc code. MIT; see licenses/Etterna-MIT.txt.
+Upstream: https://github.com/etternagame/etterna
+
+rssp-core 0.4.292: MIT; see vendor/rssp-core/LICENSE.
+Upstream: https://github.com/pnn64/rssp
+
+minacalc-rs and minacalc-sys 527.1.0: MIT as declared by the published
+manifests and README files, and the supplied upstream source. Attribution:
+Glubus (upstream Cargo author); Etterna-derived code retains the Etterna
+MIT notice. See licenses/dependencies/MIT-terms.txt and
+supplemental-attribution.txt. No binding-specific copyright statement was
+found in the supplied package notice evidence; none is invented here.
+Upstream: https://github.com/Glubus/minacalc-rs
+
+nucleo-matcher 0.3.1: MPL-2.0; see licenses/nucleo-matcher-MPL-2.0.txt.
+Preserve MPL notices and satisfy MPL section 3.3 and source obligations
+when distributing the combined work. No secondary-license exclusion was
+found in the collected Rust-source marker scan.
+Upstream: https://github.com/helix-editor/nucleo
+
+Rust and native dependencies: licenses/dependencies/linux-inventory.tsv
+lists the Linux Cargo metadata graph; collected-notices.txt contains the
+collected license and notice texts, mapped by notice-index.tsv. The
+supplemental-attribution.txt file lists packages lacking standalone notice
+files in the supplied evidence and identifies standard license terms.
+self_cell offers Apache-2.0 as an alternative to GPL-2.0-only; select
+Apache-2.0 for GPLv3 distribution. Dual-license alternatives are preserved.
+
+Fonts: see licenses/fonts/ATTRIBUTION.txt and accompanying license texts.
+These fonts remain separately licensed (including OFL, Ubuntu Font Licence,
+MIT and applicable upstream terms), not GPL-only.
+
+Native SDL3 and SQLite: upstream SDL3 Zlib and HIDAPI/yuv2rgb notices,
+SQLite wrapper notices and SQLite amalgamation header evidence are indexed
+in licenses/dependencies/notice-index.tsv. SQLite core is public domain
+(https://sqlite.org/copyright.html). Optional SDL add-on and SQLCipher
+notices in the collection do not imply they are linked or distributed.
+FFmpeg is invoked as an external executable; if distributed with Quatrill,
+its own license and source obligations must be handled separately.
+
+Distribution note: the Linux metadata compatibility screen found no
+explicit conflict. This source-tree notice collection is not a final
+binary SBOM. Exact missing upstream notices, embedded font attributions,
+actual bundled native libraries and corresponding-source delivery must be
+checked for the selected release package. See reports/v1.0.0/phase03/license-audit.md.

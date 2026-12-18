@@ -1,203 +1,82 @@
 # Quatrill
 
-**Four keys. One flow.**
+A lightweight, low-latency 4K rhythm game written in Rust for Linux. Quatrill reads StepMania/Etterna `.sm` and `.ssc` charts and works directly with existing Etterna song libraries without modifying chart files.
 
-A lightweight, low-latency 4K rhythm game written in Rust, focused on precise timing, responsive hit feedback, and keyboard-first interaction. Linux first; reads Etterna-compatible SM/SSC charts.
+<!-- Screenshots: add gameplay and library screenshots under docs/images/ when ready. -->
 
-**Status:** P2-R01 Pack Library implementation (local acceptance pending). Phase 1 Engine Prototype (v0.1.0 milestone); real gameplay, Wife3, MinaCalc v527, C/X scroll and unranked autoplay are implemented. The local 50-file regression run passed all seven checks. Full Etterna parity, long-run audio, formal UI and other release checks remain pending. Reference repositories are not build dependencies.
+## Installation
 
-Quick start (after setup):
+### Linux packages
 
-```bash
-cargo run --release -p quatrill-app -- --simfile /path/to/chart.sm --chart 0 --buffer 128
+Prebuilt packages (Debian 13 `amd64` `.deb` and Linux `x86_64` `.AppImage`) can be built locally via Podman or obtained from GitHub Releases once published:
+
+```sh
+# Debian 13 (amd64)
+sudo apt install ./quatrill_<version>-1_amd64.deb
+
+# AppImage (x86_64)
+chmod +x Quatrill-<version>-x86_64.AppImage
+./Quatrill-<version>-x86_64.AppImage
 ```
 
-Executable: `target/release/quatrill`. Headless diagnostic: `target/release/chartcheck`.
-Planned XDG paths: `~/.config/quatrill/`, `~/.local/share/quatrill/`, `~/.cache/quatrill/` (library cache implemented; persistent settings pending).
+See [packaging/README.md](packaging/README.md) for package details, runtime requirements, and local Podman builds.
 
-## P2-R01 — Local library (headless)
+### Build from source
 
-This delivery adds rusqlite (bundled SQLite) and sha2. **The previous Cargo.lock is
-intentionally unchanged because the delivery environment has no Rust toolchain.**
-First resolve the new dependencies locally, then use `--locked` again:
+On Debian 13 / Ubuntu 24.04 with Rust installed via [rustup](https://rustup.rs/):
 
-```bash
-cargo check -p quatrill-content --all-targets
-cargo test -p quatrill-content --locked
-cargo build --release -p quatrill-content --bin librarycheck --locked
-SONGS="$HOME/.local/share/etterna/Songs"
-target/release/librarycheck scan "$SONGS"
-target/release/librarycheck scan             # warm refresh, saved roots
-target/release/librarycheck list 1.0
-target/release/librarycheck errors
-```
-
-Use `librarycheck --db /tmp/quatrill-test/library.db scan "$SONGS"` for an isolated
-cache. Explicit roots replace the previous root set. Scan accepts multiple roots.
-The default cache is `$XDG_CACHE_HOME/quatrill/library.db` or
-`~/.cache/quatrill/library.db`. Source songs are never written by the scanner.
-
-```bash
-bash tools/phase2-r01-check.sh "$SONGS"
-```
-
-Results land in `benchmark-output/p2-r01/`. See `reports/P2/R01/report.md` for
-implementation decisions and acceptance limits. UI direction is recorded in
-`docs/UI_Design_v0.1.md`; the Phase 01 gameplay and CLI remain available.
-
-## 1. Setup (Debian 13 / trixie)
-
-```bash
+```sh
 bash tools/setup-debian.sh
+rustup toolchain install
+cargo build --release --locked
 ```
 
-If Rust is not installed, use the official installer at https://rustup.rs/ (or your existing rustup installation):
+The resulting binary is `target/release/quatrill`. See [docs/Building.md](docs/Building.md) for system dependencies, toolchain setup, and SDL3 linking options.
 
-```bash
-curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/quatrill-rustup.sh
-# Inspect the installer first if desired.
-sh /tmp/quatrill-rustup.sh -y --profile minimal
-. "$HOME/.cargo/env"
-rustup update stable
-rustup component add rustfmt clippy
-bash tools/check-env.sh
-```
-
-The default Cargo feature builds the SDL3 native library from source using the version selected by sdl3-rs; it does not require you to replace Debian's SDL3 installation. This is to avoid older system ABI/version mismatches. The other native packages support X11/Wayland/graphics. To try the system version instead:
-
-```bash
-pkg-config --modversion sdl3
-cargo build -p quatrill-app --release --no-default-features --features system-sdl
-```
-
-Use the bundled default first. System SDL may be too old for the crate; if so, use the default build. The first Cargo invocation needs network access to crates.io and to any source dependencies. The committed Cargo.lock locks transitive dependencies; use `--locked` for reproducible builds. Rust toolchain is stable, not yet pinned to an exact release.
-
-## 2. Build and run
-
-```bash
-cargo build --workspace --locked 2>&1 | tee build.log
-cargo test --workspace --locked 2>&1 | tee test.log
-cargo run --release -p quatrill-app -- --fps 0
-```
-
-Optional after build: `cargo fmt --all`, `cargo clippy --workspace --all-targets`. If the build fails, send the full first error block and `bash tools/check-env.sh` output; don't change several dependency versions simultaneously.
-
-In the render lab: DFJK triggers four visual lane pulses, F1 toggles UI text input vs game input, Escape quits in game mode. Click the text box in UI mode to test typing, clipboard and IME. The debug window allows changing style, scroll speed, synthetic note density, width, opacity, effects, reverse, animation, VSync and FPS cap. The checkerboard at the top right is a native SDL streaming texture; the debug panel is egui. Without audio or simfile flags, this diagnostic mode performs no judgment or audio. The temporary stage is on the right to leave space for debugging.
-
-## 3. Reference projects (optional, user-managed)
-
-See `references/README.md`. SDL3-rs, egui-sdl3, DeadSync, Etterna, RSSP, CPAL and MinaCalc are useful references. Etterna can be linked from your existing local copy. Do not add reference sources to the workspace.
-
-## 4. Acceptance and measurements
-
-```bash
-# VSync only: cap 0 avoids interference from a second limiter.
-bash tools/bench.sh auto 0 30 vsync
-# Native Wayland (run within a Wayland session)
-bash tools/bench.sh wayland 0 30 vsync
-# X11; under Wayland this may be XWayland, not a native X11 session.
-bash tools/bench.sh x11 0 30 vsync
-# Explicit software cap, no vsync
-bash tools/bench.sh auto 144 30 no-vsync
-# No continuous animation: event-driven UI wakeups
-bash tools/bench.sh auto 0 30 idle
-```
-
-If a session isn't available, leave that check pending. Test at the actual monitor refresh (144 Hz if supported). Use a real X11 session to claim native X11 validation. For a manual capture with no time limit, run `cargo run --release -p quatrill-app -- --capture benchmark-output/manual`, then exit normally.
-
-The output directory includes frames.csv, inputs.csv, summary.json, capture.txt, environment.txt, run.log and build-environment.txt. Frame interval = time between consecutive frame starts, work = CPU-side time before present, present = time spent in the present call. None of these are GPU completion timestamps or physical input-to-display latency. Input event age = SDL monotonic now minus SDL event timestamp, and is not end-to-end latency. Captures are bounded and dropped rows are counted. For controlled FPS runs leave the animation and rendering settings unchanged; use separate captures for each setting. Idle summaries are not comparable to continuous-animation FPS.
-
-See `reports/P1/R01/report.md` for the test checklist. Package actual results after running:
-
-```bash
-tar -czf P1-R01-results.tar.gz benchmark-output reports/P1/R01 build.log test.log Cargo.lock
-```
-
-## 5. Architecture
-
-- `quatrill-core` (`crates/core`): native chart, input, deterministic judgment, Wife3 and autoplay.
-- `quatrill-content` (`crates/content`): RSSP adapter, timing, MinaCalc and chartcheck.
-- `quatrill-media` (`crates/media`): CPAL audio clock, mixer and FFmpeg process decoding.
-- `quatrill-app` (`crates/app`): SDL3 event pump, egui, rendering, gameplay and capture tools.
-- `docs`: confirmed feature scope, technical stack and roadmap.
-
-The egui adapter owns one Canvas; the game draws into the public Painter canvas, then egui paints and one present happens. The only SDL FFI calls in our main module concern VSync, text input, monotonic ticks and explicit texture destruction (adapter uses unsafe_textures). The standalone render lab uses absolute demo time; real gameplay uses the CPAL-backed audio clock rather than frame increments.
-
-API references: https://docs.rs/egui-sdl3/0.4.0/egui_sdl3/ ; https://docs.rs/sdl3/0.18.4/sdl3/ ; https://wiki.libsdl.org/SDL3/SDL_SetRenderVSync ; https://wiki.libsdl.org/SDL3/SDL_GetTicksNS .
-
-## P1-R02 Audio Lab
-
-See [R02 test protocol](reports/P1/R02/report.md). Install FFmpeg and CPAL Linux build dependencies, then `cargo run --release -p quatrill-app -- --audio` or `--music /path/song.ogg`. `--buffer 128` is an optional device buffer request. R01 remains available without audio flags.
-
-## P1-R04: real gameplay and scoring
-
-See `reports/P1/R04/report.md` for implementation and initial validation. Use `cargo run --release -p quatrill-app -- --simfile /path/to/chart.sm --chart 0 --buffer 128` for gameplay. DFJK judges notes, F2 retries, F1 switches input mode, Esc quits in game mode. `--rate` fixes rate for an attempt, `--capture DIR` exports judgment/input/score logs on exit. The audio and render labs remain available without a simfile. R04 was compiled and a complete manual gameplay session was validated locally; full parity is pending.
-
-## P1-R05: chart difficulty (MinaCalc v527)
-
-See [R05 report](reports/P1/R05/report.md). Install a C++20 compiler, Git, clang and libclang (`sudo apt install build-essential git clang libclang-dev`). Cargo uses exact crates.io releases `minacalc-rs` and `minacalc-sys` 527.1.0. Run `cargo build --workspace --locked`, then `cargo test --workspace --locked`. Reference repositories are not build dependencies.
+## Usage
 
 ```sh
-cargo run --release -p quatrill-content --bin chartcheck -- msd /path/to/chart.sm 0 all
-cargo run --release -p quatrill-content --bin chartcheck -- msd /path/to/chart.sm 0 1.05
-cargo run --release -p quatrill-content --bin chartcheck -- msd-rows /path/to/chart.sm 0
-cargo run --release -p quatrill-content --bin chartcheck -- scan-msd /path/to/Songs 50
+# Open the song library (auto-discovers standard Etterna directories if unconfigured)
+quatrill
+
+# Scan one or more song directories explicitly
+quatrill --songs "$HOME/.local/share/etterna/Songs"
+
+# Play a single chart directly without opening the library
+quatrill play /path/to/chart.sm --chart 0
 ```
 
-Gameplay shows MSD at its fixed music rate, with an expandable breakdown of eight skillsets. Calculation happens before SDL/audio startup and is not performed in the game loop; errors are displayed as unavailable, not a gameplay blocker. Ratings at standard tenths are calculated once per load, with Etterna-style interpolation/extrapolation for other rates. Persistent library caching and large-scale parity testing are deferred. No hit-feedback, scoring-window or mixing changes in this round.
+Song directories can also be managed in **Settings -> Library** or via `songs_dirs` in `~/.config/quatrill/config.toml`. Quatrill treats song folders as read-only and stores its own data under standard XDG directories:
 
-## P1-R06: Engine integration
+- Config and UI state: `~/.config/quatrill/` (`config.toml`, `state.toml`, `themes/`)
+- Scores and replays: `~/.local/share/quatrill/`
+- Library index cache: `~/.cache/quatrill/`
 
-```sh
-cargo run --release -p quatrill-app -- --simfile "$SM_FILE" --chart 0 --buffer 128
-cargo run --release -p quatrill-app -- --simfile "$SM_FILE" --chart 0 --autoplay --xmod 2.0
-cargo run --release -p quatrill-app -- --simfile "$SM_FILE" --chart 0 --offset-ms 20
-cargo run --release -p quatrill-content --bin chartcheck -- auto "$SM_FILE" 0 1.0
-bash tools/phase1-check.sh "$HOME/.local/share/etterna/Songs" 500
-```
+## Default Controls
 
-F3 pauses/resumes; F2 retries. C-Mod remains default; X-Mod uses beat-based RSSP
-SCROLLS/SPEEDS. Positive `--offset-ms` advances chart time relative to audio in
-real milliseconds. Autoplay is unranked, does not play hit sounds, and exercises
-the same judge rather than forcing a score. `--exit-on-complete` is useful with
-`--capture DIR` for unattended single-chart integration checks. CPAL tries an
-explicit requested buffer first, then larger standard sizes and backend default
-on stream creation/start failure; inspect the selected and actual size in logs.
-See `reports/P1/R06/report.md` for scope and outstanding validation.
+**Gameplay:**
 
-## P2-R02 — Library UI and QDS
+- `D`, `F`, `J`, `K` — Four note lanes (rebindable in Settings or `config.toml`)
+- `F2` — Retry current chart
+- `F3` — Pause / resume (with 3-second countdown)
+- `F4` — Toggle performance overlay
+- `Esc` — Exit current chart
 
-Default `quatrill` opens the Library. `--lab` opens the original synthetic renderer;
-existing `--simfile`/capture commands still run directly. Start with:
+**Library and menus:**
 
-```sh
-cargo run --release -p quatrill-app -- --songs "$HOME/Games/etterna/Songs"
-```
+Mouse and keyboard navigation are both supported. Standard navigation uses Arrow keys, `Tab` / `Shift+Tab`, `Enter`, `Esc`, `Ctrl+F` (search), and `F1` (help). Optional Vim-style bindings (`h`/`j`/`k`/`l`, `/`, `?`) are enabled by default and can be toggled in Settings.
 
-The previous Library database is reused; `--songs` is repeatable and `--library-db`
-selects a different cache. Roots can also be configured in Settings. Use j/k to browse,
-h/l to switch chart, / to search, Enter to play, Esc to return from gameplay.
-Settings offers eight square-geometry QDS themes and user TOML themes, with live switching.
-Copy `assets/themes/example.toml` into `${XDG_CONFIG_HOME:-$HOME/.config}/quatrill/themes/`
-and reload themes. For Japanese/Chinese glyph fallback on Debian, optionally install
-`fonts-noto-cjk`. Preview and artwork use installed FFmpeg. Preferences are separate from
-original simfiles and the cache. See `reports/P2/R02/report.md` for limitations and acceptance.
+## Documentation
 
-```sh
-bash tools/phase2-r02-check.sh "$HOME/Games/etterna/Songs"
-```
+- [Building from Source](docs/Building.md) — Dependencies, Rust toolchain, and SDL3 linking
+- [Configuration](docs/Configuration.md) — `config.toml`, `state.toml`, themes, and keybindings
+- [CLI Reference](docs/CLI.md) — Commands, options, and developer subcommands
+- [Architecture](docs/Architecture.md) — Workspace crates, lifecycle, audio clock, and data flow
+- [Testing and Benchmarks](docs/Testing.md) — Validation suites, benchmarks, and diagnostics
+- [Linux Packaging](packaging/README.md) — DEB and AppImage packaging and release gates
+- [Changelog](CHANGELOG.md) — Unreleased changes and release history
+- [Engineering Reports](reports/README.md) — Historical development and validation records
 
-## P2-R03 — Gameplay Presentation & Control
+## License
 
-Normal Library play and direct `--simfile` play now use a centered NoteField and
-Standard/Minimal HUD. Library Settings exposes note shape, lane/beat colors,
-width, opacity, reverse and four SDL scancode bindings. Settings persist in
-`library-ui.toml`; C-Mod/X-Mod, rate and autoplay are chosen before launching.
-F3 pauses/resumes with a three-second cancellable countdown; F2 retries, Esc
-exits. Focus loss pauses. Held keys are cleared on pause; re-grip after resume.
-No Fail remains the sole mode, and autoplay is unranked. The full results screen,
-background media and formal hit-feedback system are later rounds.
-
-Use `--lab` with `--simfile` to retain the previous diagnostic windows and F1
-input-mode switch. `--capture DIR` records timing/score logs in either mode.
-See `reports/P2/R03/report.md` for scope and the local acceptance checklist.
+Quatrill's original source code is licensed under [GPL-3.0-only](LICENSE). Third-party components retain their own licenses and notices; see [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES) and [`licenses/`](licenses/).

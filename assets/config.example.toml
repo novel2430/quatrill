@@ -1,0 +1,56 @@
+# Quatrill user configuration. Manual changes take effect on next launch.
+# Omitted fields use defaults; GUI changes may rewrite comments/formatting.
+
+[appearance]
+theme = "fog"
+
+[profile]
+# Omit to use the old imported avatar, if present. Empty = default wordmark.
+# avatar = "avatar.png"
+
+[library]
+# Absolute paths. Omit for cached roots / automatic Etterna discovery.
+# songs_dirs = ["/home/user/.local/share/etterna/Songs"]
+preview = true
+
+[navigation]
+vim = true
+indicator = true
+
+[controls]
+keys = ["D", "F", "J", "K"]
+
+[notefield]
+style = "block-flat"
+coloring = "lane"
+reverse = false
+speed = 550.0
+xmod = false
+x_multiplier = 2.0
+width = 0.30
+opacity = 0.65
+lane_colors = ["#70BEEB", "#AD97E8", "#70BEEB", "#E797A7"]
+beat_colors = ["#E87777", "#75A7EB", "#AAD67E", "#E4C76F", "#BC9BE8"]
+
+[hud]
+style = "standard"
+animation = true
+
+[feedback]
+visual_intensity = 0.65
+dynamic = true
+hit_sound = "percussive"
+hit_volume = 0.65
+
+[audio]
+music_volume = 0.75
+
+[display]
+background_video = true
+background_brightness = 0.20
+vsync = false
+fps_limit = 120
+
+[timing]
+offset_ms = 0.0
+visual_offset_ms = 0.0

@@ -1,0 +1,28 @@
+root = true
+
+# Owned source and documentation only; leave fixtures and imported data alone.
+[*.{rs,py,sh,toml,md,yml,yaml}]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+[*.{rs,py,sh,toml}]
+indent_style = space
+indent_size = 4
+
+[*.{yml,yaml}]
+indent_style = space
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+
+# Preserve third-party source and license text as imported.
+[{vendor,licenses,references}/**]
+charset = unset
+end_of_line = unset
+insert_final_newline = unset
+trim_trailing_whitespace = unset
+indent_style = unset
+indent_size = unset

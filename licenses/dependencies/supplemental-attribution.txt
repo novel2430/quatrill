@@ -1,0 +1,86 @@
+Supplemental attribution for crates without a standalone notice file in the supplied package evidence.
+Authors below are upstream Cargo authors, not inferred copyright holders.
+Dual-licensed crates in this list are used under Apache-2.0; MIT-only crates under MIT.
+Standard texts: Apache-2.0.txt and MIT-terms.txt. Retain source notices when providing corresponding source.
+The source references are provided for final notice verification; this is not a claim that missing notices were recovered.
+
+accesskit 0.24.1 — MIT OR Apache-2.0
+  Authors (Cargo): The AccessKit contributors
+  Repository: https://github.com/AccessKit/accesskit
+  VCS commit: a55d3e1a18bb9ef0e4bccc9083fb13c3e0ad8969
+  Path in VCS: common
+
+cookie-factory 0.3.3 — MIT
+  Authors (Cargo): Geoffroy Couprie <geo.couprie@gmail.com>; Pierre Chifflier <chifflier@wzdftpd.net>
+  Repository: https://github.com/rust-bakery/cookie-factory
+  VCS commit: d36b805dbd7dd65f2df947235c5bcc573afe2c76
+  Path in VCS: 
+
+dasp_sample 0.11.0 — MIT OR Apache-2.0
+  Authors (Cargo): mitchmindtree <mitchell.nordine@gmail.com>
+  Repository: https://github.com/rustaudio/sample.git
+  VCS commit: 97c3bb9b2363c0b46ac1633858bf1054fd02a980
+  Path in VCS: .
+
+ecolor 0.34.3 — MIT OR Apache-2.0
+  Authors (Cargo): Emil Ernerfeldt <emil.ernerfeldt@gmail.com>; Andreas Reich <reichandreas@gmx.de>
+  Repository: https://github.com/emilk/egui
+  VCS commit: 65cb282a198d2dd72b6ca2346cc73eba45b7a830
+  Path in VCS: crates/ecolor
+  Upstream project MIT notice (main, not pinned revision): Copyright (c) 2018-2021 Emil Ernerfeldt.
+  Source: https://github.com/emilk/egui/blob/main/LICENSE-MIT
+
+egui 0.34.3 — MIT OR Apache-2.0
+  Authors (Cargo): Emil Ernerfeldt <emil.ernerfeldt@gmail.com>
+  Repository: https://github.com/emilk/egui
+  VCS commit: 65cb282a198d2dd72b6ca2346cc73eba45b7a830
+  Path in VCS: crates/egui
+  Upstream project MIT notice (main, not pinned revision): Copyright (c) 2018-2021 Emil Ernerfeldt.
+  Source: https://github.com/emilk/egui/blob/main/LICENSE-MIT
+
+egui-sdl3 0.4.0 — MIT OR Apache-2.0
+  Authors (Cargo): troidem <mxmgorin@gmail.com>; Abus <git@abus.sh>
+  Repository: https://github.com/abus-sh/egui-sdl3
+  VCS commit: 63cb719c7333414d4fa0ffb8ea3bb9b91ca13ed6
+  Path in VCS: 
+
+emath 0.34.3 — MIT OR Apache-2.0
+  Authors (Cargo): Emil Ernerfeldt <emil.ernerfeldt@gmail.com>
+  Repository: https://github.com/emilk/egui/tree/main/crates/emath
+  VCS commit: 65cb282a198d2dd72b6ca2346cc73eba45b7a830
+  Path in VCS: crates/emath
+  Upstream project MIT notice (main, not pinned revision): Copyright (c) 2018-2021 Emil Ernerfeldt.
+  Source: https://github.com/emilk/egui/blob/main/LICENSE-MIT
+
+epaint 0.34.3 — MIT OR Apache-2.0
+  Authors (Cargo): Emil Ernerfeldt <emil.ernerfeldt@gmail.com>
+  Repository: https://github.com/emilk/egui/tree/main/crates/epaint
+  VCS commit: 65cb282a198d2dd72b6ca2346cc73eba45b7a830
+  Path in VCS: crates/epaint
+  Upstream project MIT notice (main, not pinned revision): Copyright (c) 2018-2021 Emil Ernerfeldt.
+  Source: https://github.com/emilk/egui/blob/main/LICENSE-MIT
+
+minacalc-rs 527.1.0 — MIT
+  Authors (Cargo): Glubus <mael.chevalleraud@gmail.com>
+  Repository: https://github.com/Glubus/minacalc-rs
+  VCS commit: 99a9d6a2995e57f9e134b2175aecc337fbb80efd
+  Path in VCS: crates/minacalc-rs
+  Published README and manifest declare MIT; supplied source archive also declares MIT.
+  Etterna-origin portions: ../../licenses/Etterna-MIT.txt (repository path: licenses/Etterna-MIT.txt).
+
+minacalc-sys 527.1.0 — MIT
+  Authors (Cargo): Glubus <mael.chevalleraud@gmail.com>
+  Repository: https://github.com/Glubus/minacalc-rs
+  VCS commit: 99a9d6a2995e57f9e134b2175aecc337fbb80efd
+  Path in VCS: crates/minacalc-sys
+  Published README and manifest declare MIT; supplied source archive also declares MIT.
+  Etterna-origin portions: ../../licenses/Etterna-MIT.txt (repository path: licenses/Etterna-MIT.txt).
+
+profiling 1.0.18 — MIT OR Apache-2.0
+  Authors (Cargo): Philip Degarmo <aclysma@gmail.com>
+  Repository: https://github.com/aclysma/profiling
+  VCS commit: 8271551172eb6fa4cba47369aedd93790c623df9
+  Path in VCS: profiling
+  Upstream MIT copyright: Copyright (c) 2020 Philip Degarmo and other contributors.
+  Source: https://raw.githubusercontent.com/aclysma/profiling/8271551172eb6fa4cba47369aedd93790c623df9/LICENSE-MIT
+

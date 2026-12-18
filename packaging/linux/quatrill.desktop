@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Quatrill
+Comment=A lightweight 4-key rhythm game
+Exec=quatrill
+Icon=quatrill
+Terminal=false
+Categories=Game;

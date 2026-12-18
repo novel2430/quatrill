@@ -1,9 +1,5 @@
 use crate::math::push_u64;
 
-#[cfg(test)]
-#[path = "../../rssp/benches/support/streams_edges.rs"]
-mod pass_edges;
-
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct StreamCounts {
     pub run16_streams: u32,

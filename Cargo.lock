@@ -1253,6 +1253,7 @@ dependencies = [
 name = "quatrill-app"
 version = "0.0.1"
 dependencies = [
+ "bytemuck",
  "egui-sdl3",
  "log",
  "nucleo-matcher",

@@ -1,0 +1,194 @@
+name: Build Packages
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Package target to build and test
+        type: choice
+        default: both
+        options:
+          - both
+          - deb
+          - appimage
+      deb_maintainer:
+        description: Optional Debian maintainer identity ("Name <email>")
+        type: string
+        required: false
+        default: ''
+      deb_revision:
+        description: Positive numeric Debian package revision
+        type: string
+        required: false
+        default: '1'
+  workflow_call:
+    inputs:
+      target:
+        description: Package target to build and test (deb, appimage, or both)
+        type: string
+        required: false
+        default: both
+      deb_maintainer:
+        description: Optional Debian maintainer identity ("Name <email>")
+        type: string
+        required: false
+        default: ''
+      deb_revision:
+        description: Positive numeric Debian package revision
+        type: string
+        required: false
+        default: '1'
+
+permissions:
+  contents: read
+
+jobs:
+  build-deb:
+    name: Build & test DEB (Debian 13 amd64)
+    if: inputs.target == 'deb' || inputs.target == 'both'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Free runner disk space
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+          df -h
+
+      - name: Prepare rootless Podman
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends podman uidmap slirp4netns fuse-overlayfs
+          user=$(id -un)
+          if ! grep -q "^${user}:" /etc/subuid 2>/dev/null; then
+            sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$user"
+            podman system migrate
+          fi
+          podman --version
+          podman info --format '{{.Host.Security.Rootless}}'
+
+      - name: Build and verify DEB package
+        env:
+          INPUT_MAINTAINER: ${{ inputs.deb_maintainer }}
+          VAR_MAINTAINER: ${{ vars.QUATRILL_DEB_MAINTAINER }}
+          ACTOR_NAME: ${{ github.actor }}
+          ACTOR_ID: ${{ github.actor_id }}
+          QUATRILL_DEB_REVISION: ${{ inputs.deb_revision || '1' }}
+        run: |
+          if [ -n "$INPUT_MAINTAINER" ]; then
+            export QUATRILL_MAINTAINER="$INPUT_MAINTAINER"
+          elif [ -n "$VAR_MAINTAINER" ]; then
+            export QUATRILL_MAINTAINER="$VAR_MAINTAINER"
+          else
+            export QUATRILL_MAINTAINER="${ACTOR_NAME} <${ACTOR_ID}+${ACTOR_NAME}@users.noreply.github.com>"
+          fi
+          echo "Using Debian maintainer: $QUATRILL_MAINTAINER (revision $QUATRILL_DEB_REVISION)"
+          ./packaging/build.sh deb
+
+      - name: Generate DEB checksum and stage evidence
+        if: always()
+        run: |
+          mkdir -p dist/deb-artifact dist/deb-evidence
+          shopt -s nullglob
+          debs=(dist/*.deb)
+          if [ ${#debs[@]} -eq 1 ]; then
+            cp -- "${debs[0]}" dist/deb-artifact/
+            (cd dist/deb-artifact && sha256sum *.deb > SHA256SUMS.deb)
+            cat dist/deb-artifact/SHA256SUMS.deb
+          fi
+          for dir in dist/deb-build.*; do
+            if [ -d "$dir" ]; then
+              cp -a -- "$dir" dist/deb-evidence/
+            fi
+          done
+
+      - name: Upload DEB package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: quatrill-deb
+          path: dist/deb-artifact/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload DEB build evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quatrill-deb-evidence
+          path: dist/deb-evidence/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  build-appimage:
+    name: Build & test AppImage (Ubuntu 24.04 x86_64)
+    if: inputs.target == 'appimage' || inputs.target == 'both'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Free runner disk space
+        run: |
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /usr/local/share/boost
+          df -h
+
+      - name: Prepare rootless Podman
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends podman uidmap slirp4netns fuse-overlayfs
+          user=$(id -un)
+          if ! grep -q "^${user}:" /etc/subuid 2>/dev/null; then
+            sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 "$user"
+            podman system migrate
+          fi
+          podman --version
+          podman info --format '{{.Host.Security.Rootless}}'
+
+      - name: Build and verify AppImage package
+        run: ./packaging/build.sh appimage
+
+      - name: Generate AppImage checksum and stage evidence
+        if: always()
+        run: |
+          mkdir -p dist/appimage-artifact dist/appimage-evidence
+          shopt -s nullglob
+          images=(dist/*.AppImage)
+          if [ ${#images[@]} -eq 1 ]; then
+            cp -- "${images[0]}" dist/appimage-artifact/
+            (cd dist/appimage-artifact && sha256sum *.AppImage > SHA256SUMS.appimage)
+            cat dist/appimage-artifact/SHA256SUMS.appimage
+          fi
+          for dir in dist/appimage-build.*; do
+            if [ -d "$dir" ]; then
+              # Retain build logs, hashes, manifests, and ELF/media reports;
+              # omit large intermediate media fixtures from the evidence artifact.
+              mkdir -p "dist/appimage-evidence/$(basename "$dir")"
+              find "$dir" -maxdepth 1 -type f -exec cp -a -- {} "dist/appimage-evidence/$(basename "$dir")/" \;
+            fi
+          done
+
+      - name: Upload AppImage package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: quatrill-appimage
+          path: dist/appimage-artifact/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload AppImage build evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quatrill-appimage-evidence
+          path: dist/appimage-evidence/
+          if-no-files-found: ignore
+          retention-days: 14

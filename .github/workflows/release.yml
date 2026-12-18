@@ -1,0 +1,142 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  verify-tag:
+    name: Verify version tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Verify Git tag matches Cargo workspace version
+        id: check
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Invalid release tag format: '$tag' (expected vX.Y.Z)." >&2
+            exit 1
+          fi
+          cargo_version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          expected="v${cargo_version}"
+          if [[ "$tag" != "$expected" ]]; then
+            echo "Tag '$tag' does not match Cargo.toml workspace version '$cargo_version' (expected '$expected')." >&2
+            exit 1
+          fi
+          echo "Verified tag $tag matches Cargo.toml version $cargo_version"
+          echo "version=${cargo_version}" >> "$GITHUB_OUTPUT"
+
+  ci:
+    name: CI validation
+    needs: verify-tag
+    uses: ./.github/workflows/ci.yml
+
+  packages:
+    name: Package builds
+    needs: [verify-tag, ci]
+    uses: ./.github/workflows/packages.yml
+    with:
+      target: both
+      deb_revision: '1'
+
+  draft-release:
+    name: Create draft GitHub Release
+    needs: [verify-tag, ci, packages]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Download DEB artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: quatrill-deb
+          path: release-assets/deb
+
+      - name: Download AppImage artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: quatrill-appimage
+          path: release-assets/appimage
+
+      - name: Assemble release assets and SHA256SUMS
+        env:
+          VERSION: ${{ needs.verify-tag.outputs.version }}
+        run: |
+          mkdir -p release-assets/final
+          shopt -s nullglob
+          debs=(release-assets/deb/*.deb)
+          images=(release-assets/appimage/*.AppImage)
+          if [ ${#debs[@]} -ne 1 ] || [ ${#images[@]} -ne 1 ]; then
+            echo "Expected exactly one DEB and one AppImage." >&2
+            ls -la release-assets/deb release-assets/appimage
+            exit 1
+          fi
+          cp -- "${debs[0]}" "${images[0]}" release-assets/final/
+          (
+            cd release-assets/final
+            sha256sum *.deb *.AppImage > SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+          ls -lh release-assets/final
+          cat release-assets/final/SHA256SUMS
+
+      - name: Prepare draft release notes
+        env:
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.verify-tag.outputs.version }}
+        run: |
+          cat > release-notes.md <<EOF
+          ## Quatrill ${TAG} (Draft)
+
+          Linux x86_64 release artifacts for Quatrill \`${VERSION}\`.
+
+          ### Assets
+
+          - Debian 13 (\`amd64\`) \`.deb\` package (uses system FFmpeg)
+          - Linux \`x86_64\` \`.AppImage\` (bundles private FFmpeg)
+          - \`SHA256SUMS\` checksum file
+
+          Verify downloads before installing:
+
+          \`\`\`sh
+          sha256sum -c SHA256SUMS
+          \`\`\`
+
+          ### Pre-publish checklist (Maintainer)
+
+          - [ ] Review \`CHANGELOG.md\` entries for \`${TAG}\`
+          - [ ] Verify corresponding source, third-party notices, and licensing obligations (\`THIRD_PARTY_NOTICES\`, \`packaging/README.md\`)
+          - [ ] Confirm real-machine desktop runtime checks (X11/Wayland, audio, FUSE/extract-and-run)
+          - [ ] Inspect attached packages and \`SHA256SUMS\`, then publish manually
+          EOF
+
+      - name: Create GitHub Draft Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release create "$TAG" \
+            --draft \
+            --title "Quatrill $TAG" \
+            --notes-file release-notes.md \
+            release-assets/final/*.deb \
+            release-assets/final/*.AppImage \
+            release-assets/final/SHA256SUMS

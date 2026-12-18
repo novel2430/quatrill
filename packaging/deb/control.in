@@ -1,0 +1,12 @@
+Package: quatrill
+Version: @VERSION@
+Section: games
+Priority: optional
+Architecture: amd64
+Maintainer: @MAINTAINER@
+Installed-Size: @SIZE@
+Depends: @DEPENDS@
+Recommends: fontconfig, fonts-noto-core, fonts-noto-cjk, libdecor-0-plugin-1-gtk, libibus-1.0-5
+Description: Lightweight four-key rhythm game
+ Quatrill plays Etterna-compatible SM and SSC charts, with local scores,
+ replays, customizable note skins and keyboard-first navigation.

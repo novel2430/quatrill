@@ -1,0 +1,27 @@
+FROM docker.io/library/ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+COPY setup-debian.sh apt-mirror.sh /tmp/
+ARG QUATRILL_UBUNTU_MIRROR=
+RUN bash /tmp/apt-mirror.sh \
+    && apt-get -o APT::Update::Error-Mode=any update \
+    && packages=$(bash /tmp/setup-debian.sh --print-packages) \
+    && printf '%s\n' "$packages" | xargs apt-get install -y --no-install-recommends desktop-file-utils nasm xz-utils zlib1g-dev squashfs-tools \
+    && rm -rf /var/lib/apt/lists/* /tmp/setup-debian.sh /tmp/apt-mirror.sh
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
+ENV PATH=/opt/cargo/bin:$PATH
+COPY rust-toolchain.toml /opt/toolchain/rust-toolchain.toml
+WORKDIR /opt/toolchain
+RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o /tmp/rustup-init.sh \
+    && sh /tmp/rustup-init.sh -y --no-modify-path --default-toolchain none \
+    && rm /tmp/rustup-init.sh \
+    && rustup toolchain install \
+    && rustc -Vv && cargo -V
+COPY sources.lock prepare.sh /opt/appimage/
+RUN bash /opt/appimage/prepare.sh
+WORKDIR /src
+# Keep packer-only dependencies after the expensive FFmpeg build layer so
+# an existing builder cache remains reusable when these tools change.
+RUN apt-get -o APT::Update::Error-Mode=any update \
+    && apt-get install -y --no-install-recommends file \
+    && rm -rf /var/lib/apt/lists/* \
+    && command -v file && command -v desktop-file-validate && command -v mksquashfs

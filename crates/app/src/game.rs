@@ -1,151 +1,421 @@
-use quatrill_core::{autoplay::AutoPlayer,chart::CompiledChart,judgment::{Edge,Engine,Judgment}};
-use quatrill_media::{Audio,Command};
-use crate::feedback::{Feedback,Mode};
-use std::{io::Write,path::Path};
+use crate::feedback::{Feedback, Mode};
+use quatrill_core::{
+    autoplay::AutoPlayer,
+    chart::CompiledChart,
+    judgment::{Edge, Engine, Judgment},
+};
+use quatrill_media::{Audio, Command};
+use std::{io::Write, path::Path};
 
-pub struct Game<'a> {
-    chart:&'a CompiledChart, rate:f64, pub engine:Engine, epoch:Option<u64>,
-    auto:Option<AutoPlayer>, offset_seconds:f64,
-    pub feedback:Feedback, sound_enabled:bool, feedback_cursor:usize, roll_seen:[u64;4], pub complete:bool, pub last:Option<Judgment>, pub last_offset:Option<i64>,
-    pub clock_rejected:u64, pub end:f64, pub start:f64, pub restart_pending:bool,
+pub struct Game {
+    chart: CompiledChart,
+    rate: f64,
+    pub engine: Engine,
+    epoch: Option<u64>,
+    auto: Option<AutoPlayer>,
+    replay: Option<crate::replay::Playback>,
+    offset_seconds: f64,
+    pub timing: crate::timing::TimingContext,
+    pub feedback: Feedback,
+    sound_enabled: bool,
+    feedback_cursor: usize,
+    roll_seen: [u64; 4],
+    pub complete: bool,
+    pub last: Option<Judgment>,
+    pub last_offset: Option<i64>,
+    pub clock_rejected: u64,
+    pub end: f64,
+    pub start: f64,
+    pub restart_pending: bool,
+    seek_pending: bool,
 }
-fn us(s:f64)->i64{(s*1e6).round() as i64}
-impl<'a> Game<'a> {
-    pub fn new(chart:&'a CompiledChart,rate:f64,autoplay:bool,offset_ms:f64,mode:Mode,sound_enabled:bool)->Self {
-        let first=chart.notes().first().map(|n|n.hit_us).unwrap_or(0) as f64/1e6;
-        let last=chart.notes().iter().map(|n|n.end_us.unwrap_or(n.hit_us).max(n.hit_us)).max().unwrap_or(0) as f64/1e6;
-        // Positive offset advances chart time relative to audio, in real ms.
-        let offset_seconds=offset_ms*rate/1000.0;
-        Self{chart,rate,engine:Engine::new(chart,rate),epoch:None,auto:autoplay.then(||AutoPlayer::new(chart,rate)),offset_seconds,feedback:Feedback::new(mode),sound_enabled,feedback_cursor:0,roll_seen:[0;4],complete:false,last:None,last_offset:None,clock_rejected:0,start:(first-offset_seconds).min(0.0)-2.0*rate,end:(last-offset_seconds).max(0.0)+rate, restart_pending:false}
+fn us(s: f64) -> i64 {
+    (s * 1e6).round() as i64
+}
+impl Game {
+    #[cfg(test)]
+    pub fn new(
+        chart: &CompiledChart,
+        rate: f64,
+        autoplay: bool,
+        offset_ms: f64,
+        mode: Mode,
+        sound_enabled: bool,
+    ) -> Self {
+        Self::with_timing(
+            chart,
+            rate,
+            autoplay,
+            crate::timing::TimingContext::recorded(offset_ms, 0.0),
+            mode,
+            sound_enabled,
+        )
     }
-    pub fn autoplay(&self)->bool {self.auto.is_some()}
-    pub fn attempt_epoch(&self)->Option<u64>{self.epoch}
-    /// Debug-only synthetic attempt. Use the real engine, but never permit saving.
-    /// A constant per-lane timing shift preserves each lane's original edge order.
-    pub fn preview_results(&mut self)->Result<(),String>{
-        let auto=self.auto.as_ref().ok_or("Results preview requires an unranked game")?;
-        let shifts=[-48_000.0,-12_000.0,8_000.0,30_000.0];
-        let mut edges=auto.edges().to_vec();
-        for edge in &mut edges{edge.source_us=edge.source_us.saturating_add((shifts[edge.lane]*self.rate).round() as i64);}
-        edges.sort_by_key(|e|(e.source_us,e.lane));
-        self.engine=Engine::new(self.chart,self.rate);
-        let last=edges.last().map(|e|e.source_us).unwrap_or(0);
-        for edge in edges{self.engine.input(edge);}
-        let end=us(self.end+self.offset_seconds).max(last.saturating_add(us(self.rate)));
-        self.engine.advance(end);
-        if !self.engine.finished(){return Err("Results preview did not settle".into());}
-        self.complete=true;
+    pub fn with_timing(
+        chart: &CompiledChart,
+        rate: f64,
+        autoplay: bool,
+        timing: crate::timing::TimingContext,
+        mode: Mode,
+        sound_enabled: bool,
+    ) -> Self {
+        let first = chart.notes().first().map(|n| n.hit_us).unwrap_or(0) as f64 / 1e6;
+        let last = chart
+            .notes()
+            .iter()
+            .map(|n| n.end_us.unwrap_or(n.hit_us).max(n.hit_us))
+            .max()
+            .unwrap_or(0) as f64
+            / 1e6;
+        // Positive offset advances chart time relative to audio, in real ms.
+        let offset_seconds = timing.judgment_seconds(rate);
+        let mut engine = Engine::new(chart, rate);
+        if !autoplay {
+            engine.record_operations();
+        }
+        Self {
+            chart: chart.clone(),
+            rate,
+            engine,
+            epoch: None,
+            replay: None,
+            auto: autoplay.then(|| AutoPlayer::new(chart, rate)),
+            offset_seconds,
+            timing,
+            feedback: Feedback::new(mode),
+            sound_enabled,
+            feedback_cursor: 0,
+            roll_seen: [0; 4],
+            complete: false,
+            last: None,
+            last_offset: None,
+            clock_rejected: 0,
+            start: (first - offset_seconds).min(0.0) - 2.0 * rate,
+            end: (last - offset_seconds).max(0.0) + rate,
+            restart_pending: false,
+            seek_pending: false,
+        }
+    }
+    pub fn autoplay(&self) -> bool {
+        self.auto.is_some()
+    }
+    pub fn replaying(&self) -> bool {
+        self.replay.is_some()
+    }
+    pub fn assisted(&self) -> bool {
+        self.autoplay() || self.replaying()
+    }
+    pub fn set_replay(&mut self, replay: crate::replay::Playback) -> Result<(), String> {
+        if self.rate.to_bits() != replay.rate.to_bits()
+            || self.offset_seconds.to_bits() != (replay.offset_ms * replay.rate / 1000.0).to_bits()
+        {
+            return Err("Replay rate or offset mismatch".into());
+        }
+        self.auto = None;
+        self.replay = Some(replay);
         Ok(())
     }
-    pub fn chart_seconds(&self,s:f64)->f64 {s+self.offset_seconds}
-    fn sync(&mut self,epoch:u64)->bool {
-        if self.epoch.is_some_and(|e|epoch<e) {return false;}
-        if self.epoch!=Some(epoch) {
-            self.engine=Engine::new(self.chart,self.rate);if let Some(a)=self.auto.as_mut(){a.reset();}self.epoch=Some(epoch);self.feedback.clear();self.feedback_cursor=0;self.roll_seen=[0;4];self.complete=false;self.last=None;self.last_offset=None;self.clock_rejected=0;self.restart_pending=false;
+    pub fn replay_status(&self) -> Option<crate::scores::SaveStatus> {
+        self.replay
+            .as_ref()
+            .map(|r| crate::scores::SaveStatus::Replay {
+                id: r.id,
+                legacy: r.legacy,
+                verified: r.verified(&self.engine),
+            })
+    }
+    pub fn attempt_epoch(&self) -> Option<u64> {
+        self.epoch
+    }
+    /// Debug-only synthetic attempt. Use the real engine, but never permit saving.
+    /// A constant per-lane timing shift preserves each lane's original edge order.
+    pub fn preview_results(&mut self) -> Result<(), String> {
+        let auto = self
+            .auto
+            .as_ref()
+            .ok_or("Results preview requires an unranked game")?;
+        let shifts = [-48_000.0, -12_000.0, 8_000.0, 30_000.0];
+        let mut edges = auto.edges().to_vec();
+        for edge in &mut edges {
+            edge.source_us = edge
+                .source_us
+                .saturating_add((shifts[edge.lane] * self.rate).round() as i64);
+        }
+        edges.sort_by_key(|e| (e.source_us, e.lane));
+        self.engine = Engine::new(&self.chart, self.rate);
+        let last = edges.last().map(|e| e.source_us).unwrap_or(0);
+        for edge in edges {
+            self.engine.input(edge);
+        }
+        let end = us(self.end + self.offset_seconds).max(last.saturating_add(us(self.rate)));
+        self.engine.advance(end);
+        if !self.engine.finished() {
+            return Err("Results preview did not settle".into());
+        }
+        self.complete = true;
+        Ok(())
+    }
+    pub fn chart_seconds(&self, s: f64) -> f64 {
+        s + self.offset_seconds
+    }
+    fn sync(&mut self, epoch: u64) -> bool {
+        if self.epoch.is_some_and(|e| epoch < e) {
+            return false;
+        }
+        if self.epoch != Some(epoch) {
+            self.engine = Engine::new(&self.chart, self.rate);
+            if !self.assisted() {
+                self.engine.record_operations();
+            }
+            if let Some(a) = self.auto.as_mut() {
+                a.reset();
+            }
+            if let Some(r) = self.replay.as_mut() {
+                r.reset();
+            }
+            self.epoch = Some(epoch);
+            self.feedback.clear();
+            self.feedback_cursor = 0;
+            self.roll_seen = [0; 4];
+            self.complete = false;
+            self.last = None;
+            self.last_offset = None;
+            self.clock_rejected = 0;
+            self.restart_pending = false;
         }
         !self.restart_pending
     }
     // Consume every new judgment, including mines resolved by advance() and timeouts
     // produced during input(). The cursor prevents a second sound on the next frame.
-    fn collect_feedback(&mut self,now:u64,audible:bool,mut emit:impl FnMut(Command)){
+    fn collect_feedback(&mut self, now: u64, audible: bool, mut emit: impl FnMut(Command)) {
         for e in &self.engine.events[self.feedback_cursor..] {
-            if e.kind==Judgment::MineAvoided{continue;}
-            self.last=Some(e.kind);self.last_offset=e.offset_us;self.feedback.judgment_at=Some(now);
-            if e.kind.is_hit()||e.kind==Judgment::MineHit {
-                let n=&self.chart.notes()[e.note];let lane=n.lane as usize;
-                let gain=self.feedback.trigger(lane,n.row,now,e.kind,false);
-                if audible&&self.sound_enabled&&self.feedback.mode.audio(){emit(Command::FeedbackHit{event_ns:now,lane,gain,mine:e.kind==Judgment::MineHit});}
+            if audible {
+                self.feedback.combo.observe(e.kind, now);
+            }
+            if e.kind == Judgment::MineAvoided {
+                continue;
+            }
+            self.last = Some(e.kind);
+            self.last_offset = e.offset_us;
+            self.feedback.judgment_at = audible.then_some(now);
+            if audible && (e.kind.is_hit() || e.kind == Judgment::MineHit) {
+                let n = &self.chart.notes()[e.note];
+                let lane = n.lane as usize;
+                let gain = self.feedback.trigger(lane, n.row, now, e.kind, false);
+                if self.sound_enabled && self.feedback.mode.audio() {
+                    emit(Command::FeedbackHit {
+                        event_ns: now,
+                        lane,
+                        gain,
+                        mine: e.kind == Judgment::MineHit,
+                    });
+                }
             }
         }
-        self.feedback_cursor=self.engine.events.len();
+        self.feedback_cursor = self.engine.events.len();
+        if !audible {
+            // Paused audio can still settle engine events. Consume them without
+            // generating transient flashes, roll refreshes or density history.
+            self.clear_feedback();
+            self.roll_seen = self.engine.roll_refreshes;
+            return;
+        }
+        self.feedback.combo.reconcile(self.engine.score.combo);
         for lane in 0..4 {
-            let n=self.engine.roll_refreshes[lane];
-            if n!=self.roll_seen[lane] {
-                self.roll_seen[lane]=n;
+            let n = self.engine.roll_refreshes[lane];
+            if n != self.roll_seen[lane] {
+                self.roll_seen[lane] = n;
                 // A roll sustain is not a new scored head. Visual only; a simultaneous
                 // judged tap/mine retains its stronger feedback.
-                if self.feedback.bursts[lane].is_none_or(|b|b.at!=now) {
-                    self.feedback.trigger(lane,0,now,Judgment::W1,true);
+                if self.feedback.bursts[lane].is_none_or(|b| b.at != now) {
+                    self.feedback.trigger(lane, 0, now, Judgment::W1, true);
                 }
             }
         }
     }
-    pub fn input(&mut self,a:&Audio,ns:u64,lane:usize,down:bool){
-        if self.autoplay(){return;}
-        let Some((s,e,playing))=a.position_at(ns) else {self.clock_rejected+=1;return;};
-        if !self.sync(e)||self.complete {return;}
-        if !playing {if !down {self.engine.clear_keys(us(s+self.offset_seconds));self.collect_feedback(ns,false,|cmd|a.send(cmd));}return;}
-        self.engine.input(Edge{source_us:us(s+self.offset_seconds),lane,down});
-        self.collect_feedback(ns,true,|cmd|a.send(cmd));
+    pub fn input(&mut self, a: &Audio, ns: u64, lane: usize, down: bool) {
+        if self.assisted() {
+            return;
+        }
+        let Some((s, e, playing)) = a.position_at(ns) else {
+            self.clock_rejected += 1;
+            return;
+        };
+        if !self.sync(e) || self.complete {
+            return;
+        }
+        if !playing {
+            if !down {
+                let target = us(self.chart_seconds(s));
+                self.engine.clear_keys(target);
+                self.collect_feedback(ns, false, |cmd| a.send(cmd));
+            }
+            return;
+        }
+        let source_us = us(self.chart_seconds(s));
+        self.engine.input(Edge {
+            source_us,
+            lane,
+            down,
+        });
+        self.collect_feedback(ns, true, |cmd| a.send(cmd));
     }
-    pub fn clear(&mut self,a:&Audio,ns:u64) {
-        if !self.autoplay(){if let Some((s,e,_))=a.position_at(ns) {if self.sync(e)&&!self.complete {self.engine.clear_keys(us(s+self.offset_seconds));self.collect_feedback(ns,false,|cmd|a.send(cmd));}}}
-        self.feedback.clear();
-    }
-    pub fn update(&mut self,a:&Audio,now:u64) {
-        // Leave 30ms of dispatch slack for late SDL events; hits themselves are immediate.
-        if let Some((s,e,playing))=a.position_at(if self.autoplay(){now}else{now.saturating_sub(30_000_000)}) {
-            if !self.sync(e)||self.complete{return;}
-            let target=us(s+self.offset_seconds);
-            let before_edges=self.engine.edges.len();
-            if let Some(auto)=self.auto.as_mut(){auto.advance(&mut self.engine,target);}else{self.engine.advance(target);}
-            if self.auto.is_some(){for edge in &self.engine.edges[before_edges..]{if edge.down{self.feedback.auto_press[edge.lane]=Some(now);}}}
-            self.collect_feedback(now,playing,|cmd|a.send(cmd));
-            if self.engine.finished() && s+0.000001>=self.end {
-                self.complete=true;
-                println!("Results{}: Wife3 {:.4}% | max combo {} | counts {:?} | held {} dropped {} | mines {} | late edges {}",if self.autoplay(){" (AUTOPLAY, unranked)"}else{""},self.engine.score.final_accuracy(),self.engine.score.max_combo,self.engine.score.counts,self.engine.score.held,self.engine.score.dropped,self.engine.score.mines_hit,self.engine.late_edges);
+    pub fn clear(&mut self, a: &Audio, ns: u64) {
+        if !self.assisted() {
+            if let Some((s, e, _)) = a.position_at(ns) {
+                if self.sync(e) && !self.complete {
+                    let target = us(self.chart_seconds(s));
+                    self.engine.clear_keys(target);
+                    self.collect_feedback(ns, false, |cmd| a.send(cmd));
+                }
             }
         }
+        self.clear_feedback();
     }
-    pub fn restart_from(&mut self,epoch:u64){self.epoch=Some(epoch);self.restart();}
-    pub fn restart(&mut self){self.restart_pending=true;self.feedback.clear();}
-    pub fn write(&self,dir:&Path)->Result<(),String>{
-        let mut f=std::io::BufWriter::new(std::fs::File::create(dir.join("judgments.tsv")).map_err(|e|e.to_string())?);
-        writeln!(f,"note\trow\tlane\tjudgment\treal_us\toffset_real_us").map_err(|e|e.to_string())?;
-        for j in &self.engine.events {let n=self.chart.notes()[j.note];writeln!(f,"{}\t{}\t{}\t{:?}\t{}\t{}",j.note,n.row,n.lane,j.kind,j.at_us,j.offset_us.map(|v|v.to_string()).unwrap_or_default()).map_err(|e|e.to_string())?;}
-        f.flush().map_err(|e|e.to_string())?;
-        let mut f=std::io::BufWriter::new(std::fs::File::create(dir.join("gameplay-inputs.tsv")).map_err(|e|e.to_string())?);
-        writeln!(f,"source_us\tlane\tdown").map_err(|e|e.to_string())?;
-        for e in &self.engine.edges{writeln!(f,"{}\t{}\t{}",e.source_us,e.lane,u8::from(e.down)).map_err(|e|e.to_string())?;}
-        f.flush().map_err(|e|e.to_string())?;
-        let clears=self.engine.clears.iter().map(|t|format!("{t}\n")).collect::<String>();
-        std::fs::write(dir.join("gameplay-clears.txt"),clears).map_err(|e|e.to_string())?;
-        let s=&self.engine.score;
+    /// Presentation only; retain the engine score, journal and static HUD.
+    pub fn clear_feedback(&mut self) {
+        self.feedback.clear();
+        self.feedback.combo.reset(self.engine.score.combo);
+    }
+    pub fn update(&mut self, a: &Audio, now: u64, feedback_active: bool) {
+        // Leave 30ms of dispatch slack for late SDL events; hits themselves are immediate.
+        if let Some((s, e, playing)) = a.position_at(if self.assisted() {
+            now
+        } else {
+            now.saturating_sub(30_000_000)
+        }) {
+            self.update_position(s, e, playing && feedback_active, now, |cmd| a.send(cmd));
+        }
+    }
+    fn update_position(
+        &mut self,
+        s: f64,
+        e: u64,
+        playing: bool,
+        now: u64,
+        emit: impl FnMut(Command),
+    ) {
+        // Do not consume the stale audio epoch while a seek is queued.
+        let seeking = self.seek_pending;
+        if !self.sync(e) || self.complete {
+            return;
+        }
+        self.seek_pending = false;
+        let target = us(self.chart_seconds(s));
+        let before_edges = self.engine.edges.len();
+        if let Some(replay) = self.replay.as_mut() {
+            replay.advance(&mut self.engine, target);
+        } else if let Some(auto) = self.auto.as_mut() {
+            auto.advance(&mut self.engine, target);
+        } else {
+            self.engine.advance(target);
+        }
+        // Only tolerate final sample rounding; never fast-forward arbitrary
+        // future operations if the source audio is shorter than before.
+        if s + 0.000001 >= self.end {
+            if let Some(replay) = self.replay.as_mut() {
+                replay.advance(&mut self.engine, target.saturating_add(2));
+            }
+        }
+        if seeking {
+            // Catch-up is state reconstruction, not live performance. Do not
+            // emit historical hit sounds or flashes, including roll refreshes.
+            self.suppress_history_feedback();
+        } else {
+            if playing && self.assisted() {
+                for edge in &self.engine.edges[before_edges..] {
+                    if edge.down {
+                        self.feedback.auto_press[edge.lane] = Some(now);
+                    }
+                }
+            }
+            self.collect_feedback(now, playing, emit);
+        }
+        if (self.replaying() || self.engine.finished()) && s + 0.000001 >= self.end {
+            self.complete = true;
+            if let Some(r) = self.replay.as_ref() {
+                r.report_completion(&self.engine);
+            }
+            println!(
+                "Results{}: Wife3 {:.4}% | max combo {} | counts {:?} | held {} dropped {} | mines {} | late edges {}",
+                if self.replaying() {
+                    " (REPLAY, unranked)"
+                } else if self.autoplay() {
+                    " (AUTOPLAY, unranked)"
+                } else {
+                    ""
+                },
+                self.engine.score.final_accuracy(),
+                self.engine.score.max_combo,
+                self.engine.score.counts,
+                self.engine.score.held,
+                self.engine.score.dropped,
+                self.engine.score.mines_hit,
+                self.engine.late_edges
+            );
+        }
+    }
+    fn suppress_history_feedback(&mut self) {
+        self.clear_feedback();
+        self.feedback_cursor = self.engine.events.len();
+        self.roll_seen = self.engine.roll_refreshes;
+        self.last = None;
+        self.last_offset = None;
+    }
+    pub fn seek_from(&mut self, epoch: u64) {
+        self.restart_from(epoch);
+        self.seek_pending = true;
+    }
+    pub fn restart_from(&mut self, epoch: u64) {
+        self.epoch = Some(epoch);
+        self.restart();
+    }
+    pub fn restart(&mut self) {
+        self.seek_pending = false;
+        self.restart_pending = true;
+        self.feedback.clear();
+    }
+    pub fn write(&self, dir: &Path) -> Result<(), String> {
+        let mut f = std::io::BufWriter::new(
+            std::fs::File::create(dir.join("judgments.tsv")).map_err(|e| e.to_string())?,
+        );
+        writeln!(f, "note\trow\tlane\tjudgment\treal_us\toffset_real_us")
+            .map_err(|e| e.to_string())?;
+        for j in &self.engine.events {
+            let n = self.chart.notes()[j.note];
+            writeln!(
+                f,
+                "{}\t{}\t{}\t{:?}\t{}\t{}",
+                j.note,
+                n.row,
+                n.lane,
+                j.kind,
+                j.at_us,
+                j.offset_us.map(|v| v.to_string()).unwrap_or_default()
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        f.flush().map_err(|e| e.to_string())?;
+        let mut f = std::io::BufWriter::new(
+            std::fs::File::create(dir.join("gameplay-inputs.tsv")).map_err(|e| e.to_string())?,
+        );
+        writeln!(f, "source_us\tlane\tdown").map_err(|e| e.to_string())?;
+        for e in &self.engine.edges {
+            writeln!(f, "{}\t{}\t{}", e.source_us, e.lane, u8::from(e.down))
+                .map_err(|e| e.to_string())?;
+        }
+        f.flush().map_err(|e| e.to_string())?;
+        let clears = self
+            .engine
+            .clears
+            .iter()
+            .map(|t| format!("{t}\n"))
+            .collect::<String>();
+        std::fs::write(dir.join("gameplay-clears.txt"), clears).map_err(|e| e.to_string())?;
+        let s = &self.engine.score;
         std::fs::write(dir.join("judgment-summary.txt"),format!("complete={}\nautoplay={}\noffset_ms={}\nrate={}\ncounts={:?}\npoints={}\njudged_heads={}\ntotal_heads={}\nfinal_accuracy={}\nmax_combo={}\nheld={}\ndropped={}\nmines_hit={}\nmines_avoided={}\nmean_offset_ms={:?}\nlate_edges={}\nclock_rejected={}\n",self.complete,self.autoplay(),self.offset_seconds*1000.0/self.rate,self.rate,s.counts,s.points,s.judged_heads,s.total_heads,s.final_accuracy(),s.max_combo,s.held,s.dropped,s.mines_hit,s.mines_avoided,s.mean_offset_ms(),self.engine.late_edges,self.clock_rejected)).map_err(|e|e.to_string())
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use quatrill_core::chart::{Note,NoteKind};
-    fn note(t:i64,lane:u8,kind:NoteKind,end:Option<i64>)->Note{Note{row:0,lane,kind,hit_us:t,tail_row:end.map(|_|48),end_us:end,judgable:true,keysound_index:None}}
-    #[test] fn feedback_consumes_each_judgment_once_including_passive_mine(){
-        let chart=CompiledChart::new(vec![note(0,0,NoteKind::Tap,None),note(300_000,1,NoteKind::Mine,None)]);
-        let mut g=Game::new(&chart,1.0,false,0.0,Mode::H2,true);let mut cmds=Vec::new();
-        g.engine.input(Edge{source_us:0,lane:0,down:true});g.collect_feedback(1,true,|c|cmds.push(c));
-        g.collect_feedback(2,true,|c|cmds.push(c));assert_eq!(cmds.len(),1);
-        assert!(matches!(cmds[0],Command::FeedbackHit{mine:false,lane:0,..}));
-        g.engine.input(Edge{source_us:100_000,lane:1,down:true});g.collect_feedback(3,true,|c|cmds.push(c));assert_eq!(cmds.len(),1);
-        g.engine.advance(300_001);g.collect_feedback(4,true,|c|cmds.push(c));assert_eq!(cmds.len(),2);
-        assert!(matches!(cmds[1],Command::FeedbackHit{mine:true,lane:1,..}));
-        g.collect_feedback(5,true,|c|cmds.push(c));assert_eq!(cmds.len(),2);
-    }
-    #[test] fn preview_is_complete_unranked_and_has_varied_timing(){
-        let chart=CompiledChart::new((0..4).map(|lane|note(500_000,lane,NoteKind::Tap,None)).collect());
-        let mut g=Game::new(&chart,1.0,true,0.0,Mode::H0,false);
-        g.preview_results().unwrap();assert!(g.complete&&g.autoplay()&&g.engine.finished());
-        assert_eq!(g.engine.score.counts,[2,1,1,0,0,0]);
-        assert_eq!(g.engine.score.judged_heads,4);
-        let mut manual=Game::new(&chart,1.0,false,0.0,Mode::H0,false);
-        assert!(manual.preview_results().is_err());assert!(!manual.complete);
-    }
-    #[test] fn feedback_modes_mute_without_changing_judgment(){
-        let chart=CompiledChart::new(vec![note(0,0,NoteKind::Tap,None)]);
-        for (mode,enabled) in [(Mode::H0,true),(Mode::H1,true),(Mode::H2,false),(Mode::H2,true),(Mode::H3,true)]{
-            let mut g=Game::new(&chart,1.0,false,0.0,mode,enabled);let mut count=0;
-            g.engine.input(Edge{source_us:0,lane:0,down:true});g.collect_feedback(1,true,|_|count+=1);
-            assert_eq!(count,(mode.audio()&&enabled) as usize);assert_eq!(g.engine.score.counts,[1,0,0,0,0,0]);
-        }
-    }
-}
+mod tests;
