@@ -303,11 +303,11 @@ cargo run --release -- play /path/to/song/chart.sm
 
 ### P3-R06 — Regression & Release Candidate
 
-**状态：已验收结案（ACCEPTED）；保留明确验证边界。** 依据 [Final Acceptance Report](../reports/v1.0.0/phase03/release-candidate-validation.md)，测试基线为 `ae622f0c53fba6e4949a6e00b5aa3972b5f3f1d4`。
+**状态：已验收结案（ACCEPTED）；保留明确验证边界。** 依据 [Final Acceptance Report](../../reports/v1.0.0/phase03/release-candidate-validation.md)，测试基线为 `ae622f0c53fba6e4949a6e00b5aa3972b5f3f1d4`。
 
 - [x] 扩大真实曲包覆盖，运行 workspace golden tests：470 个 Rust 测试通过、500 个文件及 1,877 个有效 4K 谱面通过内部回归。
 - [x] 完成必要自动化 gate、Quick 性能采集及 X11 / Wayland 渲染、音讯与核心人工游玩验收；长时间稳定性采用历史证据。
-- [x] 建立 B 方案 M01–M12 [功能覆盖矩阵](Validation_Coverage.md)，记录已验证范围及尚未逐项人工确认的边界。
+- [x] 建立 B 方案 M01–M12 [功能覆盖矩阵](../Validation_Coverage.md)，记录已验证范围及尚未逐项人工确认的边界。
 - [x] 记录兼容性边界、Rustfmt advisory FAIL 与其他限制；未发现阻断进入 R07 的缺陷。
 
 **交付：** RC 测试基线、回归及最终验收报告。完整独立 Etterna 对照、物理延迟、未单独确认的 UI/异常路径及最终安装包验证不宣称通过。
@@ -458,7 +458,7 @@ project/
 4. **Verification**：执行测试、对照、benchmark 或实机游玩，保留真实结果。
 5. **Acceptance**：记录通过项、未通过项、局限与后续任务，形成独立 Git commit。
 
-报告按目标发布版本、可选 Phase 与实际工程主题组织；不再要求每个 Round 或 Patch 单独生成报告。原始 CSV、日志与 benchmark 输出留在本地隔离目录。参见 [报告编写规范](../reports/README.md)。例如：
+报告按目标发布版本、可选 Phase 与实际工程主题组织；不再要求每个 Round 或 Patch 单独生成报告。原始 CSV、日志与 benchmark 输出留在本地隔离目录。参见 [报告编写规范](../../reports/README.md)。例如：
 
 ```text
 reports/v1.0.0/phase01/audio-foundation.md

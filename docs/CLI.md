@@ -1,7 +1,6 @@
 # Quatrill command-line interface
 
-R06-R2.5-B. Commands use explicit launch intent; the old flat flags are no
-longer accepted at the root. No arguments opens the Library. Run the binary
+Commands use explicit launch intent; legacy flat flags are no longer accepted at the root. No arguments opens the Library. Run the binary
 `quatrill` (or `cargo run --release --locked -p quatrill-app --` followed by
 its arguments). Run `<command> --help` immediately after the command path for
 local help, or `--version` for the Cargo package version. Use separate option

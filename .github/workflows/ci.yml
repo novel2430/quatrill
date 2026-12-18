@@ -5,13 +5,14 @@ on:
     branches: ['**']
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   linux:
@@ -37,6 +38,18 @@ jobs:
           cargo fmt --version
           cargo clippy --version
 
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: linux-cargo-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: |
+            linux-cargo-${{ runner.arch }}-
+
       - name: Quick validation
         run: ./tools/validate.sh --quick --output benchmark-output/ci-quick
 
@@ -55,3 +68,14 @@ jobs:
                 -print -exec tail -n 80 {} \;
             fi
           done
+
+      - name: Upload failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            benchmark-output/ci-quick
+            benchmark-output/ci-clippy
+          if-no-files-found: ignore
+          retention-days: 7

@@ -106,8 +106,8 @@ system-provided with egui's bundled fallback; full CJK coverage requires suitabl
 system fonts.
 
 `linux/quatrill.desktop` is the shared desktop entry for DEB and AppImage.
-The AppImage includes a temporary packaging icon, to be replaced in the
-identity round. The DEB icon name remains reserved; no file association is added.
+The AppImage includes a temporary placeholder icon until official branding is added.
+The DEB icon name remains reserved; no file association is added.
 
 For an isolated, relocated runtime check after a locked release build:
 
@@ -166,8 +166,8 @@ non-ELF (dlopen) graphics/window/audio dependencies are declared explicitly;
 fontconfig, Noto fonts and GTK window decorations are recommended. The actual
 window system, GPU driver/ICD and audio server are provided by the user system.
 No `-dev` packages, private FFmpeg, SDL3 shared library or maintenance scripts
-are installed by Quatrill. The icon name is reserved for R07-R3; the current
-package intentionally has no Quatrill icon payload.
+are installed by Quatrill. The icon name is reserved; the current package
+intentionally has no Quatrill icon payload.
 
 A separate fresh Debian 13 container installs a synthetic older revision and
 upgrades to the new candidate through APT with `--no-install-recommends`.
@@ -284,10 +284,48 @@ check extracted ELF linkage, run CLI as nobody from a different working
 folder with spaces, create an isolated XDG score DB, and decode the synthetic
 fixtures with the extracted private decoder. These checks are not live GUI,
 FUSE, GPU, audio-device or actual system-FFmpeg override tests; perform those
-in R2-05. Results, source/tool hashes, FFmpeg configuration and codec inventory,
+on real Linux desktops before release. Results, source/tool hashes, FFmpeg configuration and codec inventory,
 original FFmpeg source tarball (`corresponding-source-inputs/`) and logs are
 retained under `dist/appimage-build.*`. Failed builds do not replace an earlier
 accepted image. Final corresponding source and attribution for Quatrill, FFmpeg,
 Type-2 runtime and all incorporated dependencies (including runtime libraries),
 security review and official icon remain release gates. Do not publish the
 development candidate as a release yet.
+
+## GitHub Actions packaging and release
+
+Packaging and release automation reuse `./packaging/build.sh` directly:
+
+- **Manual package build (`.github/workflows/packages.yml`)**: triggered via
+  `workflow_dispatch` with target selection (`deb`, `appimage`, or `both`),
+  optional `deb_maintainer`, and `deb_revision`. Builds and container-tests
+  the selected packages on `ubuntu-24.04` runners with rootless Podman and
+  uploads the packages, `SHA256SUMS`, and build evidence as workflow artifacts.
+  It never creates a GitHub Release.
+- **Semi-automated draft release (`.github/workflows/release.yml`)**: triggered
+  by pushing a version tag (`vX.Y.Z`). It verifies that the tag matches
+  `Cargo.toml` (`[workspace.package].version`), runs CI validation, calls
+  `packages.yml` as a reusable workflow for both DEB and AppImage, generates a
+  combined `SHA256SUMS`, and creates a **Draft** GitHub Release. A maintainer
+  must review artifacts and release gates before publishing manually.
+
+To set a persistent Debian maintainer identity for GitHub Actions without
+hardcoding it in the repository, configure the repository variable
+`QUATRILL_DEB_MAINTAINER` (for example `Your Name <you@example.org>`).
+
+## Release gates
+
+Before publishing an official binary release:
+
+1. **Corresponding source & notices**: verify complete GPL-3.0-only
+   corresponding source (including vendored/bundled dependencies, FFmpeg source
+   tarball for AppImage, and MPL-2.0 / MIT / font notices) for the exact
+   distributed binaries. See [`THIRD_PARTY_NOTICES`](../THIRD_PARTY_NOTICES)
+   and [`reports/v1.0.0/phase03/license-audit.md`](../reports/v1.0.0/phase03/license-audit.md).
+2. **Real-machine runtime validation**: test installed `.deb` and `.AppImage`
+   artifacts on actual Linux desktops (X11 and Wayland, GPU/audio playback,
+   FUSE mount vs `APPIMAGE_EXTRACT_AND_RUN=1`, and `QUATRILL_FFMPEG` override).
+3. **Branding & metadata**: replace placeholder AppImage icon and confirm DEB
+   desktop icon and maintainer metadata.
+4. **Clean release commit & version**: bump `Cargo.toml` version intentionally,
+   update [`CHANGELOG.md`](../CHANGELOG.md), and tag a clean commit on `main`.

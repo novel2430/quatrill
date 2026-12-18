@@ -1,7 +1,7 @@
 # Testing and measurements
 
 Run commands from the repository root. Rust/native prerequisites are listed in
-[README](../README.md). Python tooling uses only the standard library. Every run
+[Building](Building.md). Python tooling uses only the standard library. Every run
 uses a new output directory; inspect logs before sharing local path information.
 
 ## Validation
