@@ -99,6 +99,9 @@ test_install() {
     sed -i "s/^Version:.*/Version: $older/" "$tmp/old/DEBIAN/control"
     dpkg-deb --root-owner-group --build "$tmp/old" "$tmp/older.deb"
     chmod 755 "$tmp"
+    if [[ -n ${QUATRILL_DEBIAN_MIRROR:-} ]]; then
+        bash /apt-mirror.sh
+    fi
     apt-get -o APT::Update::Error-Mode=any update
     apt-get install -y --no-install-recommends "$tmp/older.deb"
     [[ $(dpkg-query -W -f='${Version}' quatrill) == "$older" ]] || fail 'Older revision install.'

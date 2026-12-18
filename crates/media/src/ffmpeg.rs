@@ -101,9 +101,15 @@ mod tests {
             explicit
         );
         fs::create_dir_all(explicit.parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink("/bin/true", &explicit).unwrap();
+        // A renamed BusyBox applet dispatches by argv[0], unlike GNU true.
+        // Use a standalone executable fixture so the symlink works on both.
+        use std::os::unix::fs::PermissionsExt;
+        let stub = dir.path().join("decoder-stub");
+        fs::write(&stub, b"#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&stub, fs::Permissions::from_mode(0o700)).unwrap();
+        std::os::unix::fs::symlink(&stub, &explicit).unwrap();
         let chosen = resolve(Some(explicit.into_os_string()), &executable).unwrap();
-        assert!(check(&mut Command::new(chosen), Duration::from_secs(1)).is_ok());
+        check(&mut Command::new(chosen), Duration::from_secs(1)).unwrap();
         for invalid in ["", "ffmpeg", "./ffmpeg"] {
             assert!(resolve(Some(invalid.into()), &executable).is_err());
         }

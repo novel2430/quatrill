@@ -5,6 +5,7 @@ usage() {
     echo 'Build and test Linux x86_64 packages using rootless Podman.'
     echo 'QUATRILL_MAINTAINER="Name <email>" overrides the configured Git identity.'
     echo 'QUATRILL_DEB_REVISION=1 sets the positive numeric Debian revision.'
+    echo 'QUATRILL_DEBIAN_MIRROR=http://mirror/debian/ sets a direct Debian APT mirror (including sibling debian-security).'
     echo 'QUATRILL_UBUNTU_MIRROR=http://mirror/ubuntu/ sets a direct Ubuntu APT mirror for AppImage.'
 }
 case "${1:-}" in
@@ -58,6 +59,9 @@ build_target() (
     if [[ $local_target == appimage ]]; then
         cp "$work/src/packaging/appimage/"{sources.lock,prepare.sh,apt-mirror.sh} "$work/context/"
         build_args+=(--build-arg "QUATRILL_UBUNTU_MIRROR=${QUATRILL_UBUNTU_MIRROR:-}")
+    else
+        cp "$work/src/packaging/deb/apt-mirror.sh" "$work/context/"
+        build_args+=(--build-arg "QUATRILL_DEBIAN_MIRROR=${QUATRILL_DEBIAN_MIRROR:-}")
     fi
     git rev-parse HEAD > "$out/source-commit.txt"
     git status --short --untracked-files=normal > "$out/source-status.txt"
@@ -83,6 +87,8 @@ build_target() (
         [[ ${#packages[@]} == 1 && -f ${packages[0]} ]] || { echo 'Expected exactly one DEB.' >&2; exit 1; }
         # No builder image, source tree, Rust, or compiler in the installation test.
         podman run --rm --userns=host --user 0:0 \
+            --env "QUATRILL_DEBIAN_MIRROR=${QUATRILL_DEBIAN_MIRROR:-}" \
+            -v "$work/src/packaging/deb/apt-mirror.sh:/apt-mirror.sh:ro" \
             -v "${packages[0]}:/input/quatrill.deb:ro" \
             -v "$work/src/packaging/deb/package.sh:/test.sh:ro" \
             -v "$work/src/crates/content/tests/fixtures/patterns-v1.sm:/input/chart.sm:ro" \
@@ -106,6 +112,9 @@ build_target() (
             if [[ $distro == ubuntu:24.04 ]]; then
                 test_args+=(--env "QUATRILL_UBUNTU_MIRROR=${QUATRILL_UBUNTU_MIRROR:-}"
                     -v "$work/src/packaging/appimage/apt-mirror.sh:/apt-mirror.sh:ro")
+            else
+                test_args+=(--env "QUATRILL_DEBIAN_MIRROR=${QUATRILL_DEBIAN_MIRROR:-}"
+                    -v "$work/src/packaging/deb/apt-mirror.sh:/apt-mirror.sh:ro")
             fi
             podman run --rm --pull=missing --userns=host --user 0:0 "${test_args[@]}" \
                 -v "${packages[0]}:/input/Quatrill.AppImage:ro" \

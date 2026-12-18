@@ -203,23 +203,28 @@ packages, FUSE device or privileged container is needed for packaging:
 ./packaging/build.sh all
 ```
 
-If the official Ubuntu APT endpoints are unreachable, optionally select a mirror:
+If the official APT endpoints are unreachable, optionally select mirrors:
 
 ```sh
-QUATRILL_UBUNTU_MIRROR=http://mirrors.tuna.tsinghua.edu.cn/ubuntu/ \
-    ./packaging/build.sh appimage
+export QUATRILL_UBUNTU_MIRROR=http://mirrors.tuna.tsinghua.edu.cn/ubuntu/
+export QUATRILL_DEBIAN_MIRROR=http://mirrors.tuna.tsinghua.edu.cn/debian/
+./packaging/build.sh appimage
+# The Debian setting also applies to the DEB builder and install test:
+./packaging/build.sh deb
 ```
 
-This replaces both official Ubuntu archive and security URIs in the Ubuntu
-builder and Ubuntu runtime test container. APT connects directly to the
-selected mirror; existing proxy variables and Podman network settings are
-unchanged for Rust, Cargo, FFmpeg and appimagetool downloads. Debian containers
-are unaffected, including the Debian AppImage test. The default (unset or
-empty) retains official sources and existing proxy behavior. APT signature
-verification and strict update checks remain enabled. Mirrors can lag security
-updates; prefer official sources for release builds when reachable. HTTP mirrors
-work before CA certificates are installed; HTTPS mirrors require trusted CA
-certificates already available in the base image.
+Each setting applies only to its distribution, including the fresh runtime
+test containers. Ubuntu uses the same mirror for archive and security.
+The Debian mirror URL must end in `/debian` (optional trailing slash); the
+security URI is derived from its sibling `/debian-security` on the same
+host. Select a mirror that serves both repositories. APT connects directly
+to the selected mirror; existing proxy variables and Podman network settings
+are unchanged for Rust, Cargo, FFmpeg and appimagetool downloads. Unset or
+empty settings retain official sources and existing proxy behavior. APT
+signature verification and strict update checks remain enabled. Mirrors can
+lag security updates; prefer official sources for release builds when
+reachable. HTTP mirrors work before CA certificates are installed; HTTPS
+mirrors require trusted CA certificates already available in the base image.
 
 The output is `dist/Quatrill-<Cargo version>-x86_64.AppImage`, executable,
 only promoted after both Ubuntu 24.04 and Debian 13 tests succeed. `all`
@@ -230,9 +235,9 @@ The Ubuntu 24.04 builder reuses the native package list and Rust toolchain,
 with independent Cargo target and cached image layers for FFmpeg.
 
 `appimage/sources.lock` records the pinned source tarball and release asset
-URLs with SHA256 digests, including FFmpeg 8.1.3, appimagetool 1.9.1 and the
+URLs with SHA256 digests, including FFmpeg 9.1, appimagetool 1.9.1 and the
 Type-2 runtime 20251108. All three downloads must match before use. The
-FFmpeg hash is cross-checked against Fossies and the Flathub VLC manifest;
+FFmpeg hash is cross-checked against the Termux and Flathub Kdenlive manifests;
 the tool/runtime hashes are from the upstream expanded release asset lists.
 Build FFmpeg from unmodified official source with its own libraries linked
 statically and a dynamically linked system libc, disable external library
@@ -244,7 +249,11 @@ assertion that all possible codecs or containers are supported.
 
 The builder generates independent media fixtures with the distro FFmpeg,
 runs the existing ignored media tests with the newly compiled private FFmpeg,
-and validates 17 audio/video/image fixtures. Only the new private executable
+and validates 20 audio/video/image fixtures, including legacy MP3-in-WAV
+with a leading ID3v2.3 tag and misleading .mp3 extension. Tagged WAV pairs
+must decode to identical PCM as their untagged originals. FFmpeg 9.1 is
+pinned to address the legacy WAV parsing regression observed with 8.1.3
+(upstream commit 6bae3bd38558363542fca509cb7677d727f2beb9). Only the new private executable
 is shipped, at `usr/libexec/quatrill/ffmpeg`. The upstream appimagetool is
 executed in extract-and-run mode with an explicit runtime file; the packer
 itself is not included in the output. The placeholder SVG is not final branding.

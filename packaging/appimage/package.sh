@@ -30,6 +30,32 @@ flac flac
 m4a aac
 opus libopus
 MEDIA
+    # Legacy Etterna assets can contain MP3 frames inside RIFF/WAVE, with
+    # an ID3v2.3 tag before RIFF and a misleading .mp3 extension. Generate
+    # clean and tagged pairs independently of the bundled decoder.
+    /usr/bin/ffmpeg -nostdin -hide_banner -v error -y \
+        -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=0.25' \
+        -ac 2 -c:a libmp3lame -f wav "$out/audio.mp3-in-wav.wav"
+    python3 - "$out" <<'PYTHON'
+from pathlib import Path
+import sys
+
+out = Path(sys.argv[1])
+# A valid ID3v2.3 TIT2 frame (Latin-1 text) with padding. The tag size
+# excludes the ten-byte header and is encoded as a synchsafe integer.
+text = b"\x00Quatrill legacy fixture"
+frame = b"TIT2" + len(text).to_bytes(4, "big") + b"\x00\x00" + text
+body = frame.ljust(4184, b"\x00")
+size = bytes((len(body) >> shift) & 0x7f for shift in (21, 14, 7, 0))
+tag = b"ID3\x03\x00\x00" + size + body
+for original, tagged in (
+    ("audio.wav", "audio.id3-pcm.wav"),
+    ("audio.mp3-in-wav.wav", "audio.id3-mp3-in-wav.mp3"),
+):
+    payload = (out / original).read_bytes()
+    assert payload[:4] == b"RIFF" and payload[8:12] == b"WAVE"
+    (out / tagged).write_bytes(tag + payload)
+PYTHON
     while read -r ext codec; do
         local extra=()
         if [[ $codec == libx265 ]]; then extra=(-x265-params pools=1:frame-threads=1:log-level=error); fi
@@ -54,14 +80,18 @@ MEDIA
 check_media() {
     local decoder=$1 input=$2 tmp=$3 file output
     local audio=("$input"/audio.*) video=("$input"/video*) images=("$input"/image.*)
-    [[ ${#audio[@]} == 6 && ${#video[@]} == 6 && ${#images[@]} == 5 ]] || fail 'Missing or unexpected media fixtures.'
+    [[ ${#audio[@]} == 9 && ${#video[@]} == 6 && ${#images[@]} == 5 ]] || fail 'Missing or unexpected media fixtures.'
     mkdir -p "$tmp"
     for file in "${audio[@]}"; do
-        output=$tmp/pcm
+        output=$tmp/$(basename "$file").pcm
         "$decoder" -nostdin -v error -y -i "$file" -map 0:a:0 -vn -sn -dn -ac 2 -ar 48000 -f f32le "$output"
         [[ -s $output && $(stat -c %s "$output") -ge 8000 ]] || fail "PCM decode: $file"
         echo "PASS: $(basename "$file") -> PCM"
     done
+    # Tags must not change the decoded samples; also catch silent truncation.
+    cmp -s "$tmp/audio.wav.pcm" "$tmp/audio.id3-pcm.wav.pcm" || fail 'ID3-prefixed PCM/WAV differs from untagged WAV.'
+    cmp -s "$tmp/audio.mp3-in-wav.wav.pcm" "$tmp/audio.id3-mp3-in-wav.mp3.pcm" || fail 'ID3-prefixed MP3-in-WAV differs from untagged WAV.'
+    echo 'PASS: ID3v2.3 legacy WAV pairs decode to identical PCM'
     for file in "${video[@]}"; do
         output=$tmp/video.pam
         "$decoder" -nostdin -v error -y -threads 2 -filter_threads 1 -i "$file" \
@@ -168,7 +198,8 @@ test_image() {
     check_platform
     [[ $ID == ubuntu && $VERSION_ID == 24.04 || $ID == debian && $VERSION_ID == 13 ]] || fail 'Unexpected test distro.'
     export DEBIAN_FRONTEND=noninteractive
-    if [[ $ID == ubuntu && -n ${QUATRILL_UBUNTU_MIRROR:-} ]]; then
+    if [[ $ID == ubuntu && -n ${QUATRILL_UBUNTU_MIRROR:-} ||
+          $ID == debian && -n ${QUATRILL_DEBIAN_MIRROR:-} ]]; then
         bash /apt-mirror.sh
     fi
     # Explicit desktop runtime baseline, not an assertion about a bare image.
