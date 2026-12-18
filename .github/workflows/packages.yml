@@ -98,8 +98,8 @@ jobs:
           debs=(dist/*.deb)
           if [ ${#debs[@]} -eq 1 ]; then
             cp -- "${debs[0]}" dist/deb-artifact/
-            (cd dist/deb-artifact && sha256sum *.deb > SHA256SUMS.deb)
-            cat dist/deb-artifact/SHA256SUMS.deb
+            (cd dist/deb-artifact && sha256sum *.deb > SHA256SUMS.txt)
+            cat dist/deb-artifact/SHA256SUMS.txt
           fi
           for dir in dist/deb-build.*; do
             if [ -d "$dir" ]; then
@@ -164,8 +164,8 @@ jobs:
           images=(dist/*.AppImage)
           if [ ${#images[@]} -eq 1 ]; then
             cp -- "${images[0]}" dist/appimage-artifact/
-            (cd dist/appimage-artifact && sha256sum *.AppImage > SHA256SUMS.appimage)
-            cat dist/appimage-artifact/SHA256SUMS.appimage
+            (cd dist/appimage-artifact && sha256sum *.AppImage > SHA256SUMS.txt)
+            cat dist/appimage-artifact/SHA256SUMS.txt
           fi
           for dir in dist/appimage-build.*; do
             if [ -d "$dir" ]; then

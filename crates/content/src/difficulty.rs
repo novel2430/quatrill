@@ -307,10 +307,11 @@ mod tests {
         assert_eq!(table.at_rate(2.2).unwrap(), [22.0; 8]);
         assert!(table.at_rate(f32::NAN).is_err());
     }
-    // Cross-compiler/libm/CPU tolerance for C++ minacalc-sys: GCC/glibc/FMA
-    // differences scale proportionally with MSD (~0.08% observed on Stamina).
+    // Cross-compiler/libm/CPU tolerance for C++ minacalc-sys: coarse Chisel
+    // refinement has a 10.24 / 2^7 = 0.08 step, so a 1-ULP boundary flip can
+    // shift a non-dominant skillset by one 0.08 quantum across platforms.
     fn minacalc_within_tolerance(got: f32, expected: f32) -> bool {
-        let tol = 0.01_f32.max(expected.abs() * 0.002);
+        let tol = 0.10_f32.max(expected.abs() * 0.005);
         (got - expected).abs() <= tol
     }
 
