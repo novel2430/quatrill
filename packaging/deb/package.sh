@@ -49,6 +49,10 @@ build() {
     "$binary" --version
     install -Dm644 packaging/linux/quatrill.desktop "$stage/usr/share/applications/quatrill.desktop"
     desktop-file-validate "$stage/usr/share/applications/quatrill.desktop"
+    for size in 48 128 256 512; do
+        install -Dm644 "packaging/linux/icons/${size}x${size}/quatrill.png" \
+            "$stage/usr/share/icons/hicolor/${size}x${size}/apps/quatrill.png"
+    done
     install -Dm644 LICENSE "$doc/copyright"
     # Keep the existing source-tree notice inventory, including vendor notices.
     # Final binary attribution and corresponding-source review remain separate.
@@ -114,7 +118,7 @@ test_install() {
     for tool in cargo rustc cc c++ cmake; do
         if command -v "$tool" >/dev/null; then fail "Unexpected build tool: $tool"; fi
     done
-    for tool in /usr/bin/quatrill /usr/share/applications/quatrill.desktop /usr/share/doc/quatrill/copyright; do
+    for tool in /usr/bin/quatrill /usr/share/applications/quatrill.desktop /usr/share/icons/hicolor/256x256/apps/quatrill.png /usr/share/doc/quatrill/copyright; do
         [[ -f $tool ]] || fail "Missing installed file: $tool"
     done
     [[ ! -e /usr/libexec/quatrill/ffmpeg ]] || fail 'DEB must use system FFmpeg.'
@@ -139,7 +143,7 @@ test_install() {
     check_data
     apt-get remove -y quatrill
     check_removed() {
-        for path in /usr/bin/quatrill /usr/share/applications/quatrill.desktop /usr/share/doc/quatrill/copyright; do
+        for path in /usr/bin/quatrill /usr/share/applications/quatrill.desktop /usr/share/icons/hicolor/256x256/apps/quatrill.png /usr/share/doc/quatrill/copyright; do
             [[ ! -e $path ]] || fail "Uninstall left file: $path"
         done
         local status

@@ -1,8 +1,10 @@
-# Quatrill
+<p align="center">
+  <img src="docs/img/logo_with_title_768.png" alt="Quatrill" width="260" />
+</p>
 
-> A lightweight, low-latency 4K rhythm game written in Rust for Linux. 
-
-<!-- Screenshots: add gameplay and library screenshots under docs/images/ when ready. -->
+<p align="center">
+  A lightweight, low-latency 4K rhythm game written in Rust for Linux.
+</p>
 
 ## Features
 

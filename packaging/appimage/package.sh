@@ -164,9 +164,12 @@ build() {
     install -Dm644 packaging/linux/quatrill.desktop "$stage/quatrill.desktop"
     install -Dm644 packaging/linux/quatrill.desktop "$stage/usr/share/applications/quatrill.desktop"
     desktop-file-validate "$stage/quatrill.desktop"
-    install -Dm644 packaging/appimage/quatrill.svg "$stage/quatrill.svg"
-    install -Dm644 packaging/appimage/quatrill.svg "$stage/usr/share/icons/hicolor/scalable/apps/quatrill.svg"
-    ln -s quatrill.svg "$stage/.DirIcon"
+    install -Dm644 packaging/linux/icons/256x256/quatrill.png "$stage/quatrill.png"
+    for size in 48 128 256 512; do
+        install -Dm644 "packaging/linux/icons/${size}x${size}/quatrill.png" \
+            "$stage/usr/share/icons/hicolor/${size}x${size}/apps/quatrill.png"
+    done
+    ln -s quatrill.png "$stage/.DirIcon"
     install -Dm644 LICENSE "$doc/copyright"
     install -m644 THIRD_PARTY_NOTICES "$doc/THIRD_PARTY_NOTICES"
     cp -R licenses "$doc/licenses"
@@ -229,7 +232,7 @@ test_image() {
     [[ -f $XDG_DATA_HOME/quatrill/scores.db ]] || fail 'XDG scores database not created.'
     "$image" --appimage-extract >/dev/null
     root=$PWD/squashfs-root
-    [[ -f $root/usr/share/doc/quatrill/licenses/ffmpeg/COPYING.LGPLv2.1 && -f $root/quatrill.desktop && -e $root/.DirIcon ]] || fail 'AppDir payload.'
+    [[ -f $root/usr/share/doc/quatrill/licenses/ffmpeg/COPYING.LGPLv2.1 && -f $root/quatrill.desktop && -f $root/quatrill.png && -e $root/.DirIcon ]] || fail 'AppDir payload.'
     check_elf "$root/usr/bin/quatrill"
     check_elf "$root/usr/libexec/quatrill/ffmpeg"
     "$root/usr/libexec/quatrill/ffmpeg" -version

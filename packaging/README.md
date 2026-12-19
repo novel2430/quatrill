@@ -105,9 +105,10 @@ still follow the documented CLI rules. Fontconfig and installed fonts remain
 system-provided with egui's bundled fallback; full CJK coverage requires suitable
 system fonts.
 
-`linux/quatrill.desktop` is the shared desktop entry for DEB and AppImage.
-The AppImage includes a temporary placeholder icon until official branding is added.
-The DEB icon name remains reserved; no file association is added.
+`linux/quatrill.desktop` is the shared desktop entry for DEB and AppImage, and
+`linux/icons/{48x48,128x128,256x256,512x512}/quatrill.png` provides the shared
+hicolor application icons (AppImage also links `.DirIcon` to the 256x256 PNG).
+No file association is added.
 
 For an isolated, relocated runtime check after a locked release build:
 
@@ -166,8 +167,8 @@ non-ELF (dlopen) graphics/window/audio dependencies are declared explicitly;
 fontconfig, Noto fonts and GTK window decorations are recommended. The actual
 window system, GPU driver/ICD and audio server are provided by the user system.
 No `-dev` packages, private FFmpeg, SDL3 shared library or maintenance scripts
-are installed by Quatrill. The icon name is reserved; the current package
-intentionally has no Quatrill icon payload.
+are installed by Quatrill. Desktop icons are installed under
+`/usr/share/icons/hicolor/{48x48,128x128,256x256,512x512}/apps/quatrill.png`.
 
 A separate fresh Debian 13 container installs a synthetic older revision and
 upgrades to the new candidate through APT with `--no-install-recommends`.
@@ -256,7 +257,7 @@ pinned to address the legacy WAV parsing regression observed with 8.1.3
 (upstream commit 6bae3bd38558363542fca509cb7677d727f2beb9). Only the new private executable
 is shipped, at `usr/libexec/quatrill/ffmpeg`. The upstream appimagetool is
 executed in extract-and-run mode with an explicit runtime file; the packer
-itself is not included in the output. The placeholder SVG is not final branding.
+itself is not included in the output.
 
 This first candidate intentionally leaves system libraries on the host rather
 than copying the builder's `ldd` closure. The baseline is a Linux desktop with
