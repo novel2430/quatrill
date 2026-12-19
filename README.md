@@ -1,8 +1,41 @@
 # Quatrill
 
-A lightweight, low-latency 4K rhythm game written in Rust for Linux. Quatrill reads StepMania/Etterna `.sm` and `.ssc` charts and works directly with existing Etterna song libraries without modifying chart files.
+> A lightweight, low-latency 4K rhythm game written in Rust for Linux. 
 
 <!-- Screenshots: add gameplay and library screenshots under docs/images/ when ready. -->
+
+## Features
+
+- **Read-only Etterna compatibility:** Loads StepMania/Etterna `.sm` and `.ssc` charts directly from existing libraries.
+- **Lightweight and low-latency:** Built in Rust for focused 4K gameplay.
+- **X11 and Wayland support:** Runs natively across both X11 and Wayland Linux environments.
+- **Vim-style navigation:** Supports mouse and standard keys, with Vim-style bindings (`h`/`j`/`k`/`l`, `/`, `?`) enabled by default for keyboard-first browsing.
+- **Personal progress tracking:** Records scores and replays locally to track improvement over time.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/img/library.png" alt="Library" width="100%" /><br/>
+      <sub>Library</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/img/play.png" alt="Gameplay" width="100%" /><br/>
+      <sub>Gameplay</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/img/overview.png" alt="Profile" width="100%" /><br/>
+      <sub>Profile</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/img/skill.png" alt="Skill" width="100%" /><br/>
+      <sub>Skill</sub>
+    </td>
+  </tr>
+</table>
 
 ## Installation
 
@@ -19,8 +52,6 @@ chmod +x Quatrill-<version>-x86_64.AppImage
 ./Quatrill-<version>-x86_64.AppImage
 ```
 
-See [packaging/README.md](packaging/README.md) for package details, runtime requirements, and local Podman builds.
-
 ### Build from source
 
 On Debian 13 / Ubuntu 24.04 with Rust installed via [rustup](https://rustup.rs/):
@@ -31,7 +62,7 @@ rustup toolchain install
 cargo build --release --locked
 ```
 
-The resulting binary is `target/release/quatrill`. See [docs/Building.md](docs/Building.md) for system dependencies, toolchain setup, and SDL3 linking options.
+The resulting binary is `target/release/quatrill`. 
 
 ## Usage
 
@@ -46,7 +77,7 @@ quatrill --songs "$HOME/.local/share/etterna/Songs"
 quatrill play /path/to/chart.sm --chart 0
 ```
 
-Song directories can also be managed in **Settings -> Library** or via `songs_dirs` in `~/.config/quatrill/config.toml`. Quatrill treats song folders as read-only and stores its own data under standard XDG directories:
+Song directories can also be managed in **Settings -> Library** or via `songs_dirs` in `~/.config/quatrill/config.toml`.
 
 - Config and UI state: `~/.config/quatrill/` (`config.toml`, `state.toml`, `themes/`)
 - Scores and replays: `~/.local/share/quatrill/`

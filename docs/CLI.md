@@ -1,125 +1,147 @@
-# Quatrill command-line interface
+# quatrill(1) — Command-Line Interface
 
-Commands use explicit launch intent; legacy flat flags are no longer accepted at the root. No arguments opens the Library. Run the binary
-`quatrill` (or `cargo run --release --locked -p quatrill-app --` followed by
-its arguments). Run `<command> --help` immediately after the command path for
-local help, or `--version` for the Cargo package version. Use separate option
-and value tokens; paths with spaces must be quoted. The parser preserves OS
-path bytes; downstream simfile/library/media support for a particular path is
-not guaranteed by the parser. Use `./` for paths beginning with option tokens.
+## NAME
 
-## Terminal colors
+`quatrill` — lightweight, low-latency 4K rhythm game and tooling for Linux
 
-The global option `--color auto|always|never` must precede the command and
-other options. The default is `auto`: color is selected independently for
-stdout and stderr when the stream is a capable terminal, `TERM` is not `dumb`,
-and `NO_COLOR` is absent or empty. Explicit `always`/`never` override the
-environment; `always` deliberately emits ANSI even when redirected. Windows
-auto mode requires an already VT-enabled console; no console state is changed.
+## SYNOPSIS
+
+```text
+quatrill [--color auto|always|never] [--songs DIR ...] [--library-db FILE] [--fps N] [--vsync|--no-vsync]
+quatrill [--color auto|always|never] <COMMAND> [ARGS...]
+quatrill --version | --help
+quatrill <COMMAND> --help
+```
+
+## DESCRIPTION
+
+Quatrill uses explicit subcommands; legacy flat flags are no longer accepted at the root. Running `quatrill` with no arguments opens the Library.
+
+You can also invoke it from the repository via `cargo run --release --locked -p quatrill-app -- [ARGS...]`.
+
+- Use separate option and value tokens (`--chart 0`, not `--chart=0`).
+- Quote paths containing spaces. Use `./` for paths that start with `-`, or place a literal path after `--` where supported.
+- The parser preserves OS path bytes verbatim; downstream simfile/library/media support is checked when loaded.
+
+## COMMANDS
+
+### Library (default)
+
+```text
+quatrill [--songs DIR ...] [--library-db FILE] [PRESENTATION OPTIONS]
+```
+
+Opens the song library UI.
+
+- `--songs DIR` — Override library root directories (repeatable).
+- `--library-db FILE` — Select an alternate Library cache database.
+
+### `play` — Direct playback
+
+```text
+quatrill play FILE [OPTIONS]
+```
+
+Plays a single `.sm` / `.ssc` chart directly without opening the Library, score store, or analytics writer. Uses built-in defaults instead of saved Library options. `FILE` must precede options (or follow `--`).
+
+- `--chart N` — Chart index (default: `0`).
+- `--rate N` — Playback rate (`0.5`–`2.0`, default: `1.0`).
+- `--music FILE` — Override audio file.
+- `--buffer N` — Audio buffer size (`32`–`8192`, default: `128`).
+- `--offset-ms N` — Global audio offset in ms (`-500` to `500`).
+- `--xmod N` — X-Mod scroll multiplier (`0.25`–`10`).
+- `--autoplay` — Enable unranked autoplay.
+- `--exit-on-complete` — Exit automatically when the chart finishes.
+
+In direct Play: `F2` retries, `F3` pauses, `Esc` quits.
+
+### `charts` — Headless chart listing
+
+```text
+quatrill charts FILE
+```
+
+Prints available charts in `FILE` using plain, pipe-delimited output (unaffected by `--color`). `FILE` must precede `--` if used.
+
+### `analytics` — Local analytics (headless)
+
+```text
+quatrill analytics summary activity   [--library-db FILE]
+quatrill analytics summary patterns
+quatrill analytics summary timing
+quatrill analytics summary progression
+quatrill analytics backfill patterns  [--library-db FILE]
+quatrill analytics backfill timing    [--library-db FILE]
+quatrill analytics backfill all       [--library-db FILE]
+```
+
+- Summaries do not trigger backfill, though they may initialize or migrate local score storage.
+- Output uses plain TOML/TSV formats (unaffected by `--color`).
+- `backfill all` runs the shared pipeline once and outputs three TSV columns: `stage`, `status`, `newly_analyzed`. A failed stage prints `error`/`NA` while successful stages remain committed (exits `1` if either fails).
+- `--library-db FILE` is rejected on subcommands where it has no effect. To isolate personal data, set absolute `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, and `XDG_CACHE_HOME` before running.
+
+### `dev` — Developer & benchmark commands
+
+```text
+quatrill dev lab [--idle] [--audio | --music FILE] [--output DIR] [--seconds S]
+quatrill dev lab --simfile FILE [--chart N] [...]
+quatrill dev capture renderer --output DIR [--seconds S] [--idle] [PRESENTATION OPTIONS]
+quatrill dev capture gameplay FILE [PLAY OPTIONS] --output DIR [--seconds S] [--capture-options FILE] [--unattended]
+quatrill dev capture audio --output DIR [--buffer N] [--seconds S]
+quatrill dev scenario WORKSPACE CYCLES IDLE_SECONDS
+quatrill dev scale COUNT NEW_DB
+```
+
+- **Capture bounds:** `--output DIR` is required. `--seconds S` must be finite in `(0, 3600]`; omitting it allows manual exit.
+- **Lab & audio:** Chart-only options require `--simfile`. Synthetic `--buffer`/`--rate` require explicit `--audio` or `--music FILE`. Renderer capture is silent. `--idle` applies only to `lab` and `capture renderer`.
+- **Gameplay capture:** Accepts `play` options. `--capture-options FILE` (requires `--autoplay`) loads an Options TOML; explicit presentation and X-mod flags override it. `--unattended` (requires both `--autoplay` and `--seconds`) skips automatic focus-loss/minimize pausing for that run only.
+- **Benchmarks:** `scenario` and `scale` are benchmark-only (normally run via `tools/benchmark.sh`). **Never point them at personal data.** `scenario` runs internal transitions with unranked autoplay in an isolated workspace; `scale` exercises synthetic catalog/score queries without SDL against a new DB path.
+
+## GLOBAL & PRESENTATION OPTIONS
+
+### Presentation options
+
+Accepted by Library, `play`, and graphical `dev` commands. These are transient overrides and are not saved to `config.toml`.
+
+- `--fps N` — Frame cap (`0` = unlimited, or `1`–`1000`).
+- `--vsync` — Enable VSync (disables additional software FPS cap if `--fps` is omitted).
+- `--no-vsync` — Disable VSync.
+
+Idle Library remains event-driven: `--fps` applies only to paced activities (gameplay and visual calibration).
+
+### Terminal colors
+
+`--color auto|always|never` must precede the command and all other options.
+
+- `auto` *(default)* — Independently enables ANSI colors on stdout/stderr when the stream is a terminal, `TERM` is not `dumb`, and `NO_COLOR` is absent or empty. (On Windows, requires an already VT-enabled console.)
+- `always` / `never` — Override environment detection. `always` emits ANSI even when redirected.
+
+Colors use the terminal's standard ANSI palette for help, version, diagnostic labels, and errors. Structured outputs (`charts`, `analytics`, capture files, debug/benchmark records) always remain plain text.
 
 ```sh
-quatrill --help
 quatrill --color never play song.sm
 NO_COLOR=1 quatrill dev lab
 quatrill --color always dev capture gameplay --help
 ```
 
-Colors use the terminal's standard ANSI palette, not a fixed RGB theme.
-Help, version, app diagnostic labels and errors are styled; no charts or
-cursor-control UI. `charts` and Analytics stdout, all capture data files,
-and debug/benchmark records remain plain even with `--color always`.
-Underlying media-library diagnostics are unchanged. This is transient process
-presentation, not a saved game setting.
+## ENVIRONMENT
 
-## Player commands
+- `NO_COLOR` — Disables ANSI colors when non-empty (unless `--color always` is passed).
+- `TERM` — Colors are disabled in `auto` mode when set to `dumb`.
+- `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_CACHE_HOME` — Override data locations (absolute paths required).
+- `QUATRILL_FEEDBACK_MODE`, `QUATRILL_DEBUG_RESULTS` — Developer diagnostic controls (unset by benchmark scripts when isolation is needed).
 
-| Command | Purpose |
+## EXIT CODES
+
+| Code | Meaning |
 | --- | --- |
-| `quatrill` | Library |
-| `quatrill --songs DIR [--songs DIR ...]` | Set Library roots (existing root persistence behavior) |
-| `quatrill --library-db FILE` | Select Library cache |
-| `quatrill play FILE [OPTIONS]` | Direct SM/SSC playback |
-| `quatrill charts FILE` | Headless chart listing (existing pipe-delimited fields) |
+| `0` | Success (including `--help` and `--version`) |
+| `1` | Operational error |
+| `2` | Invalid command or options (duplicate flags, conflicting `--vsync`/`--no-vsync`, missing args, or inapplicable flags; rejected before SDL startup) |
 
-Direct Play has no Library, personal score store or analytics writer. It uses
-built-in Options, not saved Library Options, as before. `play` and `charts`
-take the file first, before options. A literal path may follow `--`.
+## MIGRATION
 
-Play options: `--chart N` (default 0), `--rate N` (0.5..2, default 1),
-`--music FILE`, `--buffer N` (32..8192, default chart request 128),
-`--offset-ms N` (-500..500), `--xmod N` (0.25..10), `--autoplay`,
-`--exit-on-complete`. Autoplay remains unranked. F2 retries, F3 pauses,
-Esc quits direct Play (returns to the source in Library-launched gameplay).
-
-Presentation options on Library, Play and developer graphical commands:
-`--fps N` (0 unlimited or 1..1000), `--vsync` or `--no-vsync`. These are
-transient overrides, not settings writes. Explicit options override the
-selected session Options; explicit `--vsync` without FPS selects no additional
-software cap. Idle Library remains event-driven: the FPS override applies to
-paced activities (Gameplay/visual calibration), not a continuous Library loop.
-Library retains its existing VSync policy outside paced activities.
-
-## Local analytics (headless)
-
-```
-quatrill analytics summary activity [--library-db FILE]
-quatrill analytics summary patterns
-quatrill analytics summary timing
-quatrill analytics summary progression
-quatrill analytics backfill patterns [--library-db FILE]
-quatrill analytics backfill timing [--library-db FILE]
-quatrill analytics backfill all [--library-db FILE]
-```
-
-Summaries do not trigger backfill but may initialize/migrate local score
-storage. Individual commands retain prior TOML/TSV formats. Combined backfill
-calls the shared attempt pipeline once and prints three TSV columns: stage,
-status, newly_analyzed. A failed stage emits `error`/`NA`; successful stages
-remain committed. Exit status 1 if either failed. The library DB option is
-rejected where it has no effect. To isolate personal data set absolute XDG
-config/data/cache directories before running.
-
-## Developer commands
-
-```
-quatrill dev lab [--idle] [--audio | --music FILE]
-quatrill dev lab --simfile FILE --chart 0
-quatrill dev capture renderer --output DIR --seconds 20 --fps 120 --no-vsync
-quatrill dev capture gameplay FILE --autoplay --output DIR --seconds 20
-quatrill dev capture audio --output DIR --buffer 128 --seconds 20
-quatrill dev scenario WORKSPACE CYCLES IDLE_SECONDS
-quatrill dev scale COUNT NEW_DB
-```
-
-Capture requires `--output DIR`; omitting `--seconds` allows manual exit.
-Seconds must be finite and in (0,3600]. Existing output-directory behavior is
-retained; tools choose new directories. `dev lab` accepts optional output and
-seconds; chart-only options require `--simfile`. Synthetic `--buffer`/`--rate`
-require explicit audio (`--audio` or `--music FILE`); renderer capture is
-silent. Synthetic idle can be selected for Lab or renderer capture only.
-Gameplay capture accepts Play options, and `--capture-options FILE` (requires
-`--autoplay`) loads existing Options TOML, normalized as before. Explicit
-presentation and X-mod arguments override loaded Options. `--unattended` is
-accepted only by `dev capture gameplay` with both `--autoplay` and `--seconds`;
-it bypasses the automatic focus-loss/minimize pause for this capture only.
-Normal play and other captures retain their existing focus behavior. Close
-requests and explicit transport controls still work. Replay uses its
-recorded rate/offset independently of caller defaults. The existing developer
-environment variables `QUATRILL_FEEDBACK_MODE`, `QUATRILL_DEBUG_RESULTS` retain
-their behavior. Benchmark scripts unset them when isolation is required.
-
-`dev scenario` and `dev scale` are benchmark-only commands, normally invoked
-through `tools/benchmark.sh`. The coordinator prepares a dedicated workspace,
-synthetic charts and isolated XDG directories for the scenario; scale requires
-a new score database path. Never point these commands at personal data.
-Scenario exercises internal production runtime transitions with unranked
-Autoplay; scale exercises synthetic catalog and score queries without SDL.
-
-## Exit codes and migration
-
-0: success (including help/version); 1: operational error; 2: invalid command
-or options. Duplicate single-valued flags, conflicting VSync flags, missing
-arguments and inapplicable flags are rejected before SDL startup.
+No legacy parser remains; passing old top-level flags prints a migration hint. See [Testing](Testing.md) for current scripts.
 
 | Old form | New form |
 | --- | --- |
@@ -135,7 +157,3 @@ arguments and inapplicable flags are rejected before SDL startup.
 | `--pattern-summary` / `--timing-summary` | `analytics summary patterns` / `analytics summary timing` |
 | `--progression-summary` | `analytics summary progression` |
 | `--pattern-backfill` / `--timing-backfill` | `analytics backfill patterns` / `analytics backfill timing` |
-
-No legacy parser remains; old top-level flags emit a migration hint. Historic
-reports describe their original versions; active scripts are migrated. See
-[Testing](Testing.md).
