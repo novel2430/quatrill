@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-19
+
 ### Added
 
 - Four-crate Rust workspace (`quatrill-core`, `quatrill-content`, `quatrill-media`, `quatrill-app`) implementing a Linux-first 4K rhythm game with SDL3 and egui.
@@ -14,5 +16,5 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Local SQLite song library with incremental scanning, fuzzy search, favorites, per-song offsets, and split `config.toml` / `state.toml` persistence.
 - Keyboard-first UI with Standard and optional Vim navigation, built-in and custom TOML QDS themes, multiple NoteSkins, hit feedback, calibration, replay playback, and local analytics.
 - Unified developer validation and benchmark tooling (`tools/validate.sh`, `tools/benchmark.sh`).
-- Rootless Podman packaging pipelines for Debian 13 (`amd64` `.deb`) and Linux `x86_64` `.AppImage` with bundled FFmpeg.
+- Rootless Podman packaging pipelines for Debian 13 (`amd64` `.deb`) and Linux `x86_64` `.AppImage` with bundled FFmpeg and hicolor desktop icons.
 - GitHub Actions workflows for automated CI validation, manual package builds, and tag-triggered draft releases.
