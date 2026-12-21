@@ -321,8 +321,9 @@ notices, and locked source archives under `QUATRILL_WINDOWS_FFMPEG_DIR`
 (default `dist/windows-ffmpeg-cache`), keyed by `packaging/windows/sources.lock`
 and `packaging/windows/prepare-native.sh`. `package-native.sh test` extracts
 the archive into a path with spaces, audits PE imports for zero non-system DLLs,
-runs headless CLI checks (`tools/lib/check-cli.sh`), and runs the ignored
-`ffmpeg_fixture` media decoding tests against the extracted private `ffmpeg.exe`.
+runs headless CLI checks (`tools/lib/check-cli.sh`), and runs
+`packaging/verify-ffmpeg.py` against the extracted private `ffmpeg.exe`
+(verifying audio PCM + ID3v2.3 WAV, PNG artwork, and multi-frame video decode).
 
 ### Linux cross-compile fallback (Podman)
 
@@ -390,8 +391,7 @@ without any `.app` bundle or code changes:
   `otool -L` (rejecting any non-system/Homebrew dylib), `otool -l` (`minos <=
   MACOSX_DEPLOYMENT_TARGET`), and `codesign --verify --strict`. The archive is
   extracted into a path with spaces and verified with `tools/lib/check-cli.sh`
-  plus the ignored `ffmpeg_fixture` media decoding tests against the extracted
-  private `ffmpeg`.
+  plus `packaging/verify-ffmpeg.py` against the extracted private `ffmpeg`.
 - **Gatekeeper note**: binaries are ad-hoc signed and not notarized.
   Downloading via `curl` avoids browser quarantine; if downloaded via a browser,
   clear quarantine once with `xattr -dr com.apple.quarantine ./Quatrill-<ver>-macos-arm64`.

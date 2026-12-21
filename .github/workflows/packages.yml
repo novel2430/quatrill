@@ -240,8 +240,9 @@ jobs:
           path: dist/macos-ffmpeg-cache
           key: macos-ffmpeg-arm64-macos13-${{ hashFiles('packaging/macos/sources.lock', 'packaging/macos/prepare.sh') }}
 
-      - name: Cache Cargo registry and build artifacts
-        uses: actions/cache@v4
+      - name: Restore Cargo cache
+        id: macos-cargo-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry/index
@@ -253,6 +254,7 @@ jobs:
             macos-pkg-cargo-${{ runner.arch }}-
 
       - name: Build or reuse private macOS FFmpeg
+        if: steps.macos-ffmpeg-cache.outputs.cache-hit != 'true'
         env:
           MACOSX_DEPLOYMENT_TARGET: '13.0'
         run: bash packaging/macos/prepare.sh
@@ -264,12 +266,26 @@ jobs:
           path: dist/macos-ffmpeg-cache
           key: ${{ steps.macos-ffmpeg-cache.outputs.cache-primary-key }}
 
-      - name: Build and verify macOS tarball
+      - name: Build macOS tarball
         env:
           MACOSX_DEPLOYMENT_TARGET: '13.0'
-        run: |
-          bash packaging/macos/package.sh build
-          bash packaging/macos/package.sh test
+        run: bash packaging/macos/package.sh build
+
+      - name: Save Cargo cache
+        if: steps.macos-cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.macos-cargo-cache.outputs.cache-primary-key }}
+
+      - name: Verify macOS tarball
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+        run: bash packaging/macos/package.sh test
 
       - name: Stage macOS artifact and evidence
         if: always()
@@ -317,11 +333,20 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Restore Windows FFmpeg cache
+        id: windows-ffmpeg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: dist/windows-ffmpeg-cache
+          key: windows-ffmpeg-x86_64-mingw64-${{ hashFiles('packaging/windows/sources.lock', 'packaging/windows/prepare-native.sh') }}
+
       - name: Setup MSYS2 MINGW64 toolchain
+        if: steps.windows-ffmpeg-cache.outputs.cache-hit != 'true'
         uses: msys2/setup-msys2@v2
         with:
           msystem: MINGW64
           update: false
+          suppress-deprecation-warnings: msystem-mingw64
           install: >-
             mingw-w64-x86_64-gcc
             mingw-w64-x86_64-nasm
@@ -331,31 +356,8 @@ jobs:
             xz
             curl
 
-      - name: Prepare Rust
-        run: |
-          rustup toolchain install
-          rustup show
-
-      - name: Restore Windows FFmpeg cache
-        id: windows-ffmpeg-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: dist/windows-ffmpeg-cache
-          key: windows-ffmpeg-x86_64-mingw64-${{ hashFiles('packaging/windows/sources.lock', 'packaging/windows/prepare-native.sh') }}
-
-      - name: Cache Cargo registry and build artifacts
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: windows-pkg-cargo-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: |
-            windows-pkg-cargo-${{ runner.arch }}-
-
       - name: Build or reuse private Windows FFmpeg
+        if: steps.windows-ffmpeg-cache.outputs.cache-hit != 'true'
         shell: msys2 {0}
         run: bash packaging/windows/prepare-native.sh
 
@@ -366,10 +368,40 @@ jobs:
           path: dist/windows-ffmpeg-cache
           key: ${{ steps.windows-ffmpeg-cache.outputs.cache-primary-key }}
 
-      - name: Build and verify Windows portable zip
+      - name: Prepare Rust
         run: |
-          bash packaging/windows/package-native.sh build
-          bash packaging/windows/package-native.sh test
+          rustup toolchain install
+          rustup show
+
+      - name: Restore Cargo cache
+        id: windows-cargo-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: windows-pkg-cargo-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: |
+            windows-pkg-cargo-${{ runner.arch }}-
+
+      - name: Build Windows portable zip
+        run: bash packaging/windows/package-native.sh build
+
+      - name: Save Cargo cache
+        if: steps.windows-cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.windows-cargo-cache.outputs.cache-primary-key }}
+
+      - name: Verify Windows portable zip
+        run: bash packaging/windows/package-native.sh test
 
       - name: Stage Windows artifact and evidence
         if: always()

@@ -196,11 +196,11 @@ test_archive() {
     mkdir -p "$test_tmp/cli-out"
     bash tools/lib/check-cli.sh "$root/bin/quatrill" "$test_tmp/cli-out"
 
-    # Real media decoding validation using the extracted private FFmpeg binary.
-    QUATRILL_FFMPEG="$root/libexec/quatrill/ffmpeg" \
-        cargo test --release --locked -p quatrill-media ffmpeg_fixture -- --ignored --color never
-    QUATRILL_FFMPEG="$root/libexec/quatrill/ffmpeg" \
-        cargo test --release --locked -p quatrill-app --bin quatrill configured_image_decodes_without_modifying_source -- --ignored --color never
+    # Real media decoding validation using the extracted private FFmpeg binary
+    # (does not depend on libavdevice/lavfi).
+    python3 "$repo_root/packaging/verify-ffmpeg.py" \
+        "$root/libexec/quatrill/ffmpeg" \
+        "$repo_root/packaging/linux/icons/256x256/quatrill.png"
 
     echo 'PASS: macOS tarball extraction, payload integrity, Mach-O audit, CLI and private FFmpeg media tests'
 }

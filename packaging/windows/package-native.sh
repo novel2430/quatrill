@@ -241,14 +241,11 @@ PY
     mkdir -p "$test_tmp/cli-out"
     bash tools/lib/check-cli.sh "$root/quatrill.exe" "$test_tmp/cli-out"
 
-    # Real media decoding validation using the extracted private ffmpeg.exe.
-    ensure_static_crt_toolchain
-    local native_ffmpeg
-    native_ffmpeg=$(native_path "$root/ffmpeg.exe")
-    QUATRILL_FFMPEG="$native_ffmpeg" \
-        cargo test --release --locked -p quatrill-media ffmpeg_fixture -- --ignored --color never
-    QUATRILL_FFMPEG="$native_ffmpeg" \
-        cargo test --release --locked -p quatrill-app --bin quatrill configured_image_decodes_without_modifying_source -- --ignored --color never
+    # Real media decoding validation using the extracted private ffmpeg.exe
+    # (does not depend on libavdevice/lavfi).
+    "$py" "$(native_path "$repo_root/packaging/verify-ffmpeg.py")" \
+        "$(native_path "$root/ffmpeg.exe")" \
+        "$(native_path "$repo_root/packaging/linux/icons/256x256/quatrill.png")"
 
     echo 'PASS: Windows zip extraction, payload integrity, PE audit, CLI and private FFmpeg media tests'
 }
