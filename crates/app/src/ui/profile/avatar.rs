@@ -183,8 +183,23 @@ mod tests {
     }
     #[test]
     fn path_selection_distinguishes_omission_empty_relative_and_absolute() {
-        let config = || Ok(PathBuf::from("/config/quatrill"));
-        let legacy = || Ok(PathBuf::from("/data/quatrill/profile-avatar.pam"));
+        let abs_config = if cfg!(windows) {
+            r"C:\config\quatrill"
+        } else {
+            "/config/quatrill"
+        };
+        let abs_legacy = if cfg!(windows) {
+            r"C:\data\quatrill\profile-avatar.pam"
+        } else {
+            "/data/quatrill/profile-avatar.pam"
+        };
+        let abs_pic = if cfg!(windows) {
+            r"C:\pictures\face.JPG"
+        } else {
+            "/pictures/face.JPG"
+        };
+        let config = || Ok(PathBuf::from(abs_config));
+        let legacy = || Ok(PathBuf::from(abs_legacy));
         assert_eq!(
             source(None, config, legacy).unwrap(),
             Some(Source::Legacy(legacy().unwrap()))
@@ -203,18 +218,18 @@ mod tests {
                 "no legacy lookup"
             ))
             .unwrap(),
-            Some(Source::Configured(PathBuf::from(
-                "/config/quatrill/face.png"
-            )))
+            Some(Source::Configured(
+                PathBuf::from(abs_config).join("face.png")
+            ))
         );
         assert_eq!(
             source(
-                Some(Path::new("/pictures/face.JPG")),
+                Some(Path::new(abs_pic)),
                 || panic!("no config lookup"),
                 || panic!("no legacy lookup")
             )
             .unwrap(),
-            Some(Source::Configured(PathBuf::from("/pictures/face.JPG")))
+            Some(Source::Configured(PathBuf::from(abs_pic)))
         );
     }
     #[test]

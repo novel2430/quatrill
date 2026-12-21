@@ -40,9 +40,10 @@ fn fresh_defaults_and_canonical_hex() {
 fn complete_mapping_roundtrips_every_option_and_state_field() {
     let temp = TempDir::new("config-roundtrip");
     let (mut store, mut p) = open_ok(temp.path());
+    let songs = temp.path().join("Songs with spaces");
     p.theme = "user:custom".into();
     p.avatar = Some("Pictures/face.png".into());
-    p.songs_dirs = Some(vec!["/tmp/Songs with spaces".into()]);
+    p.songs_dirs = Some(vec![songs.clone()]);
     p.preview = false;
     p.navigation = Navigation {
         vim: false,
@@ -75,7 +76,7 @@ fn complete_mapping_roundtrips_every_option_and_state_field() {
         beat_colors: [[4, 5, 6]; 5],
     };
     p.pack = "Pack".into();
-    p.root = Some("/tmp/Songs with spaces".into());
+    p.root = Some(songs);
     p.scope = "favorites".into();
     p.favorites.insert("chart-id".into());
     p.recent = vec!["chart-id".into()];
@@ -95,9 +96,12 @@ fn complete_mapping_roundtrips_every_option_and_state_field() {
 #[test]
 fn migration_preserves_legacy_and_both_halves() {
     let temp = TempDir::new("config-migrate");
-    let legacy = "# Old user data\ntheme = 'matcha'\npreview = false\npack = 'Pack'\nroot = '/songs'\nscope = 'favorites'\nfavorites = ['a']\nrecent = ['b']\nselected = 'a'\nsongs_dirs = ['/songs']\npack_panel_width = 250.0\ndetail_panel_width = 410.0\n[gameplay]\nstyle = 'circle'\nlane_colors = [[1,2,3],[4,5,6],[7,8,9],[10,11,12]]\n[navigation]\nvim = false\n[song_offsets]\na = -22.5\n";
-    fs::write(temp.path().join(LEGACY), legacy).unwrap();
-    let old: Preferences = toml::from_str(legacy).unwrap();
+    let songs = if cfg!(windows) { r"C:\songs" } else { "/songs" };
+    let legacy = format!(
+        "# Old user data\ntheme = 'matcha'\npreview = false\npack = 'Pack'\nroot = '{songs}'\nscope = 'favorites'\nfavorites = ['a']\nrecent = ['b']\nselected = 'a'\nsongs_dirs = ['{songs}']\npack_panel_width = 250.0\ndetail_panel_width = 410.0\n[gameplay]\nstyle = 'circle'\nlane_colors = [[1,2,3],[4,5,6],[7,8,9],[10,11,12]]\n[navigation]\nvim = false\n[song_offsets]\na = -22.5\n"
+    );
+    fs::write(temp.path().join(LEGACY), &legacy).unwrap();
+    let old: Preferences = toml::from_str(&legacy).unwrap();
     let (mut store, mut p) = open_ok(temp.path());
     assert_eq!(p.gameplay, old.gameplay);
     assert_eq!(config_text(&p).unwrap(), config_text(&old).unwrap());

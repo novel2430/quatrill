@@ -141,13 +141,24 @@ mod tests {
     use super::*;
     #[test]
     fn directory_draft_rejects_relative_and_duplicate_paths() {
-        let mut roots = vec![PathBuf::from("/music/first")];
-        for s in ["relative/Songs", " /music/first ", ""] {
+        let first = if cfg!(windows) {
+            r"C:\music\first"
+        } else {
+            "/music/first"
+        };
+        let second = if cfg!(windows) {
+            r"C:\music\second"
+        } else {
+            "/music/second"
+        };
+        let mut roots = vec![PathBuf::from(first)];
+        let dup = format!(" {first} ");
+        for s in ["relative/Songs", dup.as_str(), ""] {
             let mut input = s.to_owned();
             assert!(!add_directory(&mut roots, &mut input));
             assert_eq!(input, s);
         }
-        let mut input = " /music/second ".to_owned();
+        let mut input = format!(" {second} ");
         assert!(add_directory(&mut roots, &mut input));
         assert!(input.is_empty());
         assert_eq!(roots.len(), 2);
