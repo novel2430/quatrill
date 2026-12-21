@@ -1,0 +1,44 @@
+FROM docker.io/library/ubuntu:24.04
+ENV DEBIAN_FRONTEND=noninteractive
+COPY apt-mirror.sh /tmp/
+ARG QUATRILL_UBUNTU_MIRROR=
+RUN bash /tmp/apt-mirror.sh \
+    && apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=3 update \
+    && apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+        ca-certificates curl file gcc libc6-dev make cmake ninja-build \
+        clang lld llvm python3 xz-utils zip unzip nasm \
+        gcc-mingw-w64-x86-64-win32 \
+    && rm -rf /var/lib/apt/lists/* /tmp/apt-mirror.sh
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo XWIN_CACHE_DIR=/opt/windows/xwin-cache
+ENV PATH=/opt/cargo/bin:$PATH
+COPY rust-toolchain.toml /opt/toolchain/rust-toolchain.toml
+WORKDIR /opt/toolchain
+RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o /tmp/rustup-init.sh \
+    && sh /tmp/rustup-init.sh -y --no-modify-path --default-toolchain none \
+    && rm /tmp/rustup-init.sh \
+    && rustup toolchain install \
+    && rustup target add x86_64-pc-windows-msvc \
+    && cargo install --locked cargo-xwin --version 0.25.0 \
+    && rustc -Vv && cargo -V && cargo xwin --version
+# Pre-populate the xwin CRT/SDK cache in an image layer so package builds stay reusable.
+RUN tmp=$(mktemp -d) \
+    && cp /opt/toolchain/rust-toolchain.toml "$tmp/" \
+    && cd "$tmp" \
+    && cargo init --name xwin-probe --bin --vcs none \
+    && cargo xwin build --target x86_64-pc-windows-msvc \
+    && rm -rf "$tmp"
+COPY sources.lock prepare.sh /opt/windows/
+RUN bash /opt/windows/prepare.sh
+# Latest MSVC STL headers in xwin require Clang 19+ for C++20 builds (minacalc-sys),
+# and minacalc-sys applies its upstream patch via git.
+RUN apt-get -o APT::Update::Error-Mode=any -o Acquire::Retries=3 update \
+    && apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+        git clang-19 lld-19 llvm-19 \
+    && rm -rf /var/lib/apt/lists/* \
+    && ln -sf /usr/bin/clang-19 /usr/local/bin/clang-cl \
+    && ln -sf /usr/bin/lld-link-19 /usr/local/bin/lld-link \
+    && ln -sf /usr/bin/llvm-lib-19 /usr/local/bin/llvm-lib \
+    && ln -sf /usr/bin/llvm-dlltool-19 /usr/local/bin/llvm-dlltool \
+    && ln -sf /usr/bin/llvm-readobj-19 /usr/local/bin/llvm-readobj \
+    && clang-cl --version && lld-link --version && git --version
+WORKDIR /src

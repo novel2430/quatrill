@@ -293,6 +293,45 @@ Type-2 runtime and all incorporated dependencies (including runtime libraries),
 security review and official icon remain release gates. Do not publish the
 development candidate as a release yet.
 
+## Windows portable zip (x86_64)
+
+Cross-compile a self-contained Windows x86_64 portable archive from a Linux
+x86_64 host using the same rootless Podman workflow:
+
+```sh
+./packaging/build.sh windows
+```
+
+Optional environment overrides:
+
+```sh
+export QUATRILL_UBUNTU_MIRROR=http://mirrors.tuna.tsinghua.edu.cn/ubuntu/
+export QUATRILL_PODMAN_NETWORK=host   # if using a local host proxy (e.g. 127.0.0.1:7890)
+./packaging/build.sh windows
+```
+
+The output is `dist/Quatrill-<Cargo version>-x86_64-windows.zip`, promoted only
+after the archive extraction and PE import audit gates pass:
+
+- **`quatrill.exe`**: cross-compiled for `x86_64-pc-windows-msvc` via
+  `cargo-xwin` (`clang-cl` 19 + `lld-link` 19) with static CRT (`+crt-static`
+  in `.cargo/config.toml`) and bundled static SDL3, SQLite, and MinaCalc. No
+  VC++ Redistributable (`MSVCP140.dll` / `VCRUNTIME140.dll`) is required.
+- **`ffmpeg.exe`**: separate executable cross-compiled in the same container
+  from pinned upstream `ffmpeg-9.1.tar.xz` and `zlib-1.3.1.tar.xz`
+  (`packaging/windows/sources.lock`) via `x86_64-w64-mingw32-gcc` + `nasm`,
+  with the same LGPLv2.1 policy as AppImage (`--disable-gpl --disable-nonfree
+  --disable-version3 --disable-network --disable-devices`). Shipped next to
+  `quatrill.exe` for automatic discovery and spawned with `CREATE_NO_WINDOW`.
+- **PE audit gate**: both executables are checked with `file` and
+  `llvm-readobj --coff-imports` to reject any non-system DLL imports (VC++,
+  MinGW, zlib, SDL3, or FFmpeg shared libraries).
+- **Build evidence**: retained under `dist/windows-build.*` (environment,
+  CMake cache, PE import reports, `sources.lock`, FFmpeg configure arguments,
+  `corresponding-source-inputs/`, `SHA256SUMS`, and logs). Live Windows GUI,
+  WASAPI audio latency, SDL3 rendering, and runtime `ffmpeg.exe` decoding must
+  still be verified on real Windows hardware before any public release.
+
 ## GitHub Actions packaging and release
 
 Packaging and release automation reuse `./packaging/build.sh` directly:

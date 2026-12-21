@@ -1,0 +1,5 @@
+# SHA256 filename immutable-version URL
+# FFmpeg hash cross-checked against Termux and Flathub Kdenlive manifests.
+1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433 ffmpeg-9.1.tar.xz https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz
+# Official zlib release archive from madler/zlib GitHub releases.
+38ef96b8dfe510d42707d9c781877914792541133e1870841463bfa73f883e32 zlib-1.3.1.tar.xz https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.xz

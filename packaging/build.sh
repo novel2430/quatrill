@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
 set -euo pipefail
 usage() {
-    echo 'Usage: ./packaging/build.sh deb | appimage | all'
-    echo 'Build and test Linux x86_64 packages using rootless Podman.'
+    echo 'Usage: ./packaging/build.sh deb | appimage | windows | all'
+    echo 'Build and test packages using rootless Podman on Linux x86_64.'
     echo 'QUATRILL_MAINTAINER="Name <email>" overrides the configured Git identity.'
     echo 'QUATRILL_DEB_REVISION=1 sets the positive numeric Debian revision.'
     echo 'QUATRILL_DEBIAN_MIRROR=http://mirror/debian/ sets a direct Debian APT mirror (including sibling debian-security).'
-    echo 'QUATRILL_UBUNTU_MIRROR=http://mirror/ubuntu/ sets a direct Ubuntu APT mirror for AppImage.'
+    echo 'QUATRILL_UBUNTU_MIRROR=http://mirror/ubuntu/ sets a direct Ubuntu APT mirror for AppImage and Windows builders.'
+    echo 'QUATRILL_PODMAN_NETWORK=host optionally overrides Podman network mode (e.g. for local host proxies).'
 }
 case "${1:-}" in
     -h|--help) usage; exit 0 ;;
-    deb|appimage|all) [[ $# == 1 ]] || { usage >&2; exit 2; } ;;
+    deb|appimage|windows|all) [[ $# == 1 ]] || { usage >&2; exit 2; } ;;
     *) usage >&2; exit 2 ;;
 esac
 target=$1
@@ -48,16 +49,24 @@ build_target() (
     # Include working-tree edits and new nonignored packaging files, but never the
     # host target directory, Git metadata, Songs, home directory or local databases.
     git ls-files -z --cached --others --exclude-standard -- \
-        Cargo.toml Cargo.lock rust-toolchain.toml LICENSE THIRD_PARTY_NOTICES \
+        .cargo Cargo.toml Cargo.lock rust-toolchain.toml LICENSE THIRD_PARTY_NOTICES \
         crates vendor licenses assets tests packaging tools/setup-debian.sh |
         while IFS= read -r -d '' path; do
             if [[ -f $path || -L $path ]]; then printf '%s\0' "$path"; fi
         done | tar --null --verbatim-files-from -T - -cf - | tar -xf - -C "$work/src"
     cp "$work/src/tools/setup-debian.sh" "$work/src/rust-toolchain.toml" "$work/context/"
     cp "$work/src/packaging/$local_target/Containerfile" "$work/context/"
-    build_args=()
+    net_args=()
+    if [[ -n ${QUATRILL_PODMAN_NETWORK:-} ]]; then
+        net_args+=(--network "$QUATRILL_PODMAN_NETWORK")
+    fi
+    build_args=("${net_args[@]}")
     if [[ $local_target == appimage ]]; then
         cp "$work/src/packaging/appimage/"{sources.lock,prepare.sh,apt-mirror.sh} "$work/context/"
+        build_args+=(--build-arg "QUATRILL_UBUNTU_MIRROR=${QUATRILL_UBUNTU_MIRROR:-}")
+    elif [[ $local_target == windows ]]; then
+        cp "$work/src/packaging/windows/"{sources.lock,prepare.sh} "$work/context/"
+        cp "$work/src/packaging/appimage/apt-mirror.sh" "$work/context/"
         build_args+=(--build-arg "QUATRILL_UBUNTU_MIRROR=${QUATRILL_UBUNTU_MIRROR:-}")
     else
         cp "$work/src/packaging/deb/apt-mirror.sh" "$work/context/"
@@ -70,23 +79,26 @@ build_target() (
     if [[ $local_target == deb ]]; then
         base=docker.io/library/debian:13
         image=localhost/quatrill-deb-builder:13
-    else
+    elif [[ $local_target == appimage ]]; then
         base=docker.io/library/ubuntu:24.04
         image=localhost/quatrill-appimage-builder:24.04
+    else
+        base=docker.io/library/ubuntu:24.04
+        image=localhost/quatrill-windows-builder:24.04
     fi
     podman build --force-rm --pull=missing --tag "$image" "${build_args[@]}" "$work/context" 2>&1 | tee "$out/image-build.log"
     podman image inspect "$base" "$image" > "$out/images.json"
     if [[ $local_target == deb ]]; then
         # A fresh target lives inside the disposable container. No host toolchain or
         # target directory is visible. Default rootless root maps to the invoking user.
-        podman run --rm --userns=host --user 0:0 \
+        podman run --rm --userns=host --user 0:0 "${net_args[@]}" \
             -v "$work/src:/src:ro" -v "$out:/out:rw" \
             "$image" bash /src/packaging/deb/package.sh build "$maintainer" "$revision" \
             2>&1 | tee "$out/package-build.log"
         packages=("$out"/*.deb)
         [[ ${#packages[@]} == 1 && -f ${packages[0]} ]] || { echo 'Expected exactly one DEB.' >&2; exit 1; }
         # No builder image, source tree, Rust, or compiler in the installation test.
-        podman run --rm --userns=host --user 0:0 \
+        podman run --rm --userns=host --user 0:0 "${net_args[@]}" \
             --env "QUATRILL_DEBIAN_MIRROR=${QUATRILL_DEBIAN_MIRROR:-}" \
             -v "$work/src/packaging/deb/apt-mirror.sh:/apt-mirror.sh:ro" \
             -v "${packages[0]}:/input/quatrill.deb:ro" \
@@ -98,8 +110,8 @@ build_target() (
         file=${packages[0]##*/}
         mv -f -- "${packages[0]}" "$root/dist/$file"
         printf 'PASS: %s\n' "$root/dist/$file"
-    else
-        podman run --rm --userns=host --user 0:0 \
+    elif [[ $local_target == appimage ]]; then
+        podman run --rm --userns=host --user 0:0 "${net_args[@]}" \
             -v "$work/src:/src:ro" -v "$out:/out:rw" \
             "$image" bash /src/packaging/appimage/package.sh build \
             2>&1 | tee "$out/package-build.log"
@@ -116,7 +128,7 @@ build_target() (
                 test_args+=(--env "QUATRILL_DEBIAN_MIRROR=${QUATRILL_DEBIAN_MIRROR:-}"
                     -v "$work/src/packaging/deb/apt-mirror.sh:/apt-mirror.sh:ro")
             fi
-            podman run --rm --pull=missing --userns=host --user 0:0 "${test_args[@]}" \
+            podman run --rm --pull=missing --userns=host --user 0:0 "${net_args[@]}" "${test_args[@]}" \
                 -v "${packages[0]}:/input/Quatrill.AppImage:ro" \
                 -v "$work/src/packaging/appimage/package.sh:/test.sh:ro" \
                 -v "$work/src/crates/content/tests/fixtures/patterns-v1.sm:/input/chart.sm:ro" \
@@ -127,9 +139,24 @@ build_target() (
         file=${packages[0]##*/}
         mv -f -- "${packages[0]}" "$root/dist/$file"
         printf 'PASS: %s\n' "$root/dist/$file"
+    else
+        podman run --rm --userns=host --user 0:0 "${net_args[@]}" \
+            -v "$work/src:/src:ro" -v "$out:/out:rw" \
+            "$image" bash /src/packaging/windows/package.sh build \
+            2>&1 | tee "$out/package-build.log"
+        packages=("$out"/*.zip)
+        [[ ${#packages[@]} == 1 && -f ${packages[0]} ]] || { echo 'Expected exactly one Windows zip.' >&2; exit 1; }
+        podman run --rm --userns=host --user 0:0 \
+            -v "${packages[0]}:/input/Quatrill-windows.zip:ro" \
+            -v "$out/zip-files.sha256:/input/zip-files.sha256:ro" \
+            -v "$work/src/packaging/windows/package.sh:/test.sh:ro" \
+            "$image" bash /test.sh test 2>&1 | tee "$out/archive-test.log"
+        file=${packages[0]##*/}
+        mv -f -- "${packages[0]}" "$root/dist/$file"
+        printf 'PASS: %s\n' "$root/dist/$file"
     fi
 )
 case "$target" in
-    deb|appimage) build_target "$target" ;;
-    all) build_target deb; build_target appimage ;;
+    deb|appimage|windows) build_target "$target" ;;
+    all) build_target deb; build_target appimage; build_target windows ;;
 esac
