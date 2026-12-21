@@ -436,7 +436,7 @@ fn cached_audio_with(
 pub(super) fn parse_artwork(bytes: Vec<u8>) -> Result<Artwork, String> {
     frame::decode(bytes, Limits::ARTWORK)
 }
-pub(super) fn image_cancellable(p: &Path, stop: &AtomicBool) -> Result<Artwork, String> {
+pub(crate) fn image_cancellable(p: &Path, stop: &AtomicBool) -> Result<Artwork, String> {
     check_cancel(stop)?;
     let p = p.canonicalize().map_err(|e| e.to_string())?;
     let mut cmd = quatrill_media::ffmpeg::command()?;

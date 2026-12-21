@@ -5,22 +5,21 @@ export LC_ALL=C
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-cleanup_dirs=()
+# compile creates no staging tree. Keep the array bound on Bash 3.2 with nounset.
+cleanup_dirs=('')
 cleanup() {
     local d
-    if (( ${#cleanup_dirs[@]} > 0 )); then
-        for d in "${cleanup_dirs[@]}"; do
-            [[ -n $d ]] && rm -rf -- "$d"
-        done
-    fi
+    for d in "${cleanup_dirs[@]}"; do
+        if [[ -n $d ]]; then rm -rf -- "$d"; fi
+    done
 }
 trap cleanup EXIT
 
-script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd -- "$script_dir/../.." && pwd)
 ffmpeg_cache=${QUATRILL_WINDOWS_FFMPEG_DIR:-"$repo_root/dist/windows-ffmpeg-cache"}
 out_dir=${QUATRILL_OUT_DIR:-"$repo_root/dist/windows-build"}
-py=$(command -v python3 || command -v python || true)
+py=$(command -v python || command -v python3 || true)
 [[ -n $py ]] || fail 'Missing python3/python.'
 
 native_path() {
@@ -46,7 +45,7 @@ find_pe_tool() {
         llvm-readobj \
         "/c/Program Files/LLVM/bin/llvm-readobj.exe" \
         objdump \
-        "/c/msys64/mingw64/bin/objdump.exe"; do
+        "/c/msys64/ucrt64/bin/objdump.exe"; do
         if command -v "$candidate" >/dev/null 2>&1; then
             printf '%s\n' "$candidate"
             return 0
@@ -76,8 +75,11 @@ check_pe() {
     printf '%s\n' "$imports" | tee "${out_prefix}-imports.txt"
     [[ -n $imports ]] || fail "No PE import table entries found: $binary"
 
-    # Gate: zero VC++ runtime DLLs, zero MinGW runtime DLLs, zero bundled library DLLs.
-    if grep -Ei '^(msvcp|vcruntime|concrt|vccorlib|ucrtbase|api-ms-win-crt-|libwinpthread|libgcc_|libstdc\+\+|zlib|SDL3|avcodec|avformat|avutil|avfilter|avdevice|swscale|swresample)' <<< "$imports"; then
+    # Only the UCRT64 decoder may import the OS-provided Universal CRT.
+    if [[ ${binary##*/} != ffmpeg.exe ]] && grep -Ei '^(ucrtbase|api-ms-win-crt-)' <<< "$imports"; then
+        fail "Expected static MSVC runtime in $binary"
+    fi
+    if grep -Ei '^(msvcp|vcruntime|concrt|vccorlib|libwinpthread|libgcc_|libstdc\+\+|zlib|SDL3|avcodec|avformat|avutil|avfilter|avdevice|swscale|swresample)' <<< "$imports"; then
         fail "Unexpected non-system DLL import in $binary"
     fi
 }
@@ -121,12 +123,12 @@ build() {
     cd "$repo_root"
     mkdir -p "$out_dir"
 
-    [[ -f "$ffmpeg_cache/ffmpeg/bin/ffmpeg.exe" ]] || fail "Missing cached Windows FFmpeg at $ffmpeg_cache (run packaging/windows/prepare-native.sh in MSYS2 MINGW64 first)."
+    [[ -f "$ffmpeg_cache/ffmpeg/bin/ffmpeg.exe" ]] || fail "Missing cached Windows FFmpeg at $ffmpeg_cache (run packaging/windows/prepare-native.sh in MSYS2 UCRT64 first)."
 
     ensure_static_crt_toolchain
 
     local version build_tmp root stage binary decoder zip_name
-    version=$("$py" -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+    version=$("$py" -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"], end="")')
     [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "Unsupported Cargo version: $version"
 
     {
@@ -137,7 +139,10 @@ build() {
         cmake --version
     } > "$out_dir/build-environment.txt"
 
-    cargo build --release --locked -p quatrill-app --bin quatrill
+    if [[ ${1:-} != archive ]]; then
+        cargo build --release --locked -p quatrill-app --bin quatrill
+    fi
+    if [[ ${1:-} == compile ]]; then return 0; fi
 
     build_tmp=$(mktemp -d)
     cleanup_dirs+=("$build_tmp")
@@ -241,17 +246,16 @@ PY
     mkdir -p "$test_tmp/cli-out"
     bash tools/lib/check-cli.sh "$root/quatrill.exe" "$test_tmp/cli-out"
 
-    # Real media decoding validation using the extracted private ffmpeg.exe
-    # (does not depend on libavdevice/lavfi).
-    "$py" "$(native_path "$repo_root/packaging/verify-ffmpeg.py")" \
-        "$(native_path "$root/ffmpeg.exe")" \
-        "$(native_path "$repo_root/packaging/linux/icons/256x256/quatrill.png")"
-
+    unset QUATRILL_FFMPEG
+    "$py" "$(native_path "$repo_root/packaging/verify-ffmpeg.py")" --bundled "$(native_path "$root/ffmpeg.exe")"
+    "$root/quatrill.exe" dev media-check "$(native_path "$repo_root/tests/fixtures/media")" --expect-ffmpeg "$(native_path "$root/ffmpeg.exe")"
     echo 'PASS: Windows zip extraction, payload integrity, PE audit, CLI and private FFmpeg media tests'
 }
 
+# Allow the preflight test to exercise cleanup without starting a build.
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
 case "${1:-}" in
-    build) [[ $# == 1 ]] || fail 'build takes no arguments'; build ;;
+    build|compile|archive) [[ $# == 1 ]] || fail 'expected one subcommand'; build "$1" ;;
     test) [[ $# == 1 ]] || fail 'test takes no arguments'; test_archive ;;
-    *) fail 'Expected build or test.' ;;
+    *) fail 'Expected build, compile, archive or test.' ;;
 esac

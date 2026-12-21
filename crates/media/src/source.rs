@@ -197,24 +197,8 @@ mod tests {
     #[test]
     #[ignore = "requires installed FFmpeg"]
     fn ffmpeg_fixture() {
-        let fixture = crate::test_temp_dir::TempDir::new("ffmpeg-audio");
-        let p = fixture.path().join("source.wav");
-        let status = crate::ffmpeg::command()
-            .unwrap()
-            .args([
-                "-nostdin",
-                "-v",
-                "error",
-                "-y",
-                "-f",
-                "lavfi",
-                "-i",
-                "sine=frequency=440:sample_rate=44100:duration=0.25",
-            ])
-            .arg(&p)
-            .status()
-            .unwrap();
-        assert!(status.success());
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/media/audio.wav");
         let decoded = Source::decode(&p);
         let preview = Source::decode_preview(&p, 0.05, 0.10).unwrap();
         assert!((preview.duration().unwrap() - 0.10).abs() < 0.002);

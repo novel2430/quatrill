@@ -18,7 +18,7 @@ mkdir -p "$cache_dir/inputs" "$cache_dir/ffmpeg"
 cache_key=$(
     {
         printf 'macos-arm64-deploy=%s\n' "$deploy_target"
-        cat "$script_dir/sources.lock" "$script_dir/prepare.sh"
+        cat "$repo_root/packaging/ffmpeg.flags" "$script_dir/sources.lock" "$script_dir/prepare.sh"
     } | shasum -a 256 | awk '{print $1}'
 )
 
@@ -73,13 +73,10 @@ mkdir -p "$cache_dir/ffmpeg/bin"
 cd "$tmp"
 options=(
     --prefix="$cache_dir/ffmpeg"
-    --enable-static --disable-shared
-    --disable-autodetect --enable-zlib --disable-network --disable-devices
-    --disable-doc --disable-ffplay --disable-ffprobe --disable-debug
-    --disable-gpl --disable-nonfree --disable-version3
     "--extra-cflags=-mmacosx-version-min=$deploy_target"
     "--extra-ldflags=-mmacosx-version-min=$deploy_target"
 )
+while IFS= read -r flag; do options+=("$flag"); done < "$repo_root/packaging/ffmpeg.flags"
 printf '%s\n' "${options[@]}" > "$cache_dir/ffmpeg/configure-args.txt"
 ./configure "${options[@]}"
 

@@ -51,12 +51,13 @@ build_target() (
     # host target directory, Git metadata, Songs, home directory or local databases.
     git ls-files -z --cached --others --exclude-standard -- \
         .cargo Cargo.toml Cargo.lock rust-toolchain.toml LICENSE THIRD_PARTY_NOTICES \
-        crates vendor licenses assets tests packaging tools/setup-debian.sh |
+        crates vendor licenses assets tests packaging tools/setup-debian.sh tools/lib/check-cli.sh |
         while IFS= read -r -d '' path; do
             if [[ -f $path || -L $path ]]; then printf '%s\0' "$path"; fi
         done | tar --null --verbatim-files-from -T - -cf - | tar -xf - -C "$work/src"
     cp "$work/src/tools/setup-debian.sh" "$work/src/rust-toolchain.toml" "$work/context/"
     cp "$work/src/packaging/$local_target/Containerfile" "$work/context/"
+    cp "$work/src/packaging/ffmpeg.flags" "$work/context/"
     net_args=()
     if [[ -n ${QUATRILL_PODMAN_NETWORK:-} ]]; then
         net_args+=(--network "$QUATRILL_PODMAN_NETWORK")
@@ -91,7 +92,16 @@ build_target() (
         base=docker.io/library/ubuntu:24.04
         image=localhost/quatrill-windows-builder:24.04
     fi
-    podman build --force-rm --pull=missing --tag "$image" "${build_args[@]}" "$work/context" 2>&1 | tee "$out/image-build.log"
+    if [[ $local_target == appimage && -n ${QUATRILL_APPIMAGE_BUILDER_ID:-} ]]; then
+        image=$QUATRILL_APPIMAGE_BUILDER_ID
+    else
+        podman build --force-rm --pull=missing --iidfile "$work/image-id" --tag "$image" "${build_args[@]}" "$work/context" 2>&1 | tee "$out/image-build.log"
+    fi
+    if [[ $local_target == appimage && ${QUATRILL_PREPARE_ONLY:-} == 1 ]]; then
+        test -s "$work/image-id"
+        cp "$work/image-id" "$root/dist/appimage-builder-id"
+        return
+    fi
     podman image inspect "$base" "$image" > "$out/images.json"
     if [[ $local_target == deb ]]; then
         # A fresh target lives inside the disposable container. No host toolchain or
@@ -107,6 +117,7 @@ build_target() (
             --env "QUATRILL_DEBIAN_MIRROR=${QUATRILL_DEBIAN_MIRROR:-}" \
             -v "$work/src/packaging/deb/apt-mirror.sh:/apt-mirror.sh:ro" \
             -v "${packages[0]}:/input/quatrill.deb:ro" \
+            -v "$work/src/tests/fixtures/media:/input/media:ro" \
             -v "$work/src/packaging/deb/package.sh:/test.sh:ro" \
             -v "$work/src/crates/content/tests/fixtures/patterns-v1.sm:/input/chart.sm:ro" \
             "$base" bash /test.sh test 2>&1 | tee "$out/install-test.log"
@@ -137,7 +148,7 @@ build_target() (
                 -v "${packages[0]}:/input/Quatrill.AppImage:ro" \
                 -v "$work/src/packaging/appimage/package.sh:/test.sh:ro" \
                 -v "$work/src/crates/content/tests/fixtures/patterns-v1.sm:/input/chart.sm:ro" \
-                -v "$out/media-fixtures:/input/media:ro" \
+                -v "$work/src/tests/fixtures/media:/input/media:ro" \
                 "docker.io/library/$distro" bash /test.sh test \
                 2>&1 | tee "$out/install-test-$tag.log"
         done

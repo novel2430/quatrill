@@ -248,7 +248,7 @@ filters are not individually trimmed. No network protocols are needed by
 Quatrill's local media playback. This is a candidate build policy, not an
 assertion that all possible codecs or containers are supported.
 
-The builder generates independent media fixtures with the distro FFmpeg,
+The builder reads the versioned synthetic inputs from `tests/fixtures/media`,
 runs the existing ignored media tests with the newly compiled private FFmpeg,
 and validates 20 audio/video/image fixtures, including legacy MP3-in-WAV
 with a leading ID3v2.3 tag and misleading .mp3 extension. Tagged WAV pairs
@@ -299,10 +299,10 @@ development candidate as a release yet.
 
 On a native Windows `x86_64` host (such as the GitHub Actions `windows-latest`
 runner), build a self-contained portable zip with native MSVC (`quatrill.exe`)
-and MSYS2 `MINGW64` static FFmpeg (`ffmpeg.exe`):
+and MSYS2 `UCRT64` static FFmpeg (`ffmpeg.exe`):
 
-1. In an MSYS2 `MINGW64` shell (with `mingw-w64-x86_64-gcc`,
-   `mingw-w64-x86_64-nasm`, `make`, `diffutils`, `tar`, `xz`, `curl`):
+1. In an MSYS2 `UCRT64` shell (with `mingw-w64-ucrt-x86_64-gcc`,
+   `mingw-w64-ucrt-x86_64-nasm`, `make`, `diffutils`, `tar`, `xz`, `curl`):
 
 ```sh
 bash packaging/windows/prepare-native.sh
@@ -318,12 +318,15 @@ bash packaging/windows/package-native.sh test
 The output is `dist/windows-build/Quatrill-<Cargo version>-x86_64-windows.zip`.
 `prepare-native.sh` caches the compiled static `ffmpeg.exe`, static `zlib`
 notices, and locked source archives under `QUATRILL_WINDOWS_FFMPEG_DIR`
-(default `dist/windows-ffmpeg-cache`), keyed by `packaging/windows/sources.lock`
-and `packaging/windows/prepare-native.sh`. `package-native.sh test` extracts
+(default `dist/windows-ffmpeg-cache`), keyed by `packaging/windows/sources.lock`,
+`packaging/ffmpeg.flags`, and `packaging/windows/prepare-native.sh`. `package-native.sh test` extracts
 the archive into a path with spaces, audits PE imports for zero non-system DLLs,
 runs headless CLI checks (`tools/lib/check-cli.sh`), and runs
 `packaging/verify-ffmpeg.py` against the extracted private `ffmpeg.exe`
-(verifying audio PCM + ID3v2.3 WAV, PNG artwork, and multi-frame video decode).
+and `quatrill.exe dev media-check` on the full 20-file corpus. Only the native
+FFmpeg build may import the Universal CRT from Windows. The MSVC application
+retains its static CRT check. The Linux cross-build below uses its own MinGW
+toolchain and remains a separate PE-only fallback.
 
 ### Linux cross-compile fallback (Podman)
 
@@ -386,7 +389,7 @@ without any `.app` bundle or code changes:
   Clang and system `zlib`, with the same LGPLv2.1 policy (`--disable-gpl
   --disable-nonfree --disable-version3 --disable-network --disable-devices`).
   Cached under `QUATRILL_MACOS_FFMPEG_DIR` (default `dist/macos-ffmpeg-cache`),
-  keyed by `MACOSX_DEPLOYMENT_TARGET`, `sources.lock`, and `prepare.sh`.
+  keyed by `MACOSX_DEPLOYMENT_TARGET`, `sources.lock`, `ffmpeg.flags`, and `prepare.sh`.
 - **Mach-O audit & runtime test gates**: both binaries are checked with `file`,
   `otool -L` (rejecting any non-system/Homebrew dylib), `otool -l` (`minos <=
   MACOSX_DEPLOYMENT_TARGET`), and `codesign --verify --strict`. The archive is
@@ -395,6 +398,35 @@ without any `.app` bundle or code changes:
 - **Gatekeeper note**: binaries are ad-hoc signed and not notarized.
   Downloading via `curl` avoids browser quarantine; if downloaded via a browser,
   clear quarantine once with `xattr -dr com.apple.quarantine ./Quatrill-<ver>-macos-arm64`.
+
+## Decoder and archive validation
+
+Run `python3 packaging/preflight.py` from the repository root before building.
+All private builds read `packaging/ffmpeg.flags` and disable devices. Synthetic
+fixtures are committed, so neither a capture device nor the lavfi input is
+needed. The system check accepts distribution FFmpeg versions and licenses.
+The private check also requires the pinned version, shared flags and LGPL text.
+
+```sh
+python3 packaging/verify-ffmpeg.py --system
+python3 packaging/verify-ffmpeg.py --bundled /absolute/path/to/ffmpeg
+/path/to/bin/quatrill dev media-check tests/fixtures/media --expect-ffmpeg /path/to/libexec/quatrill/ffmpeg
+```
+
+The last command runs the application without SDL or CPAL initialization.
+It checks decoder selection, fixture hashes, full audio, a bounded preview,
+artwork and multi-frame playback. Unset `QUATRILL_FFMPEG` for relocation
+tests. The assertion never selects a decoder. DEB uses the installed system
+decoder. AppImage checks the extracted AppRun in both clean containers.
+
+Native macOS and Windows jobs run `compile`, save Cargo outputs, then run
+`archive` and `test`. For local use, `build` still compiles and archives in
+one call. Only use `archive` immediately after a successful compile of the same
+checkout. AppImage reuses the exact Podman image ID prepared earlier in its job.
+Actions checks restored FFmpeg inventories and locked inputs before reuse.
+Cache keys include a build-specific suffix so a damaged entry can be replaced
+by a newer valid one under the same restore prefix. Evidence artifacts include
+the source inputs from the private builds. These are separate from user packages.
 
 ## GitHub Actions packaging and release
 
@@ -409,7 +441,7 @@ FFmpeg build caching across runs:
     `QUATRILL_FFMPEG_CACHE_DIR` + `actions/cache@v4`.
   - `macos` runs natively on `macos-15` (Apple Silicon) with FFmpeg and Cargo
     caches.
-  - `windows` runs natively on `windows-latest` (MSYS2 `MINGW64` for FFmpeg +
+  - `windows` runs natively on `windows-latest` (MSYS2 `UCRT64` for FFmpeg +
     MSVC for `quatrill.exe`) with FFmpeg and Cargo caches.
   It uploads packages, `SHA256SUMS`, and build evidence as workflow artifacts
   and never creates a GitHub Release.
@@ -417,7 +449,7 @@ FFmpeg build caching across runs:
   by pushing a version tag (`vX.Y.Z`). It verifies that the tag matches
   `Cargo.toml` (`[workspace.package].version`), runs CI validation, calls
   `packages.yml` with `target: all` (DEB, AppImage, macOS arm64 tarball,
-  Windows x86_64 portable zip), generates a combined `SHA256SUMS`, and creates
+  Windows x86_64 portable zip), checks the four package versions and their individual checksums, generates a combined `SHA256SUMS`, and creates
   a **Draft** GitHub Release. A maintainer must review artifacts and release
   gates before publishing manually.
 

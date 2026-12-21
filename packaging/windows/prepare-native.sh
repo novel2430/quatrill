@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build or reuse static LGPLv2.1 ffmpeg.exe inside MSYS2 MINGW64 on Windows x86_64.
+# Build or reuse static LGPLv2.1 ffmpeg.exe inside MSYS2 UCRT64 on Windows x86_64.
 set -euo pipefail
 export LC_ALL=C
 
@@ -7,8 +7,8 @@ script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(cd -- "$script_dir/../.." && pwd)
 cache_dir=${QUATRILL_WINDOWS_FFMPEG_DIR:-"$repo_root/dist/windows-ffmpeg-cache"}
 
-[[ ${MSYSTEM:-} == MINGW64 ]] || {
-    echo "FAIL: Expected MSYS2 MINGW64 environment (got MSYSTEM=${MSYSTEM:-unset})." >&2
+[[ ${MSYSTEM:-} == UCRT64 ]] || {
+    echo "FAIL: Expected MSYS2 UCRT64 environment (got MSYSTEM=${MSYSTEM:-unset})." >&2
     exit 1
 }
 
@@ -16,8 +16,8 @@ mkdir -p "$cache_dir/inputs" "$cache_dir/ffmpeg" "$cache_dir/zlib"
 
 cache_key=$(
     {
-        printf 'windows-x86_64-mingw64\n'
-        cat "$script_dir/sources.lock" "$script_dir/prepare-native.sh"
+        printf 'windows-x86_64-ucrt64\n'
+        cat "$repo_root/packaging/ffmpeg.flags" "$script_dir/sources.lock" "$script_dir/prepare-native.sh"
     } | sha256sum | awk '{print $1}'
 )
 
@@ -65,7 +65,7 @@ trap 'rm -rf -- "$tmp"' EXIT
 rm -rf "$cache_dir/ffmpeg" "$cache_dir/zlib" "$cache_dir/windows-ffmpeg-key.txt"
 mkdir -p "$cache_dir/ffmpeg/bin" "$cache_dir/zlib" "$tmp/prefix/lib" "$tmp/prefix/include"
 
-# Build static zlib for MINGW64 (PNG / compressed header support).
+# Build static zlib for UCRT64 (PNG / compressed header support).
 zlib_archives=("$cache_dir"/inputs/zlib-*.tar.xz)
 [[ ${#zlib_archives[@]} == 1 && -f ${zlib_archives[0]} ]]
 mkdir -p "$tmp/zlib"
@@ -87,11 +87,8 @@ options=(
     --arch=x86_64 --target-os=mingw32
     "--extra-cflags=-I$tmp/prefix/include"
     "--extra-ldflags=-L$tmp/prefix/lib -static"
-    --enable-static --disable-shared
-    --disable-autodetect --enable-zlib --disable-network --disable-devices
-    --disable-doc --disable-ffplay --disable-ffprobe --disable-debug
-    --disable-gpl --disable-nonfree --disable-version3
 )
+while IFS= read -r flag; do options+=("$flag"); done < "$repo_root/packaging/ffmpeg.flags"
 printf '%s\n' "${options[@]}" > "$cache_dir/ffmpeg/configure-args.txt"
 ./configure "${options[@]}"
 make -j "$jobs" ffmpeg.exe

@@ -108,8 +108,9 @@ The system SDL3 must match the symbols and behavior expected by the pinned `sdl3
 Quatrill invokes FFmpeg as an external process for audio, video, artwork, and avatar decoding, resolving the binary in this order:
 
 1. `QUATRILL_FFMPEG` environment variable (must be an absolute path; errors if invalid, never silently falls back).
-2. `<prefix>/libexec/quatrill/ffmpeg` relative to an installed `<prefix>/bin/quatrill` (used by AppImage).
-3. `ffmpeg` on `PATH` (used by source and DEB builds).
+2. On Windows, `ffmpeg.exe` next to `quatrill.exe`.
+3. `<prefix>/libexec/quatrill/ffmpeg` relative to an installed `<prefix>/bin/quatrill` (used by AppImage and macOS archives).
+4. `ffmpeg` on `PATH` (used by source and DEB builds).
 
 ### Inspecting built binaries
 

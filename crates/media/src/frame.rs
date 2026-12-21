@@ -150,10 +150,11 @@ mod tests {
                 "-hide_banner",
                 "-v",
                 "error",
-                "-f",
-                "lavfi",
                 "-i",
-                "color=c=red:s=16x8:r=2:d=1",
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../tests/fixtures/media/video.mp4"
+                ),
                 "-frames:v",
                 "2",
                 "-pix_fmt",
@@ -168,14 +169,14 @@ mod tests {
             ]),
             &AtomicBool::new(false),
             Duration::from_secs(10),
-            2 * (16 * 8 * 4 + HEADER_LIMIT),
+            2 * (64 * 64 * 4 + HEADER_LIMIT),
         )
         .unwrap();
         let mut stream = Cursor::new(bytes.as_slice());
         let first = read(&mut stream, Limits::VIDEO).unwrap().unwrap();
         let end = stream.position() as usize;
         let still = decode(bytes[..end].to_vec(), Limits::ARTWORK).unwrap();
-        assert_eq!(first.size, [16, 8]);
+        assert_eq!(first.size, [64, 64]);
         assert_eq!(still.size, first.size);
         assert_eq!(still.rgba, first.rgba);
         assert!(
@@ -187,7 +188,8 @@ mod tests {
                 .all(|pixel| pixel[3] == 255)
         );
         let second = read(&mut stream, Limits::VIDEO).unwrap().unwrap();
-        assert_eq!(second.rgba, first.rgba);
+        assert_eq!(second.size, first.size);
+        assert_ne!(second.rgba, first.rgba);
         assert!(read(&mut stream, Limits::VIDEO).unwrap().is_none());
     }
     #[test]

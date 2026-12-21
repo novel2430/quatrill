@@ -1,6 +1,7 @@
 //! Command-line boundary: parse first, then dispatch. No runtime owns CLI data.
 mod dispatch;
 mod help;
+mod media_check;
 mod parse;
 #[cfg(test)]
 mod tests;
@@ -26,6 +27,7 @@ pub(crate) enum Topic {
     Audio,
     Scenario,
     Scale,
+    MediaCheck,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Summary {
@@ -49,6 +51,7 @@ pub(crate) enum AnalyticsCommand {
 pub(crate) enum Command {
     Launch(LaunchRequest),
     Charts(PathBuf),
+    MediaCheck(PathBuf, Option<PathBuf>),
     Scale(usize, PathBuf),
     Analytics(AnalyticsCommand),
     Help(Topic),

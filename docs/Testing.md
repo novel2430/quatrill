@@ -8,14 +8,23 @@ uses a new output directory; inspect logs before sharing local path information.
 
 ```sh
 ./tools/validate.sh --quick
+./tools/validate.sh --ci
 ./tools/validate.sh --full --songs "$HOME/.local/share/etterna/Songs"
 ```
 
 | Scope | Coverage |
 | --- | --- |
 | Quick | Prerequisites, Python tool tests, locked workspace tests, locked release binaries, rustfmt, headless CLI |
+| CI | Locked workspace and release binaries, Clippy, CLI, all 20 decoder fixtures, Rust media tests, synthetic SM/SSC and cold/warm library scans |
 | Full | Quick plus Clippy, ignored FFmpeg audio/RGBA/avatar tests, synthetic SM/SSC parsing/MSD/autoplay, synthetic library cold/warm scans, bounded real chart scans |
 | Targeted | Only the requested check and its prerequisites/build |
+
+CI runs the same headless checks on Linux, Apple Silicon and Windows (Git Bash).
+A separate Ubuntu job checks rustfmt, Python tooling, ShellCheck, actionlint and
+package inputs once. Each native job writes timings, logs and a report under
+`benchmark-output/native`. The CI scope needs no private songs. To exercise a
+local binary directly, run `target/release/quatrill dev media-check tests/fixtures/media`.
+See [decoder checks](../packaging/README.md#decoder-and-archive-validation).
 
 Without a mode, `validate.sh` retains the Full default. No validation mode
 launches a GUI, audio playback, Benchmark or Soak. All selected stages must pass.
@@ -31,7 +40,7 @@ but warnings remain visible and do not block release (`-D warnings` is not used)
 Every run writes `report.md`, `validation.json`, `status.tsv`, `status.txt`,
 source and binary identity where available, exact commands and per-stage logs
 under a fresh `benchmark-output/validate-*` or explicit `--output NEW_DIR`.
-`validation.json` records the scope and `release_gate_passed`; Quick and targeted
+`validation.json` records the scope and `release_gate_passed`; Quick, CI and targeted
 PASS cannot certify Full. Exit 0 = selected stages PASS, 1 = failed, 2 =
 incomplete. The share archive excludes fixtures and isolated XDG databases.
 Tests and app processes use isolated config, data, cache and state paths; builds

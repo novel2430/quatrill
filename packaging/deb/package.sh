@@ -32,7 +32,9 @@ build() {
         rustc -Vv; cargo -V; cc --version; cmake --version
         dpkg-query -W -f='${Package}\t${Version}\n'
     } > /out/build-environment.txt
+    python3 packaging/verify-ffmpeg.py --system
     cargo build --release --locked -p quatrill-app --bin quatrill
+    bash tools/lib/check-cli.sh "$CARGO_TARGET_DIR/release/quatrill" /tmp
     # Preserve native configuration evidence for later backend verification.
     find "$CARGO_TARGET_DIR" -name CMakeCache.txt -type f -print -exec cat {} \; > /out/cmake-cache.txt
     tmp=$(mktemp -d)
@@ -133,8 +135,7 @@ test_install() {
     runuser -u nobody -- env HOME="$home" /usr/bin/quatrill charts /input/chart.sm | tee "$tmp/charts.txt"
     [[ -s $tmp/charts.txt ]] || fail 'Chart CLI returned no results.'
     ffmpeg -version
-    ffmpeg -nostdin -v error -f lavfi -i 'sine=frequency=440:duration=0.1' -f s16le "$tmp/audio.pcm"
-    [[ -s $tmp/audio.pcm ]] || fail 'FFmpeg media smoke test.'
+    runuser -u nobody -- env -u QUATRILL_FFMPEG HOME="$home" /usr/bin/quatrill dev media-check /input/media
     check_data() {
         for path in .config .local/share .cache; do
             [[ $(cat "$home/$path/quatrill/sentinel") == preserve ]] || fail "User data changed: $path"

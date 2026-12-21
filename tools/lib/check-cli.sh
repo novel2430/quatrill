@@ -2,6 +2,9 @@
 # Called by validate.py after the release build. All cases must be headless.
 set -euo pipefail
 [[ $# == 2 ]] || { echo 'Usage: check-cli.sh RELEASE_BINARY CHECK_OUTPUT' >&2; exit 2; }
+if command -v cygpath >/dev/null 2>&1; then
+    set -- "$(cygpath -u "$1")" "$(cygpath -u "$2")"
+fi
 bin=$(realpath -- "$1"); out=$(realpath -- "$2")/cli
 mkdir -- "$out"
 native_path() {
@@ -12,9 +15,10 @@ native_path() {
     fi
 }
 mkdir -p "$out/config" "$out/data" "$out/cache"
-export XDG_CONFIG_HOME=$(native_path "$out/config")
-export XDG_DATA_HOME=$(native_path "$out/data")
-export XDG_CACHE_HOME=$(native_path "$out/cache")
+XDG_CONFIG_HOME=$(native_path "$out/config")
+XDG_DATA_HOME=$(native_path "$out/data")
+XDG_CACHE_HOME=$(native_path "$out/cache")
+export XDG_CONFIG_HOME XDG_DATA_HOME XDG_CACHE_HOME
 chart_path=$(native_path "$out/test chart.sm")
 absent_path=$(native_path "$out/absent.sm")
 missing_out_path=$(native_path "$out/no")
@@ -57,6 +61,8 @@ run charts-help 0 charts --help
 run analytics-help 0 analytics --help
 run backfill-help 0 analytics backfill --help
 run lab-help 0 dev lab --help
+run media-help 0 dev media-check --help
+run media-missing-dir 2 dev media-check
 for kind in renderer gameplay audio; do run "$kind-help" 0 dev capture "$kind" --help; done
 run charts 0 charts "$chart_path"
 grep -Eq '^0 \| Easy \| 3 \|' "$out/charts.stdout"
@@ -88,7 +94,11 @@ run color-charts 0 --color always charts "$chart_path"
 run color-combined 0 --color always analytics backfill all
 run color-patterns 0 --color always analytics summary patterns
 run color-timing 0 --color always analytics summary timing
-py=$(command -v python3 || command -v python)
+if command -v cygpath >/dev/null 2>&1; then
+    py=$(command -v python || command -v python3)
+else
+    py=$(command -v python3 || command -v python)
+fi
 "$py" - "$(native_path "$bin")" "$(native_path "$out")" <<'PYTEST'
 import errno, os, pathlib, re, subprocess, sys
 binary, root = sys.argv[1], pathlib.Path(sys.argv[2])

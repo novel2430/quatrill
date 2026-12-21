@@ -27,7 +27,7 @@ RUN tmp=$(mktemp -d) \
     && cargo init --name xwin-probe --bin --vcs none \
     && cargo xwin build --target x86_64-pc-windows-msvc \
     && rm -rf "$tmp"
-COPY sources.lock prepare.sh /opt/windows/
+COPY sources.lock prepare.sh ffmpeg.flags /opt/windows/
 RUN bash /opt/windows/prepare.sh
 # Latest MSVC STL headers in xwin require Clang 19+ for C++20 builds (minacalc-sys),
 # and minacalc-sys applies its upstream patch via git.

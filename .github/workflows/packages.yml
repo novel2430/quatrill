@@ -45,7 +45,20 @@ permissions:
   contents: read
 
 jobs:
+  preflight:
+    name: Check package inputs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Validate scripts, fixtures, and source locks
+        run: python3 packaging/preflight.py
+
   build-deb:
+    needs: preflight
     name: Build & test DEB (Debian 13 amd64)
     if: inputs.target == 'deb' || inputs.target == 'all'
     runs-on: ubuntu-24.04
@@ -100,7 +113,7 @@ jobs:
           debs=(dist/*.deb)
           if [ ${#debs[@]} -eq 1 ]; then
             cp -- "${debs[0]}" dist/deb-artifact/
-            (cd dist/deb-artifact && sha256sum *.deb > SHA256SUMS.txt)
+            (cd dist/deb-artifact && sha256sum -- *.deb > SHA256SUMS.txt)
             cat dist/deb-artifact/SHA256SUMS.txt
           fi
           for dir in dist/deb-build.*; do
@@ -127,6 +140,7 @@ jobs:
           retention-days: 14
 
   build-appimage:
+    needs: preflight
     name: Build & test AppImage (Ubuntu 24.04 x86_64)
     if: inputs.target == 'appimage' || inputs.target == 'all'
     runs-on: ubuntu-24.04
@@ -160,19 +174,36 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: dist/appimage-ffmpeg-cache
-          key: appimage-ffmpeg-ubuntu-24.04-${{ hashFiles('packaging/appimage/sources.lock', 'packaging/appimage/prepare.sh') }}
+          key: appimage-ffmpeg-ubuntu-24.04-${{ hashFiles('packaging/ffmpeg.flags', 'packaging/ffmpeg-cache.py', 'packaging/appimage/sources.lock', 'packaging/appimage/prepare.sh') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            appimage-ffmpeg-ubuntu-24.04-${{ hashFiles('packaging/ffmpeg.flags', 'packaging/ffmpeg-cache.py', 'packaging/appimage/sources.lock', 'packaging/appimage/prepare.sh') }}-
 
-      - name: Build and verify AppImage package
+      - name: Check restored AppImage FFmpeg
+        id: decoder
+        run: python3 packaging/ffmpeg-cache.py check appimage
+
+      - name: Prepare AppImage builder
         env:
           QUATRILL_FFMPEG_CACHE_DIR: dist/appimage-ffmpeg-cache
+          QUATRILL_PREPARE_ONLY: '1'
         run: ./packaging/build.sh appimage
 
+      - name: Seal AppImage FFmpeg cache
+        if: steps.decoder.outputs.valid != 'true'
+        run: python3 packaging/ffmpeg-cache.py seal appimage
+
       - name: Save AppImage FFmpeg cache
-        if: always() && steps.appimage-ffmpeg-cache.outputs.cache-hit != 'true' && hashFiles('dist/appimage-ffmpeg-cache/appimage-ffmpeg-key.txt') != ''
+        if: steps.decoder.outputs.valid != 'true'
         uses: actions/cache/save@v4
         with:
           path: dist/appimage-ffmpeg-cache
           key: ${{ steps.appimage-ffmpeg-cache.outputs.cache-primary-key }}
+
+      - name: Build and verify AppImage package
+        run: |
+          QUATRILL_APPIMAGE_BUILDER_ID="$(cat dist/appimage-builder-id)"
+          export QUATRILL_APPIMAGE_BUILDER_ID
+          ./packaging/build.sh appimage
 
       - name: Generate AppImage checksum and stage evidence
         if: always()
@@ -182,13 +213,14 @@ jobs:
           images=(dist/*.AppImage)
           if [ ${#images[@]} -eq 1 ]; then
             cp -- "${images[0]}" dist/appimage-artifact/
-            (cd dist/appimage-artifact && sha256sum *.AppImage > SHA256SUMS.txt)
+            (cd dist/appimage-artifact && sha256sum -- *.AppImage > SHA256SUMS.txt)
             cat dist/appimage-artifact/SHA256SUMS.txt
           fi
           for dir in dist/appimage-build.*; do
             if [ -d "$dir" ]; then
-              # Retain build logs, hashes, manifests, and ELF/media reports;
-              # omit large intermediate media fixtures from the evidence artifact.
+              if [ -d "$dir/corresponding-source-inputs" ]; then
+                cp -R "$dir/corresponding-source-inputs" dist/appimage-evidence/
+              fi
               mkdir -p "dist/appimage-evidence/$(basename "$dir")"
               find "$dir" -maxdepth 1 -type f -exec cp -a -- {} "dist/appimage-evidence/$(basename "$dir")/" \;
             fi
@@ -212,6 +244,7 @@ jobs:
           retention-days: 14
 
   build-macos:
+    needs: preflight
     name: Build & test macOS tarball (Apple Silicon arm64)
     if: inputs.target == 'macos' || inputs.target == 'all'
     runs-on: macos-15
@@ -238,7 +271,18 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: dist/macos-ffmpeg-cache
-          key: macos-ffmpeg-arm64-macos13-${{ hashFiles('packaging/macos/sources.lock', 'packaging/macos/prepare.sh') }}
+          key: macos-ffmpeg-arm64-macos13-${{ hashFiles('packaging/ffmpeg.flags', 'packaging/ffmpeg-cache.py', 'packaging/macos/sources.lock', 'packaging/macos/prepare.sh') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            macos-ffmpeg-arm64-macos13-${{ hashFiles('packaging/ffmpeg.flags', 'packaging/ffmpeg-cache.py', 'packaging/macos/sources.lock', 'packaging/macos/prepare.sh') }}-
+
+      - name: Prepare native Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Check restored macOS FFmpeg
+        id: decoder
+        run: python3 packaging/ffmpeg-cache.py check macos
 
       - name: Restore Cargo cache
         id: macos-cargo-cache
@@ -249,27 +293,34 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: macos-pkg-cargo-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          key: macos-pkg-cargo-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml') }}
           restore-keys: |
             macos-pkg-cargo-${{ runner.arch }}-
 
       - name: Build or reuse private macOS FFmpeg
-        if: steps.macos-ffmpeg-cache.outputs.cache-hit != 'true'
+        if: steps.decoder.outputs.valid != 'true'
         env:
           MACOSX_DEPLOYMENT_TARGET: '13.0'
         run: bash packaging/macos/prepare.sh
 
+      - name: Seal macOS FFmpeg cache
+        if: steps.decoder.outputs.valid != 'true'
+        run: python3 packaging/ffmpeg-cache.py seal macos
+
       - name: Save macOS FFmpeg cache
-        if: steps.macos-ffmpeg-cache.outputs.cache-hit != 'true'
+        if: steps.decoder.outputs.valid != 'true'
         uses: actions/cache/save@v4
         with:
           path: dist/macos-ffmpeg-cache
           key: ${{ steps.macos-ffmpeg-cache.outputs.cache-primary-key }}
 
-      - name: Build macOS tarball
+      - name: Verify cached decoder before compiling Rust
+        run: python3 packaging/verify-ffmpeg.py --bundled dist/macos-ffmpeg-cache/ffmpeg/bin/ffmpeg
+
+      - name: Compile macOS binary
         env:
           MACOSX_DEPLOYMENT_TARGET: '13.0'
-        run: bash packaging/macos/package.sh build
+        run: bash packaging/macos/package.sh compile
 
       - name: Save Cargo cache
         if: steps.macos-cargo-cache.outputs.cache-hit != 'true'
@@ -282,10 +333,17 @@ jobs:
             target
           key: ${{ steps.macos-cargo-cache.outputs.cache-primary-key }}
 
+      - name: Build macOS tarball
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+        run: bash packaging/macos/package.sh archive
+
       - name: Verify macOS tarball
         env:
           MACOSX_DEPLOYMENT_TARGET: '13.0'
-        run: bash packaging/macos/package.sh test
+        run: |
+          set -o pipefail
+          bash packaging/macos/package.sh test 2>&1 | tee dist/macos-build/validation.log
 
       - name: Stage macOS artifact and evidence
         if: always()
@@ -299,6 +357,9 @@ jobs:
             cat dist/macos-artifact/SHA256SUMS.txt
           fi
           if [ -d dist/macos-build ]; then
+            if [ -d dist/macos-build/corresponding-source-inputs ]; then
+              cp -R dist/macos-build/corresponding-source-inputs dist/macos-evidence/
+            fi
             find dist/macos-build -maxdepth 1 -type f ! -name '*.tar.gz' -exec cp -a -- {} dist/macos-evidence/ \;
           fi
 
@@ -320,6 +381,7 @@ jobs:
           retention-days: 14
 
   build-windows:
+    needs: preflight
     name: Build & test Windows portable zip (x86_64)
     if: inputs.target == 'windows' || inputs.target == 'all'
     runs-on: windows-latest
@@ -338,18 +400,28 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: dist/windows-ffmpeg-cache
-          key: windows-ffmpeg-x86_64-mingw64-${{ hashFiles('packaging/windows/sources.lock', 'packaging/windows/prepare-native.sh') }}
+          key: windows-ffmpeg-x86_64-ucrt64-${{ hashFiles('packaging/ffmpeg.flags', 'packaging/ffmpeg-cache.py', 'packaging/windows/sources.lock', 'packaging/windows/prepare-native.sh') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            windows-ffmpeg-x86_64-ucrt64-${{ hashFiles('packaging/ffmpeg.flags', 'packaging/ffmpeg-cache.py', 'packaging/windows/sources.lock', 'packaging/windows/prepare-native.sh') }}-
 
-      - name: Setup MSYS2 MINGW64 toolchain
-        if: steps.windows-ffmpeg-cache.outputs.cache-hit != 'true'
+      - name: Prepare native Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Check restored Windows FFmpeg
+        id: decoder
+        run: python packaging/ffmpeg-cache.py check windows
+
+      - name: Setup MSYS2 UCRT64 toolchain
+        if: steps.decoder.outputs.valid != 'true'
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: false
-          suppress-deprecation-warnings: msystem-mingw64
           install: >-
-            mingw-w64-x86_64-gcc
-            mingw-w64-x86_64-nasm
+            mingw-w64-ucrt-x86_64-gcc
+            mingw-w64-ucrt-x86_64-nasm
             make
             diffutils
             tar
@@ -357,12 +429,16 @@ jobs:
             curl
 
       - name: Build or reuse private Windows FFmpeg
-        if: steps.windows-ffmpeg-cache.outputs.cache-hit != 'true'
+        if: steps.decoder.outputs.valid != 'true'
         shell: msys2 {0}
         run: bash packaging/windows/prepare-native.sh
 
+      - name: Seal Windows FFmpeg cache
+        if: steps.decoder.outputs.valid != 'true'
+        run: python packaging/ffmpeg-cache.py seal windows
+
       - name: Save Windows FFmpeg cache
-        if: steps.windows-ffmpeg-cache.outputs.cache-hit != 'true'
+        if: steps.decoder.outputs.valid != 'true'
         uses: actions/cache/save@v4
         with:
           path: dist/windows-ffmpeg-cache
@@ -382,12 +458,15 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: windows-pkg-cargo-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          key: windows-pkg-cargo-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml') }}
           restore-keys: |
             windows-pkg-cargo-${{ runner.arch }}-
 
-      - name: Build Windows portable zip
-        run: bash packaging/windows/package-native.sh build
+      - name: Verify cached decoder before compiling Rust
+        run: python packaging/verify-ffmpeg.py --bundled dist/windows-ffmpeg-cache/ffmpeg/bin/ffmpeg.exe
+
+      - name: Compile Windows binary
+        run: bash packaging/windows/package-native.sh compile
 
       - name: Save Cargo cache
         if: steps.windows-cargo-cache.outputs.cache-hit != 'true'
@@ -400,8 +479,13 @@ jobs:
             target
           key: ${{ steps.windows-cargo-cache.outputs.cache-primary-key }}
 
+      - name: Build Windows portable zip
+        run: bash packaging/windows/package-native.sh archive
+
       - name: Verify Windows portable zip
-        run: bash packaging/windows/package-native.sh test
+        run: |
+          set -o pipefail
+          bash packaging/windows/package-native.sh test 2>&1 | tee dist/windows-build/validation.log
 
       - name: Stage Windows artifact and evidence
         if: always()
@@ -415,6 +499,9 @@ jobs:
             cat dist/windows-artifact/SHA256SUMS.txt
           fi
           if [ -d dist/windows-build ]; then
+            if [ -d dist/windows-build/corresponding-source-inputs ]; then
+              cp -R dist/windows-build/corresponding-source-inputs dist/windows-evidence/
+            fi
             find dist/windows-build -maxdepth 1 -type f ! -name '*.zip' -exec cp -a -- {} dist/windows-evidence/ \;
           fi
 

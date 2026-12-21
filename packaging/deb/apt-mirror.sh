@@ -14,12 +14,12 @@ proxy_conf=${2:-/etc/apt/apt.conf.d/99quatrill-mirror}
 archive_re='https?://deb\.debian\.org/debian/?'
 security_re='https?://(deb|security)\.debian\.org/debian-security/?'
 for uri in "$archive_re" "$security_re"; do
-    grep -Eq "^URIs:[[:space:]]+$uri[[:space:]]*$" "$sources" || {
+    grep -Eq "^URIs:[[:space:]]+${uri}[[:space:]]*$" "$sources" || {
         echo "Expected Debian archive and security URIs in $sources" >&2; exit 1;
     }
 done
 # Match whole URI fields; leave suites, components and signing keys intact.
-sed -i -E "/^URIs:/ { s@^URIs:[[:space:]]+$archive_re[[:space:]]*\$@URIs: $mirror@; s@^URIs:[[:space:]]+$security_re[[:space:]]*\$@URIs: $security@; }" "$sources"
+sed -i -E "/^URIs:/ { s@^URIs:[[:space:]]+${archive_re}[[:space:]]*\$@URIs: $mirror@; s@^URIs:[[:space:]]+${security_re}[[:space:]]*\$@URIs: $security@; }" "$sources"
 # Only APT requests to the selected host bypass the inherited proxy.
 printf 'Acquire::http::Proxy::%s "DIRECT";\nAcquire::https::Proxy::%s "DIRECT";\n' "$host" "$host" > "$proxy_conf"
 printf 'Debian APT mirror (direct): %s/ (security: %s/)\n' "$mirror" "$security"

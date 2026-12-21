@@ -5,6 +5,7 @@ arguments, evidence and limitations.
 
 | Entry | Purpose |
 | --- | --- |
+| `validate.sh --ci` | Native CI checks without a private Songs directory |
 | `validate.sh --quick` | Everyday correctness checks |
 | `validate.sh --full --songs ROOT` | Headless release gate |
 | `validate.sh --case NAME` | Targeted correctness check |

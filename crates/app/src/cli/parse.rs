@@ -326,6 +326,20 @@ fn dev(c: &mut Cursor) -> Result<Command, String> {
         return Ok(h);
     }
     match c.word("developer command")?.as_str() {
+        "media-check" => {
+            if let Some(h) = c.help(Topic::MediaCheck)? {
+                return Ok(h);
+            }
+            let dir = c.path("fixture directory")?;
+            let expected = if c.peek() == Some("--expect-ffmpeg") {
+                c.word("option")?;
+                Some(c.path("--expect-ffmpeg")?)
+            } else {
+                None
+            };
+            c.end()?;
+            Ok(Command::MediaCheck(dir, expected))
+        }
         "scenario" => {
             if let Some(h) = c.help(Topic::Scenario)? {
                 return Ok(h);

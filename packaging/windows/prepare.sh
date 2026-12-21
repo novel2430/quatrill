@@ -39,10 +39,8 @@ options=(--prefix=/opt/windows/ffmpeg
     --arch=x86_64 --target-os=mingw32 --cross-prefix=x86_64-w64-mingw32-
     --extra-cflags=-I/opt/windows/prefix/include
     --extra-ldflags="-L/opt/windows/prefix/lib -static"
-    --enable-static --disable-shared
-    --disable-autodetect --enable-zlib --disable-network --disable-devices
-    --disable-doc --disable-ffplay --disable-ffprobe --disable-debug
-    --disable-gpl --disable-nonfree --disable-version3)
+)
+while IFS= read -r flag; do options+=("$flag"); done < "/opt/windows/ffmpeg.flags"
 printf '%s\n' "${options[@]}" > /opt/windows/ffmpeg/configure-args.txt
 ./configure "${options[@]}"
 make -j "$jobs" ffmpeg.exe

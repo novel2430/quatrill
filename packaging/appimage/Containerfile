@@ -16,7 +16,7 @@ RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o /tmp/rustup-in
     && rm /tmp/rustup-init.sh \
     && rustup toolchain install \
     && rustc -Vv && cargo -V
-COPY sources.lock prepare.sh /opt/appimage/
+COPY sources.lock prepare.sh ffmpeg.flags /opt/appimage/
 RUN bash /opt/appimage/prepare.sh
 WORKDIR /src
 # Keep packer-only dependencies after the expensive FFmpeg build layer so

@@ -1,0 +1,13 @@
+--enable-static
+--disable-shared
+--disable-autodetect
+--enable-zlib
+--disable-network
+--disable-devices
+--disable-doc
+--disable-ffplay
+--disable-ffprobe
+--disable-debug
+--disable-gpl
+--disable-nonfree
+--disable-version3

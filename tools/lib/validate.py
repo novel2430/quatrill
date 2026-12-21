@@ -13,7 +13,34 @@ import tarfile
 import time
 from pathlib import Path
 
-from benchmark_process import run
+def run(args, directory, env, timeout):
+    """Run correctness checks independently of Linux benchmark sampling."""
+    cmd = [str(a) for a in args]
+    if cmd[0] == 'bash' and os.name == 'nt':
+        cmd[0] = os.environ.get('QUATRILL_CI_BASH', 'bash')
+    start = time.monotonic()
+    expired = False
+    with (directory/'stdout.log').open('wb') as stdout, (directory/'stderr.log').open('wb') as stderr:
+        proc = subprocess.Popen(cmd, env=env, stdin=subprocess.DEVNULL, stdout=stdout,
+                                stderr=stderr, start_new_session=os.name != 'nt')
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            expired = True
+        finally:
+            if proc.poll() is None:
+                if os.name == 'nt':
+                    subprocess.run(['taskkill', '/F', '/T', '/PID', str(proc.pid)], check=False)
+                else:
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                proc.kill()
+                proc.wait()
+    return dict(exit_code=proc.returncode, timed_out=expired, command=cmd,
+                wall_s=round(time.monotonic()-start, 3)), []
+
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -24,6 +51,7 @@ STAGES = {
     'real-charts': True, 'clippy': True, 'format': True, 'real-library': True,
 }
 
+CI = ('tooling', 'workspace', 'media', 'clippy', 'release', 'cli', 'synthetic-charts', 'synthetic-library')
 QUICK = ('tooling', 'python', 'workspace', 'release', 'format', 'cli')
 FULL = (*QUICK, 'media', 'clippy', 'synthetic-charts', 'synthetic-library', 'real-charts')
 TARGETS = ('charts', 'library', 'media', 'clippy', 'format', 'cli')
@@ -31,6 +59,7 @@ FMT = ['cargo', 'fmt', '-p', 'quatrill-app', '-p', 'quatrill-core', '-p', 'quatr
 
 
 def selection(mode, case, songs):
+    if mode == 'ci': return CI
     if mode == 'quick': return QUICK
     if mode == 'full': return FULL
     stages = {'charts': ('real-charts' if songs else 'synthetic-charts',),
@@ -126,6 +155,7 @@ class Gate:
     def stage(self, name, function):
         if name not in self.selected:
             return
+        start = time.monotonic()
         try:
             reason = function()
             self.record(name, 'PASS', reason or 'completed')
@@ -133,6 +163,7 @@ class Gate:
             self.record(name, 'UNVERIFIED', str(exc))
         except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
             self.record(name, 'FAIL', str(exc))
+        self.results[name]['seconds'] = round(time.monotonic() - start, 3)
 
     def report(self):
         for name in self.selected:
@@ -147,10 +178,10 @@ class Gate:
             w=csv.writer(f,delimiter='\t'); w.writerow(['stage','status','required','reason'])
             for name,r in self.results.items(): w.writerow([name,r['status'],r['required'],r['reason']])
         lines = ['# Quatrill validation', '', f'**{self.scope} validation: {status}**', '',
-                 '| Stage | Status | Policy | Evidence / reason |', '|---|---|---|---|']
+                 '| Stage | Status | Policy | Seconds | Evidence / reason |', '|---|---|---|---:|---|']
         for name,r in self.results.items():
             reason=r['reason'].replace('|','\\|').replace('\n',' ')
-            lines.append(f'| {name} | {r["status"]} | {"required" if r["required"] else "advisory"} | {reason} |')
+            lines.append(f'| {name} | {r["status"]} | {"required" if r["required"] else "advisory"} | {r.get("seconds", "-")} | {reason} |')
         lines += ['', '## Outside this automated gate', '',
                   '- Full/Quick benchmark and 30-minute Soak: separate performance evidence.',
                   '- Native Etterna oracle: not rerun; committed v527 golden fixtures run in workspace tests. Full parity is not certified.',
@@ -203,16 +234,16 @@ def environment(out):
 
 
 def execute(g, args):
-    g.stage('tooling', lambda: g.command('tooling','check-env',['bash','tools/check-env.sh'],60) and 'Rust/native prerequisites')
+    g.stage('tooling', lambda: g.command('tooling','check-env',(['cargo','-V'] if g.scope=='ci' else ['bash','tools/check-env.sh']),60) and 'Rust/native prerequisites')
     g.stage('python', lambda: g.command('python','unittest',[sys.executable,'-B','-m','unittest','discover','-s','tools/lib','-p','test_*.py','-v'],180) and 'benchmark and validation tool tests')
     if g.results['tooling']['status']!='PASS':
         return
     g.stage('workspace', lambda: g.command('workspace','tests',['cargo','test','--locked','--workspace'],1800) and 'workspace tests including committed golden fixtures')
     binary_packages = {'quatrill':'quatrill-app', 'chartcheck':'quatrill-content', 'librarycheck':'quatrill-content'}
-    names = ('quatrill','chartcheck','librarycheck') if g.scope in ('quick','full') else (
+    names = ('quatrill','chartcheck','librarycheck') if g.scope in ('quick','full','ci') else (
         ('chartcheck',) if g.scope=='case:charts' else ('librarycheck',) if g.scope=='case:library' else ('quatrill',))
     build=['cargo','build','--locked','--release']
-    if g.scope in ('quick','full'):
+    if g.scope in ('quick','full','ci'):
         build+=['--workspace','--bins']
     else:
         build+=['-p',binary_packages[names[0]],'--bin',names[0]]
@@ -220,11 +251,12 @@ def execute(g, args):
     def media():
         if not shutil.which('ffmpeg'):
             raise CoverageGap('FFmpeg unavailable; external decode fixtures not run')
-        d=g.command('media','fixtures',['cargo','test','--locked','-p','quatrill-media','ffmpeg_fixture','--','--ignored','--color','never'],300)
+        g.command('media','formats',[sys.executable,'packaging/verify-ffmpeg.py','--system'],180)
+        d=g.command('media','fixtures',['cargo','test','--locked','-p','quatrill-media','ffmpeg_fixture','--','--ignored','--color','never','--test-threads=1'],300)
         text=(d/'stdout.log').read_text()
         for test in ('source::tests::ffmpeg_fixture','frame::tests::ffmpeg_fixture_rgba'):
             if not re.search(r'^test '+re.escape(test)+r'\s+\.\.\. ok$',text,re.M): raise ValueError('missing passed fixture: '+test)
-        d=g.command('media','avatar',['cargo','test','--locked','-p','quatrill-app','--bin','quatrill','configured_image_decodes_without_modifying_source','--','--ignored','--color','never'],300)
+        d=g.command('media','avatar',['cargo','test','--locked','-p','quatrill-app','--bin','quatrill','configured_image_decodes_without_modifying_source','--','--ignored','--color','never','--test-threads=1'],300)
         text=(d/'stdout.log').read_text()
         test='ui::profile::avatar::tests::configured_image_decodes_without_modifying_source'
         if not re.search(r'^test '+re.escape(test)+r'\s+\.\.\. ok$',text,re.M): raise ValueError('missing passed fixture: '+test)
@@ -239,6 +271,8 @@ def execute(g, args):
         target=Path(json.loads((meta/'stdout.log').read_text())['target_directory'])/'release'
     except (OSError,ValueError,KeyError) as exc:
         g.record('release','FAIL',f'cannot resolve release binaries: {exc}'); return
+    suffix = '.exe' if os.name == 'nt' else ''
+    names = tuple(name + suffix for name in names)
     for name in names:
         if not os.access(target/name,os.X_OK):
             g.record('release','FAIL',f'missing release binary: {name}'); return
@@ -247,7 +281,10 @@ def execute(g, args):
     write_json(g.out/'environment.json',info)
     def cli():
         try:
-            g.command('cli','dispatch',['bash','tools/lib/check-cli.sh',target/'quatrill',g.out/'isolated'],120)
+            g.command('cli','dispatch',['bash','tools/lib/check-cli.sh',target/('quatrill'+suffix),g.out/'isolated'],120)
+            if g.scope in ('ci', 'full'):
+                g.command('cli','media-check',[target/('quatrill'+suffix),'dev','media-check',
+                                               ROOT/'tests/fixtures/media'],240)
         finally:
             # Preserve detailed CLI evidence even on failure; never archive its DB or fixture.
             source=g.out/'isolated'/'cli'
@@ -263,7 +300,7 @@ def execute(g, args):
         counts=[]
         for name,cmd in [('parse','scan'),('msd','scan-msd'),('auto-08x','scan-auto'),('auto-1x','scan-auto'),('auto-15x','scan-auto')]:
             extra={'auto-08x':['0.8'],'auto-1x':['1.0'],'auto-15x':['1.5']}.get(name,[])
-            d=g.command(stage,name,[target/'chartcheck',cmd,root,limit,*extra],900)
+            d=g.command(stage,name,[target/('chartcheck'+suffix),cmd,root,limit,*extra],900)
             counts.append(scan_counts((d/'stderr.log').read_text()))
             if stage=='synthetic-charts' and cmd=='scan-auto':
                 rows=read_tsv(d/'stdout.log')
@@ -276,7 +313,7 @@ def execute(g, args):
         return 'SM and SSC, MSD, autoplay settlement at 0.8x/1x/1.5x'
     g.stage('synthetic-charts',synthetic)
     def library():
-        base=[target/'librarycheck','--db',g.out/'isolated'/'library.db']
+        base=[target/('librarycheck'+suffix),'--db',g.out/'isolated'/'library.db']
         d=[g.command('synthetic-library',name,[*base,*cmd],120) for name,cmd in [('cold',['scan',songs]),('warm',['scan']),('list',['list']),('errors',['errors'])]]
         check_library(*(read_tsv(p/'stdout.log') for p in d))
         return 'two charts compiled; warm cache reuses both; no diagnostics'
@@ -288,7 +325,7 @@ def execute(g, args):
         return f'{files} files / {charts} 4K charts, parse/MSD/autoplay scans at three rates; not independent Etterna parity'
     g.stage('real-charts',real)
     def real_library():
-        base=[target/'librarycheck','--db',g.out/'isolated'/'real-library.db']
+        base=[target/('librarycheck'+suffix),'--db',g.out/'isolated'/'real-library.db']
         d=[g.command('real-library',name,[*base,*cmd],900) for name,cmd in
            [('cold',['scan',*args.songs]),('warm',['scan']),('list',['list']),('errors',['errors'])]]
         a,b,entries,diagnostics=(read_tsv(p/'stdout.log') for p in d)
@@ -307,6 +344,7 @@ def execute(g, args):
 def main():
     parser=argparse.ArgumentParser(description='Headless correctness validation; no performance captures')
     modes=parser.add_mutually_exclusive_group()
+    modes.add_argument('--ci', action='store_const', const='ci', dest='mode')
     modes.add_argument('--quick', action='store_const', const='quick', dest='mode')
     modes.add_argument('--full', action='store_const', const='full', dest='mode')
     modes.add_argument('--case', choices=TARGETS, help='one targeted check')

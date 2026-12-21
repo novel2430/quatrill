@@ -414,3 +414,14 @@ fn isolated_benchmark_commands_are_explicit_and_bounded() {
         assert!(command(args).is_err());
     }
 }
+
+#[test]
+fn media_check_is_headless_and_strict() {
+    assert!(
+        matches!(command(&["dev","media-check","my files","--expect-ffmpeg","bin/ffmpeg"]).unwrap(),
+        Command::MediaCheck(dir, Some(path)) if dir == std::path::Path::new("my files") && path == std::path::Path::new("bin/ffmpeg"))
+    );
+    for tail in [&[][..], &["dir", "--expect-ffmpeg"], &["dir", "extra"]] {
+        assert!(command(&[&["dev", "media-check"][..], tail].concat()).is_err());
+    }
+}

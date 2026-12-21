@@ -4,18 +4,17 @@ export LC_ALL=C
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-cleanup_dirs=()
+# compile creates no staging tree. Keep the array bound on Bash 3.2 with nounset.
+cleanup_dirs=('')
 cleanup() {
     local d
-    if (( ${#cleanup_dirs[@]} > 0 )); then
-        for d in "${cleanup_dirs[@]}"; do
-            [[ -n $d ]] && rm -rf -- "$d"
-        done
-    fi
+    for d in "${cleanup_dirs[@]}"; do
+        if [[ -n $d ]]; then rm -rf -- "$d"; fi
+    done
 }
 trap cleanup EXIT
 
-script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd -- "$script_dir/../.." && pwd)
 ffmpeg_cache=${QUATRILL_MACOS_FFMPEG_DIR:-"$repo_root/dist/macos-ffmpeg-cache"}
 out_dir=${QUATRILL_OUT_DIR:-"$repo_root/dist/macos-build"}
@@ -98,7 +97,10 @@ build() {
         cmake --version
     } > "$out_dir/build-environment.txt"
 
-    cargo build --release --locked -p quatrill-app --bin quatrill
+    if [[ ${1:-} != archive ]]; then
+        cargo build --release --locked -p quatrill-app --bin quatrill
+    fi
+    if [[ ${1:-} == compile ]]; then return 0; fi
 
     stage_parent=$(mktemp -d "${TMPDIR:-/tmp}/quatrill-macos-stage.XXXXXX")
     cleanup_dirs+=("$stage_parent")
@@ -196,17 +198,16 @@ test_archive() {
     mkdir -p "$test_tmp/cli-out"
     bash tools/lib/check-cli.sh "$root/bin/quatrill" "$test_tmp/cli-out"
 
-    # Real media decoding validation using the extracted private FFmpeg binary
-    # (does not depend on libavdevice/lavfi).
-    python3 "$repo_root/packaging/verify-ffmpeg.py" \
-        "$root/libexec/quatrill/ffmpeg" \
-        "$repo_root/packaging/linux/icons/256x256/quatrill.png"
-
+    unset QUATRILL_FFMPEG
+    python3 "$repo_root/packaging/verify-ffmpeg.py" --bundled "$root/libexec/quatrill/ffmpeg"
+    "$root/bin/quatrill" dev media-check "$repo_root/tests/fixtures/media" --expect-ffmpeg "$root/libexec/quatrill/ffmpeg"
     echo 'PASS: macOS tarball extraction, payload integrity, Mach-O audit, CLI and private FFmpeg media tests'
 }
 
+# Allow the preflight test to exercise cleanup without starting a build.
+if [[ ${BASH_SOURCE[0]} != "$0" ]]; then return 0; fi
 case "${1:-}" in
-    build) [[ $# == 1 ]] || fail 'build takes no arguments'; build ;;
+    build|compile|archive) [[ $# == 1 ]] || fail 'expected one subcommand'; build "$1" ;;
     test) [[ $# == 1 ]] || fail 'test takes no arguments'; test_archive ;;
-    *) fail 'Expected build or test.' ;;
+    *) fail 'Expected build, compile, archive or test.' ;;
 esac

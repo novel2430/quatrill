@@ -334,31 +334,18 @@ mod tests {
     fn configured_image_decodes_without_modifying_source() {
         let fixture = TempDir::new("avatar-image");
         let p = fixture.path().join("face.png");
-        let status = quatrill_media::ffmpeg::command()
-            .unwrap()
-            .args([
-                "-nostdin",
-                "-v",
-                "error",
-                "-f",
-                "lavfi",
-                "-i",
-                "color=c=red:s=32x16",
-                "-frames:v",
-                "1",
-                "-threads",
-                "1",
-            ])
-            .arg(&p)
-            .status()
-            .unwrap();
-        assert!(status.success());
+        fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/fixtures/media/image.png"),
+            &p,
+        )
+        .unwrap();
         let before = fs::read(&p).unwrap();
         let a = load(Some(Source::Configured(p.clone())), &AtomicBool::new(false))
             .unwrap()
             .unwrap();
-        assert_eq!(a.size, [32, 16]);
-        assert_eq!(a.rgba.len(), 32 * 16 * 4);
+        assert_eq!(a.size, [64, 64]);
+        assert_eq!(a.rgba.len(), 64 * 64 * 4);
         assert_eq!(fs::read(&p).unwrap(), before);
         let bad = fixture.path().join("broken.png");
         fs::write(&bad, b"invalid image").unwrap();

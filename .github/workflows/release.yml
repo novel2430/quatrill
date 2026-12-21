@@ -103,6 +103,13 @@ jobs:
             ls -la release-assets/deb release-assets/appimage release-assets/macos release-assets/windows
             exit 1
           fi
+          for kind in deb appimage macos windows; do
+            (cd "release-assets/$kind" && sha256sum -c SHA256SUMS.txt)
+          done
+          [[ ${debs[0]##*/} == "quatrill_${VERSION}-1_amd64.deb" ]]
+          [[ ${images[0]##*/} == "Quatrill-${VERSION}-x86_64.AppImage" ]]
+          [[ ${macos[0]##*/} == "Quatrill-${VERSION}-macos-arm64.tar.gz" ]]
+          [[ ${windows[0]##*/} == "Quatrill-${VERSION}-x86_64-windows.zip" ]]
           cp -- "${debs[0]}" "${images[0]}" "${macos[0]}" "${windows[0]}" release-assets/final/
           (
             cd release-assets/final

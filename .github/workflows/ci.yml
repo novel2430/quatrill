@@ -15,131 +15,45 @@ concurrency:
   cancel-in-progress: ${{ github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
-  linux:
-    name: Linux validation
+  quality:
+    name: Shared quality checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-
-      - name: Install native dependencies
-        run: |
-          sudo apt-get update
-          packages=$(bash tools/setup-debian.sh --print-packages)
-          printf '%s\n' "$packages" | xargs sudo apt-get install -y --no-install-recommends
-
-      - name: Prepare Rust
+      - name: Prepare checks
         run: |
           rustup toolchain install
-          rustup show
-          cargo fmt --version
-          cargo clippy --version
-
-      - name: Cache Cargo registry and build artifacts
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: linux-cargo-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: |
-            linux-cargo-${{ runner.arch }}-
-
-      - name: Quick validation
-        run: ./tools/validate.sh --quick --output benchmark-output/ci-quick
-
-      - name: Clippy
-        run: ./tools/validate.sh --case clippy --output benchmark-output/ci-clippy
-
-      - name: Print failure diagnostics
-        if: failure()
+          command -v shellcheck || (sudo apt-get update && sudo apt-get install -y shellcheck)
+          curl -fsSL --retry 3 https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz -o "$RUNNER_TEMP/actionlint.tar.gz"
+          cd "$RUNNER_TEMP"
+          echo '023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757  actionlint.tar.gz' | sha256sum -c -
+          tar xzf actionlint.tar.gz actionlint
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Validate workflows, scripts and packaging inputs
         run: |
-          for output in benchmark-output/ci-quick benchmark-output/ci-clippy; do
-            if [ -f "$output/report.md" ]; then
-              cat "$output/report.md"
-            fi
-            if [ -d "$output/logs" ]; then
-              find "$output/logs" -type f \( -name stdout.log -o -name stderr.log \) \
-                -print -exec tail -n 80 {} \;
-            fi
-          done
+          actionlint .github/workflows/*.yml
+          shellcheck -S warning packaging/*.sh packaging/*/*.sh tools/{validate,generate-media,lib/check-cli}.sh
+          python3 packaging/preflight.py
+      - name: Check Rust formatting and Python tooling
+        run: |
+          cargo fmt --all -- --check
+          python3 -B -m unittest discover -s tools/lib -p 'test_*.py' -v
 
-      - name: Upload failure diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: ci-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
-          path: |
-            benchmark-output/ci-quick
-            benchmark-output/ci-clippy
-          if-no-files-found: ignore
-          retention-days: 7
-
-  macos:
-    name: macOS Apple Silicon validation
-    runs-on: macos-15
+  native:
+    name: ${{ matrix.name }} validation
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
-    steps:
-      - name: Checkout
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-
-      - name: Verify native build and media tools
-        run: |
-          uname -m
-          command -v cmake >/dev/null || brew install cmake
-          command -v ffmpeg >/dev/null || brew install ffmpeg
-          cmake --version
-          ffmpeg -version | head -n 1
-
-      - name: Prepare Rust
-        run: |
-          rustup toolchain install
-          rustup show
-          cargo clippy --version
-
-      - name: Cache Cargo registry and build artifacts
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: macos-cargo-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-          restore-keys: |
-            macos-cargo-${{ runner.arch }}-
-
-      - name: Test workspace
-        run: cargo test --workspace --locked
-
-      - name: FFmpeg media fixtures
-        run: |
-          cargo test --locked -p quatrill-media ffmpeg_fixture -- --ignored --color never
-          cargo test --locked -p quatrill-app --bin quatrill configured_image_decodes_without_modifying_source -- --ignored --color never
-
-      - name: Build release binaries
-        run: cargo build --locked --release --workspace --bins
-
-      - name: Headless CLI validation
-        run: |
-          out=$(mktemp -d)
-          trap 'rm -rf "$out"' EXIT
-          bash tools/lib/check-cli.sh target/release/quatrill "$out"
-
-      - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets
-
-  windows:
-    name: Windows x86_64 validation
-    runs-on: windows-latest
-    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-24.04, name: Linux}
+          - {os: macos-15, name: macOS Apple Silicon}
+          - {os: windows-latest, name: Windows x86_64}
     defaults:
       run:
         shell: bash
@@ -148,29 +62,43 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
+      - name: Prepare Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
-      - name: Verify native build and media tools
+      - name: Linux dependencies
+        if: runner.os == 'Linux'
         run: |
-          uname -m
-          if ! command -v ffmpeg >/dev/null 2>&1; then
+          sudo apt-get update
+          bash tools/setup-debian.sh --print-packages | xargs sudo apt-get install -y --no-install-recommends
+
+      - name: Apple Silicon dependencies
+        if: runner.os == 'macOS'
+        run: |
+          test "$(uname -m)" = arm64
+          command -v cmake || brew install cmake
+          command -v ffmpeg || brew install ffmpeg
+
+      - name: Windows dependencies and static MSVC runtime
+        if: runner.os == 'Windows'
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
             choco install -y --no-progress ffmpeg
-            export PATH="/c/ProgramData/chocolatey/bin:$PATH"
-            echo "/c/ProgramData/chocolatey/bin" >> "$GITHUB_PATH"
+            printf '%s\n' 'C:\ProgramData\chocolatey\bin'  >> "$GITHUB_PATH"
           fi
-          cmake --version
-          ffmpeg -version | head -n 1
-
-      - name: Prepare Rust
-        run: |
-          rustup toolchain install
-          rustup show
-          cargo clippy --version
-
-      - name: Configure static CRT for CMake
-        run: |
           toolchain="${RUNNER_TEMP}/msvc-static-crt.cmake"
           printf 'set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded" CACHE STRING "" FORCE)\n' > "$toolchain"
           echo "CMAKE_TOOLCHAIN_FILE=$(cygpath -w "$toolchain")" >> "$GITHUB_ENV"
+
+      - name: Verify tools
+        run: |
+          cmake --version
+          ffmpeg -version
+          python packaging/verify-ffmpeg.py --fixtures-only
+          rustup toolchain install
+          rustup show
+          cargo clippy --version
 
       - name: Cache Cargo registry and build artifacts
         uses: actions/cache@v4
@@ -180,26 +108,30 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: windows-cargo-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          key: ci-${{ matrix.os }}-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock', '.cargo/config.toml') }}
           restore-keys: |
-            windows-cargo-${{ runner.arch }}-
+            ci-${{ matrix.os }}-${{ runner.arch }}-
 
-      - name: Test workspace
-        run: cargo test --workspace --locked
+      - name: Native correctness checks
+        run: bash tools/validate.sh --ci --output benchmark-output/native
 
-      - name: FFmpeg media fixtures
+      - name: Summarize validation
+        if: always()
         run: |
-          cargo test --locked -p quatrill-media ffmpeg_fixture -- --ignored --color never
-          cargo test --locked -p quatrill-app --bin quatrill configured_image_decodes_without_modifying_source -- --ignored --color never
+          cd benchmark-output/native || exit 0
+          if [[ -f report.md ]]; then cat report.md >> "$GITHUB_STEP_SUMMARY"; fi
+          if [[ ! -f status.txt || $(cat status.txt) != PASS ]]; then
+            find logs -name stderr.log -print -exec tail -n 35 {} \; || true
+          fi
 
-      - name: Build release binaries
-        run: cargo build --locked --release --workspace --bins
-
-      - name: Headless CLI validation
-        run: |
-          out=$(mktemp -d)
-          trap 'rm -rf "$out"' EXIT
-          bash tools/lib/check-cli.sh target/release/quatrill.exe "$out"
-
-      - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets
+      - name: Save report and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-${{ matrix.os }}-${{ github.run_attempt }}
+          path: |
+            benchmark-output/native/report.md
+            benchmark-output/native/validation.json
+            benchmark-output/native/results.tar.gz
+          if-no-files-found: warn
+          retention-days: 7

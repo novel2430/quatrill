@@ -5,7 +5,7 @@ cd /opt/appimage
 mkdir -p inputs ffmpeg
 
 cache_dir=/cache
-cache_key=$(sha256sum sources.lock prepare.sh | sha256sum | awk '{print $1}')
+cache_key=$(sha256sum sources.lock prepare.sh ffmpeg.flags | sha256sum | awk '{print $1}')
 
 verify_inputs() {
     local dir=$1 hash file url extra
@@ -52,10 +52,8 @@ tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 tar -xf "${archives[0]}" --strip-components=1 -C "$tmp"
 cd "$tmp"
-options=(--prefix=/opt/appimage/ffmpeg --enable-static --disable-shared
-    --disable-autodetect --enable-zlib --disable-network --disable-doc
-    --disable-ffplay --disable-ffprobe --disable-debug --disable-gpl
-    --disable-nonfree --disable-version3)
+options=(--prefix=/opt/appimage/ffmpeg)
+while IFS= read -r flag; do options+=("$flag"); done < "/opt/appimage/ffmpeg.flags"
 printf '%s\n' "${options[@]}" > /opt/appimage/ffmpeg/configure-args.txt
 ./configure "${options[@]}"
 # Avoid unbounded parallelism on small machines; still cache the completed layer.

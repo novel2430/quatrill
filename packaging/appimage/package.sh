@@ -13,101 +13,6 @@ check_elf() {
         fail "Unexpected RPATH/RUNPATH: $binary"
     fi
 }
-# Independently encoded, short synthetic fixtures. The builder's distro FFmpeg
-# is deliberately NOT the decoder under test (no circular codec coverage).
-fixtures() {
-    local out=$1 ext codec
-    mkdir -p "$out"
-    while read -r ext codec; do
-        /usr/bin/ffmpeg -nostdin -hide_banner -v error -y \
-            -f lavfi -i 'sine=frequency=440:sample_rate=44100:duration=0.25' \
-            -c:a "$codec" "$out/audio.$ext"
-    done <<'MEDIA'
-wav pcm_s16le
-mp3 libmp3lame
-ogg libvorbis
-flac flac
-m4a aac
-opus libopus
-MEDIA
-    # Legacy Etterna assets can contain MP3 frames inside RIFF/WAVE, with
-    # an ID3v2.3 tag before RIFF and a misleading .mp3 extension. Generate
-    # clean and tagged pairs independently of the bundled decoder.
-    /usr/bin/ffmpeg -nostdin -hide_banner -v error -y \
-        -f lavfi -i 'sine=frequency=440:sample_rate=48000:duration=0.25' \
-        -ac 2 -c:a libmp3lame -f wav "$out/audio.mp3-in-wav.wav"
-    python3 - "$out" <<'PYTHON'
-from pathlib import Path
-import sys
-
-out = Path(sys.argv[1])
-# A valid ID3v2.3 TIT2 frame (Latin-1 text) with padding. The tag size
-# excludes the ten-byte header and is encoded as a synchsafe integer.
-text = b"\x00Quatrill legacy fixture"
-frame = b"TIT2" + len(text).to_bytes(4, "big") + b"\x00\x00" + text
-body = frame.ljust(4184, b"\x00")
-size = bytes((len(body) >> shift) & 0x7f for shift in (21, 14, 7, 0))
-tag = b"ID3\x03\x00\x00" + size + body
-for original, tagged in (
-    ("audio.wav", "audio.id3-pcm.wav"),
-    ("audio.mp3-in-wav.wav", "audio.id3-mp3-in-wav.mp3"),
-):
-    payload = (out / original).read_bytes()
-    assert payload[:4] == b"RIFF" and payload[8:12] == b"WAVE"
-    (out / tagged).write_bytes(tag + payload)
-PYTHON
-    while read -r ext codec; do
-        local extra=()
-        if [[ $codec == libx265 ]]; then extra=(-x265-params pools=1:frame-threads=1:log-level=error); fi
-        /usr/bin/ffmpeg -nostdin -hide_banner -v error -y -filter_threads 1 \
-            -f lavfi -i 'testsrc2=size=64x64:rate=25:duration=0.24' \
-            -c:v "$codec" -threads 1 -pix_fmt yuv420p "${extra[@]}" "$out/video.$ext"
-    done <<'MEDIA'
-mp4 libx264
-mkv libx265
-avi mpeg4
-mpg mpeg2video
-webm libvpx-vp9
-MEDIA
-    /usr/bin/ffmpeg -nostdin -hide_banner -v error -y -filter_threads 1 \
-        -f lavfi -i 'testsrc2=size=64x64:rate=25:duration=0.24' \
-        -c:v libvpx -threads 1 "$out/video-vp8.webm"
-    for ext in png jpg bmp gif webp; do
-        /usr/bin/ffmpeg -nostdin -hide_banner -v error -y -filter_threads 1 \
-            -f lavfi -i 'testsrc2=size=64x64:rate=1' -frames:v 1 -threads 1 "$out/image.$ext"
-    done
-}
-check_media() {
-    local decoder=$1 input=$2 tmp=$3 file output
-    local audio=("$input"/audio.*) video=("$input"/video*) images=("$input"/image.*)
-    [[ ${#audio[@]} == 9 && ${#video[@]} == 6 && ${#images[@]} == 5 ]] || fail 'Missing or unexpected media fixtures.'
-    mkdir -p "$tmp"
-    for file in "${audio[@]}"; do
-        output=$tmp/$(basename "$file").pcm
-        "$decoder" -nostdin -v error -y -i "$file" -map 0:a:0 -vn -sn -dn -ac 2 -ar 48000 -f f32le "$output"
-        [[ -s $output && $(stat -c %s "$output") -ge 8000 ]] || fail "PCM decode: $file"
-        echo "PASS: $(basename "$file") -> PCM"
-    done
-    # Tags must not change the decoded samples; also catch silent truncation.
-    cmp -s "$tmp/audio.wav.pcm" "$tmp/audio.id3-pcm.wav.pcm" || fail 'ID3-prefixed PCM/WAV differs from untagged WAV.'
-    cmp -s "$tmp/audio.mp3-in-wav.wav.pcm" "$tmp/audio.id3-mp3-in-wav.mp3.pcm" || fail 'ID3-prefixed MP3-in-WAV differs from untagged WAV.'
-    echo 'PASS: ID3v2.3 legacy WAV pairs decode to identical PCM'
-    for file in "${video[@]}"; do
-        output=$tmp/video.pam
-        "$decoder" -nostdin -v error -y -threads 2 -filter_threads 1 -i "$file" \
-            -map 0:v:0 -an -sn -dn -vf 'setpts=PTS-STARTPTS,fps=30:start_time=0,scale=64:64,setsar=1' \
-            -frames:v 2 -pix_fmt rgba -c:v pam -threads 1 -fps_mode passthrough -f image2pipe "$output"
-        [[ $(head -c 2 "$output") == P7 && $(stat -c %s "$output") -gt 32768 ]] || fail "Video decode: $file"
-        echo "PASS: $(basename "$file") -> RGBA PAM stream"
-    done
-    for file in "${images[@]}"; do
-        output=$tmp/art.pam
-        "$decoder" -nostdin -v error -y -i "$file" -map 0:v:0 -frames:v 1 \
-            -vf "scale=w='min(1024,iw)':h='min(1024,ih)':force_original_aspect_ratio=decrease" -pix_fmt rgba -c:v pam -f image2pipe "$output"
-        [[ $(head -c 2 "$output") == P7 && $(stat -c %s "$output") -gt 16384 ]] || fail "Artwork decode: $file"
-        echo "PASS: $(basename "$file") -> PAM"
-    done
-}
 check_platform() {
     . /etc/os-release
     [[ $(dpkg --print-architecture) == amd64 ]] || fail 'Expected amd64.'
@@ -126,6 +31,7 @@ build() {
         rustc -Vv; cargo -V; cc --version; cmake --version
         dpkg-query -W -f='${Package}\t${Version}\n'
     } > /out/build-environment.txt
+    python3 packaging/verify-ffmpeg.py --bundled /opt/appimage/ffmpeg/bin/ffmpeg
     cargo build --release --locked -p quatrill-app --bin quatrill
     find "$CARGO_TARGET_DIR" -name CMakeCache.txt -type f -print -exec cat {} \; > /out/cmake-cache.txt
     tmp=$(mktemp -d)
@@ -155,11 +61,8 @@ build() {
     cp /opt/appimage/ffmpeg/configure-args.txt /out/ffmpeg-configure-args.txt
     mkdir -p /out/corresponding-source-inputs
     cp /opt/appimage/inputs/ffmpeg-*.tar.xz /out/corresponding-source-inputs/
-    # Existing production media tests exercise the selected FFmpeg via the
-    # override; no new Rust diagnostic command or production branch needed.
-    QUATRILL_FFMPEG="$decoder" cargo test --release --locked -p quatrill-media -- --ignored
-    fixtures /out/media-fixtures
-    check_media "$decoder" /out/media-fixtures "$tmp/media-test"
+    QUATRILL_FFMPEG="$decoder" cargo test --release --locked -p quatrill-media ffmpeg_fixture -- --ignored
+    bash tools/lib/check-cli.sh "$binary" "$tmp"
     install -Dm755 packaging/appimage/AppRun "$stage/AppRun"
     install -Dm644 packaging/linux/quatrill.desktop "$stage/quatrill.desktop"
     install -Dm644 packaging/linux/quatrill.desktop "$stage/usr/share/applications/quatrill.desktop"
@@ -236,7 +139,7 @@ test_image() {
     check_elf "$root/usr/bin/quatrill"
     check_elf "$root/usr/libexec/quatrill/ffmpeg"
     "$root/usr/libexec/quatrill/ffmpeg" -version
-    check_media "$root/usr/libexec/quatrill/ffmpeg" /input/media "$tmp/decoded"
+    "$root/AppRun" dev media-check /input/media --expect-ffmpeg "$root/usr/libexec/quatrill/ffmpeg"
     # Verify direct AppRun relocation without
     # claiming --version invokes FFmpeg (it deliberately does not).
     "$root/AppRun" --version | grep -Fx "$(cat "$tmp/version.txt")"

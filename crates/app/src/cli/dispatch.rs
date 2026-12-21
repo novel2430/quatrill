@@ -22,6 +22,7 @@ pub(crate) fn run(command: Command) -> Result<(), String> {
             );
             Ok(())
         }
+        Command::MediaCheck(dir, expected) => super::media_check::run(&dir, expected.as_deref()),
         Command::Charts(path) => {
             let f = Simfile::open(&path)?;
             for c in f.charts()? {
