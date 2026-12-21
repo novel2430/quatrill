@@ -72,9 +72,12 @@ fn declared_images(out: &mut Vec<PathBuf>, declared: Option<&Path>, dir: &Path, 
     let Some(declared) = declared else {
         return;
     };
-    push_image(out, declared);
     if declared.parent() != Some(dir) {
+        push_image(out, declared);
         return;
+    }
+    if let Some(exact) = files.iter().find(|p| p.as_path() == declared) {
+        push_image(out, exact);
     }
     let name = declared
         .file_name()

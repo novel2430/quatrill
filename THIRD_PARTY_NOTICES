@@ -19,6 +19,9 @@ supplemental-attribution.txt. No binding-specific copyright statement was
 found in the supplied package notice evidence; none is invented here.
 Upstream: https://github.com/Glubus/minacalc-rs
 
+sse2neon 1.9.1: MIT; see vendor/sse2neon/LICENSE.
+Upstream: https://github.com/DLTcollab/sse2neon
+
 nucleo-matcher 0.3.1: MPL-2.0; see licenses/nucleo-matcher-MPL-2.0.txt.
 Preserve MPL notices and satisfy MPL section 3.3 and source obligations
 when distributing the combined work. No secondary-license exclusion was

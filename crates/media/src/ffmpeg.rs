@@ -127,8 +127,8 @@ mod tests {
     #[test]
     fn probe_handles_success_failure_and_timeout() {
         let timeout = Duration::from_secs(1);
-        assert!(check(&mut Command::new("/bin/true"), timeout).is_ok());
-        assert!(check(&mut Command::new("/bin/false"), timeout).is_err());
+        assert!(check(&mut Command::new("true"), timeout).is_ok());
+        assert!(check(&mut Command::new("false"), timeout).is_err());
         let dir = TempDir::new("ffmpeg-probe");
         assert!(check(&mut Command::new(dir.path().join("missing")), timeout).is_err());
         assert!(

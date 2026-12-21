@@ -30,7 +30,7 @@ impl TempDir {
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
             match fs::create_dir(&path) {
-                Ok(()) => return Self(path),
+                Ok(()) => return Self(fs::canonicalize(&path).unwrap_or(path)),
                 Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
                 Err(e) => panic!("create test directory {}: {e}", path.display()),
             }

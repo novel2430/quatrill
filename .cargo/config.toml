@@ -1,0 +1,4 @@
+[env]
+# Provide vendored sse2neon.h for minacalc-sys C++ builds on ARM64 targets
+# (macOS Apple Silicon and Linux aarch64) without requiring system packages.
+CPLUS_INCLUDE_PATH = { value = "vendor/sse2neon", relative = true }
