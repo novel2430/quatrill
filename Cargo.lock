@@ -1251,7 +1251,7 @@ dependencies = [
 
 [[package]]
 name = "quatrill-app"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "bytemuck",
  "egui-sdl3",
@@ -1269,7 +1269,7 @@ dependencies = [
 
 [[package]]
 name = "quatrill-content"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "minacalc-rs",
  "minacalc-sys",
@@ -1281,11 +1281,11 @@ dependencies = [
 
 [[package]]
 name = "quatrill-core"
-version = "1.0.0"
+version = "1.0.1"
 
 [[package]]
 name = "quatrill-media"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "cpal",
  "crossbeam-queue",

@@ -1,12 +1,25 @@
 # Building Quatrill
 
-Quatrill's primary packaged target is Linux `x86_64` (tested on Debian 13 and Ubuntu 24.04). Building from source is also supported on macOS Apple Silicon (`aarch64-apple-darwin`), which is validated in CI for workspace compilation and tests (no prebuilt macOS `.app`/`.dmg` packages are published yet). All build commands below assume you are at the repository root.
+Choose the instructions for your machine. Each section builds the game and runs a headless check before opening the song library.
 
-## Prerequisites
+| Platform | Rust host | Default release binary |
+| --- | --- | --- |
+| [Linux](#linux) (Debian 13 or Ubuntu 24.04) | `x86_64-unknown-linux-gnu` | `target/release/quatrill` |
+| [macOS](#macos) (Apple Silicon) | `aarch64-apple-darwin` | `target/release/quatrill` |
+| [Windows](#windows) (x86_64) | `x86_64-pc-windows-msvc` | `target\release\quatrill.exe` |
 
-### System dependencies
+Install [rustup](https://rustup.rs/) and Git. Open a terminal in the repository root, the directory containing `Cargo.toml`. To get the source with Git, run these commands first.
 
-#### Linux (Debian 13 / Ubuntu 24.04)
+```sh
+git clone https://github.com/novel2430/quatrill.git
+cd quatrill
+```
+
+Keep the hidden `.cargo` directory and the `tests/fixtures` directory if you copy the source. Even a source ZIP needs Git on `PATH` because MinaCalc applies a patch to a temporary copy of its C++ sources during compilation.
+
+Run `rustup toolchain install` from this directory to use the version in [rust-toolchain.toml](../rust-toolchain.toml). Use `--locked` to honor [Cargo.lock](../Cargo.lock). Cargo builds SDL3 from source by default. Quatrill calls FFmpeg as a separate executable for audio, video and images. A prebuilt FFmpeg is sufficient for local development.
+
+## Linux
 
 Install native build tools, X11/Wayland/graphics/audio headers, Clang (for `minacalc-sys` bindings), and FFmpeg:
 
@@ -22,50 +35,94 @@ bash tools/setup-debian.sh --print-packages
 
 For CJK glyph fallback in song titles, optionally install `fonts-noto-cjk`.
 
-#### macOS (Apple Silicon)
-
-Install the Xcode Command Line Tools (provides Clang, `libclang`, `make`, and macOS SDKs) and CMake (required to build bundled SDL3 from source):
-
-```sh
-xcode-select --install
-brew install cmake
-```
-
-If you do not use Homebrew, any standard CMake installation on `PATH` works.
-
-For runtime audio, video, artwork, and avatar decoding, install FFmpeg (for example `brew install ffmpeg`) or point `QUATRILL_FFMPEG` to an absolute `ffmpeg` binary path.
-
-`minacalc-sys` requires `sse2neon.h` on ARM64 targets; it is already vendored at [`vendor/sse2neon/sse2neon.h`](../vendor/sse2neon/sse2neon.h) and wired via [`.cargo/config.toml`](../.cargo/config.toml), so no separate `sse2neon` installation or `CPATH` override is needed. Note that if your shell already defines `CPLUS_INCLUDE_PATH`, Cargo will not overwrite it—either unset it or include `vendor/sse2neon`.
-
-### Rust toolchain
-
-Quatrill pins its Rust toolchain in [`rust-toolchain.toml`](../rust-toolchain.toml) (minimal profile with `rustfmt` and `clippy`). Install [rustup](https://rustup.rs/), then set up the pinned toolchain:
+Build and run from a shell at the repository root.
 
 ```sh
 rustup toolchain install
-```
-
-On Linux, you can also verify your build environment with:
-
-```sh
 bash tools/check-env.sh
+cargo build --release --locked
+./target/release/quatrill --version
+./target/release/quatrill dev media-check tests/fixtures/media
+./target/release/quatrill
 ```
 
-(`tools/check-env.sh` checks Linux-specific tools such as `pkg-config` and X11/Wayland session variables and is not required for default `bundled-sdl` builds on macOS.)
+## macOS
 
-Always pass `--locked` to Cargo so builds honor [`Cargo.lock`](../Cargo.lock), which pins SDL3, MinaCalc, CPAL, and `egui-sdl3`.
+Use a native Apple Silicon terminal. If the [Xcode Command Line Tools](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/) are missing, run `xcode-select --install` and finish the installer before continuing. They supply Git, Apple Clang and the macOS SDK.
 
-## Quick Build (Release)
-
-The default release build compiles SDL3 from Cargo-locked sources and links it statically into the binary:
+With [Homebrew](https://brew.sh/), install CMake and FFmpeg. You can also install both independently and put their executables on `PATH`.
 
 ```sh
-cargo build --release --locked
+brew install cmake ffmpeg
 ```
 
-The main application binary is written to `target/release/quatrill`. To build and check all workspace crates together, run `cargo build --workspace --locked`.
+Check that `uname -m` prints `arm64` and the `host` line from Rust reads `aarch64-apple-darwin`.
 
-The release profile enables Thin LTO (`lto = "thin"` in [`Cargo.toml`](../Cargo.toml)). Avoid setting `target-cpu=native` when building binaries intended for distribution.
+```sh
+uname -m
+xcrun --find clang
+git --version
+cmake --version
+ffmpeg -version
+rustup toolchain install
+rustc -vV
+```
+
+Build and run in the same terminal. The deployment target matches the macOS 13 baseline used by the portable archive.
+
+```sh
+export MACOSX_DEPLOYMENT_TARGET=13.0
+cargo build --release --locked
+./target/release/quatrill --version
+./target/release/quatrill dev media-check tests/fixtures/media
+./target/release/quatrill
+```
+
+### macOS troubleshooting
+
+- **The host is x86_64.** Open Terminal without Rosetta and use an ARM64 installation of Rust and your build tools.
+- **Missing `sse2neon.h`.** The [vendored header](../vendor/sse2neon/sse2neon.h) is configured by [.cargo/config.toml](../.cargo/config.toml). A pre-existing `CPLUS_INCLUDE_PATH` takes precedence. Run `unset CPLUS_INCLUDE_PATH` in the build shell or add `$PWD/vendor/sse2neon` to the existing list.
+- **Unable to find libclang.** Check the active developer directory with `xcode-select -p`. If you use Homebrew LLVM, run `export LIBCLANG_PATH="$(brew --prefix llvm)/lib"` after installing `llvm`.
+
+## Windows
+
+Use an **x64 Developer PowerShell for Visual Studio**. Install these tools first, then open a fresh shell so it picks up their paths.
+
+1. [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with **Desktop development with C++**, the x64 MSVC compiler and a Windows SDK. See [Microsoft's Rust setup guide](https://learn.microsoft.com/en-us/windows/dev-environment/rust/setup).
+2. [Git for Windows](https://gitforwindows.org/), [CMake](https://cmake.org/download/) and [64-bit LLVM](https://github.com/llvm/llvm-project/releases) including `libclang.dll`. MinaCalc uses libclang to generate Rust bindings.
+3. [rustup](https://rustup.rs/) with the x64 MSVC host and an [FFmpeg Windows build](https://ffmpeg.org/download.html#build-windows). Add the directory containing `ffmpeg.exe` to `PATH`, or use the local executable option below.
+
+From the Quatrill repository root, verify the compiler and Rust host. Expect `x86_64-pc-windows-msvc` in the `host` line.
+
+```powershell
+Get-Command cl.exe, link.exe, git.exe, cmake.exe
+rustup toolchain install
+rustc -vV
+```
+
+Use the same static C runtime settings as the Windows CI job. Cargo configures Rust through [.cargo/config.toml](../.cargo/config.toml). The following commands configure CMake for the bundled native build in this PowerShell session. Adjust the LLVM directory if you installed it elsewhere.
+
+```powershell
+$env:LIBCLANG_PATH = 'C:\Program Files\LLVM\bin'
+Get-Item "$env:LIBCLANG_PATH\libclang.dll"
+$env:CMAKE_TOOLCHAIN_FILE = Join-Path $env:TEMP 'quatrill-msvc-static-crt.cmake'
+Set-Content -LiteralPath $env:CMAKE_TOOLCHAIN_FILE -Encoding Ascii -Value 'set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded" CACHE STRING "" FORCE)'
+cargo build --release --locked
+.\target\release\quatrill.exe --version
+```
+
+If FFmpeg is outside `PATH`, copy `ffmpeg.exe` and any DLLs required by that build next to `quatrill.exe`, or set `$env:QUATRILL_FFMPEG = 'C:\Tools\ffmpeg\bin\ffmpeg.exe'` to its actual absolute path. Then check media and start the game.
+
+```powershell
+.\target\release\quatrill.exe dev media-check tests\fixtures\media
+.\target\release\quatrill.exe
+```
+
+### Windows troubleshooting
+
+- **Missing `link.exe` or Windows SDK headers.** Check the Visual Studio workload and restart the x64 developer shell. Run `Get-Command link.exe` to confirm the path points to MSVC.
+- **Rust reports a GNU host.** Use the MSVC host for this checkout. MSYS2 UCRT64 is only used to compile the private FFmpeg for the Windows release ZIP.
+- **Runtime library mismatch (LNK2038).** Make sure the CMake setting above was present before the first build. If you already built SDL3 with another runtime, run `cargo clean -p sdl3-sys --release` to remove its cached release build and repeat the build commands.
 
 ## Tests & Diagnostics
 
@@ -75,7 +132,9 @@ Run the workspace test suite with:
 cargo test --workspace --locked
 ```
 
-See [Testing](Testing.md) for the full validation suite (`./tools/validate.sh`).
+A successful `dev media-check` prints the selected decoder and ends with `PASS: Quatrill media-check (20 files)`. It does not open a window or audio device. If decoding fails, check the selected [FFmpeg path](#ffmpeg-resolution-at-runtime) first.
+
+For the native CI checks, install Python 3.12 and run `bash tools/validate.sh --ci` from Bash (Git Bash on Windows). See [Testing](Testing.md) for additional validation modes.
 
 ### Auxiliary diagnostic binaries
 
@@ -92,8 +151,8 @@ cargo build --release --locked -p quatrill-content --bin librarycheck
 
 `quatrill-app` requires **exactly one** SDL3 linking feature (`bundled-sdl` or `system-sdl`; `--all-features` is intentionally rejected at compile time).
 
-- **Default (`bundled-sdl`):** Compiles SDL3 statically into `quatrill`, so no system `libsdl3-dev` or `libSDL3.so` is required at build or run time. Even with static SDL3, SQLite (`rusqlite` bundled), and MinaCalc (`minacalc-sys`), the binary is not fully static: CPAL, graphics/windowing backends, `glibc`, C++ runtime libraries, and the external `ffmpeg` executable remain system dependencies.
-- **Optional (`system-sdl`):** Links against a system-installed SDL3 library instead:
+- **Default (`bundled-sdl`):** Compiles SDL3 statically into `quatrill`, so no system `libsdl3-dev` or `libSDL3.so` is required at build or run time. On Linux, even with static SDL3, SQLite (`rusqlite` bundled), and MinaCalc (`minacalc-sys`), the binary is not fully static: CPAL, graphics/windowing backends, `glibc`, C++ runtime libraries, and the external `ffmpeg` executable remain system dependencies.
+- **Optional on Linux (`system-sdl`):** Links against a system-installed SDL3 library instead:
 
 ```sh
 bash tools/setup-debian.sh --system-sdl
@@ -131,6 +190,15 @@ otool -L target/release/quatrill
 shasum -a 256 target/release/quatrill
 ```
 
+On Windows, use Developer PowerShell.
+
+```powershell
+dumpbin /DEPENDENTS .\target\release\quatrill.exe
+Get-FileHash .\target\release\quatrill.exe -Algorithm SHA256
+```
+
 Default (`bundled-sdl`) builds should have no `libSDL3` dynamic dependency, no unresolved symbols, and no build-directory `RPATH`/`RUNPATH`.
 
-For containerized DEB and AppImage builds, see [packaging/README.md](../packaging/README.md).
+## Building distributable packages
+
+The release profile enables Thin LTO. Avoid `target-cpu=native` for binaries you plan to distribute. For package layouts, private FFmpeg builds and archive validation, see the [packaging guide](../packaging/README.md).

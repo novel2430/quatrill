@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  A lightweight, low-latency 4K rhythm game written in Rust for Linux.
+  A lightweight, low-latency 4K rhythm game written in Rust for Linux, macOS, and Windows.
 </p>
 
 ## Features
@@ -41,9 +41,18 @@
 
 ## Installation
 
+Download the archive for your platform from [GitHub Releases](https://github.com/novel2430/quatrill/releases). Verify it against the release’s `SHA256SUMS` before installing.
+
+### macOS and Windows
+
+- **macOS 13+ (Apple Silicon)** — Extract `Quatrill-<version>-macos-arm64.tar.gz` and run `bin/quatrill` from the extracted folder. The executable is ad-hoc signed and has not been notarized by Apple.
+- **Windows (x86_64)** — Extract `Quatrill-<version>-x86_64-windows.zip` and run `quatrill.exe`. The executable is unsigned.
+
+Keep the extracted folder together so Quatrill can find its bundled FFmpeg decoder.
+
 ### Linux packages
 
-Prebuilt packages (Debian 13 `amd64` `.deb` and Linux `x86_64` `.AppImage`) can be built locally via Podman or obtained from GitHub Releases once published:
+Debian 13 uses the system FFmpeg package. The x86_64 AppImage includes its own decoder.
 
 ```sh
 # Debian 13 (amd64)
@@ -114,7 +123,7 @@ Mouse and keyboard navigation are both supported. Standard navigation uses Arrow
 - [CLI Reference](docs/CLI.md) — Commands, options, and developer subcommands
 - [Architecture](docs/Architecture.md) — Workspace crates, lifecycle, audio clock, and data flow
 - [Testing and Benchmarks](docs/Testing.md) — Validation suites, benchmarks, and diagnostics
-- [Linux Packaging](packaging/README.md) — DEB and AppImage packaging and release gates
+- [Packaging](packaging/README.md) — Native builds, package verification and release gates
 - [Changelog](CHANGELOG.md) — Unreleased changes and release history
 - [Engineering Reports](reports/README.md) — Historical development and validation records
 
