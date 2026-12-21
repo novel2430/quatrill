@@ -166,6 +166,12 @@ jobs:
           rustup show
           cargo clippy --version
 
+      - name: Configure static CRT for CMake
+        run: |
+          toolchain="${RUNNER_TEMP}/msvc-static-crt.cmake"
+          printf 'set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded" CACHE STRING "" FORCE)\n' > "$toolchain"
+          echo "CMAKE_TOOLCHAIN_FILE=$(cygpath -w "$toolchain")" >> "$GITHUB_ENV"
+
       - name: Cache Cargo registry and build artifacts
         uses: actions/cache@v4
         with:
