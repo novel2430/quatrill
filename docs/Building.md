@@ -1,10 +1,12 @@
 # Building Quatrill
 
-Quatrill targets Linux `x86_64` (tested on Debian 13 and Ubuntu 24.04). All build commands below assume you are at the repository root.
+Quatrill's primary packaged target is Linux `x86_64` (tested on Debian 13 and Ubuntu 24.04). Building from source is also supported on macOS Apple Silicon (`aarch64-apple-darwin`), which is validated in CI for workspace compilation and tests (no prebuilt macOS `.app`/`.dmg` packages are published yet). All build commands below assume you are at the repository root.
 
 ## Prerequisites
 
 ### System dependencies
+
+#### Linux (Debian 13 / Ubuntu 24.04)
 
 Install native build tools, X11/Wayland/graphics/audio headers, Clang (for `minacalc-sys` bindings), and FFmpeg:
 
@@ -20,14 +22,36 @@ bash tools/setup-debian.sh --print-packages
 
 For CJK glyph fallback in song titles, optionally install `fonts-noto-cjk`.
 
+#### macOS (Apple Silicon)
+
+Install the Xcode Command Line Tools (provides Clang, `libclang`, `make`, and macOS SDKs) and CMake (required to build bundled SDL3 from source):
+
+```sh
+xcode-select --install
+brew install cmake
+```
+
+If you do not use Homebrew, any standard CMake installation on `PATH` works.
+
+For runtime audio, video, artwork, and avatar decoding, install FFmpeg (for example `brew install ffmpeg`) or point `QUATRILL_FFMPEG` to an absolute `ffmpeg` binary path.
+
+`minacalc-sys` requires `sse2neon.h` on ARM64 targets; it is already vendored at [`vendor/sse2neon/sse2neon.h`](../vendor/sse2neon/sse2neon.h) and wired via [`.cargo/config.toml`](../.cargo/config.toml), so no separate `sse2neon` installation or `CPATH` override is needed. Note that if your shell already defines `CPLUS_INCLUDE_PATH`, Cargo will not overwrite it—either unset it or include `vendor/sse2neon`.
+
 ### Rust toolchain
 
-Quatrill pins its Rust toolchain in [`rust-toolchain.toml`](../rust-toolchain.toml) (minimal profile with `rustfmt` and `clippy`). Install [rustup](https://rustup.rs/), then set up the pinned toolchain and verify your environment:
+Quatrill pins its Rust toolchain in [`rust-toolchain.toml`](../rust-toolchain.toml) (minimal profile with `rustfmt` and `clippy`). Install [rustup](https://rustup.rs/), then set up the pinned toolchain:
 
 ```sh
 rustup toolchain install
+```
+
+On Linux, you can also verify your build environment with:
+
+```sh
 bash tools/check-env.sh
 ```
+
+(`tools/check-env.sh` checks Linux-specific tools such as `pkg-config` and X11/Wayland session variables and is not required for default `bundled-sdl` builds on macOS.)
 
 Always pass `--locked` to Cargo so builds honor [`Cargo.lock`](../Cargo.lock), which pins SDL3, MinaCalc, CPAL, and `egui-sdl3`.
 
@@ -91,10 +115,19 @@ Quatrill invokes FFmpeg as an external process for audio, video, artwork, and av
 
 For verifying local builds before packaging or distribution:
 
+On Linux:
+
 ```sh
 readelf -h -l -d -V target/release/quatrill
 ldd -r target/release/quatrill
 sha256sum target/release/quatrill
+```
+
+On macOS:
+
+```sh
+otool -L target/release/quatrill
+shasum -a 256 target/release/quatrill
 ```
 
 Default (`bundled-sdl`) builds should have no `libSDL3` dynamic dependency, no unresolved symbols, and no build-directory `RPATH`/`RUNPATH`.

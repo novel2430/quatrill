@@ -102,12 +102,13 @@ def terminal(args, stream="stdout", no_color=None, term="xterm-256color", code=0
         env["NO_COLOR"] = no_color
     master, slave = pty.openpty()
     try:
-        try:
-            result = subprocess.run([binary, *args], stdout=slave if stream == "stdout" else subprocess.PIPE,
-                                    stderr=slave if stream == "stderr" else subprocess.PIPE,
-                                    env=env, timeout=10)
-        finally:
-            os.close(slave)
+        proc = subprocess.Popen(
+            [binary, *args],
+            stdout=slave if stream == "stdout" else subprocess.PIPE,
+            stderr=slave if stream == "stderr" else subprocess.PIPE,
+            env=env,
+        )
+        os.close(slave)
         output = bytearray()
         while True:
             try:
@@ -119,6 +120,10 @@ def terminal(args, stream="stdout", no_color=None, term="xterm-256color", code=0
             if not chunk:
                 break
             output.extend(chunk)
+        stdout_pipe, stderr_pipe = proc.communicate(timeout=10)
+        result = subprocess.CompletedProcess(
+            [binary, *args], proc.returncode, stdout_pipe, stderr_pipe
+        )
         assert result.returncode == code, (args, result.returncode)
         return bytes(output), result
     finally:

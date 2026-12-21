@@ -64,7 +64,15 @@ rustup toolchain install
 cargo build --release --locked
 ```
 
-The resulting binary is `target/release/quatrill`. 
+On macOS (Apple Silicon) with Xcode Command Line Tools (`xcode-select --install`), CMake, FFmpeg, and [rustup](https://rustup.rs/):
+
+```sh
+brew install cmake ffmpeg
+rustup toolchain install
+cargo build --release --locked
+```
+
+The resulting binary is `target/release/quatrill`. See [Building from Source](docs/Building.md) for full details (including non-Homebrew macOS setups and SDL3 linking options).
 
 ## Usage
 

@@ -90,16 +90,19 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Verify native build tools
+      - name: Verify native build and media tools
         run: |
           uname -m
           command -v cmake >/dev/null || brew install cmake
+          command -v ffmpeg >/dev/null || brew install ffmpeg
           cmake --version
+          ffmpeg -version | head -n 1
 
       - name: Prepare Rust
         run: |
           rustup toolchain install
           rustup show
+          cargo clippy --version
 
       - name: Cache Cargo registry and build artifacts
         uses: actions/cache@v4
@@ -113,8 +116,22 @@ jobs:
           restore-keys: |
             macos-cargo-${{ runner.arch }}-
 
-      - name: Build workspace
-        run: cargo build --workspace --locked
-
       - name: Test workspace
         run: cargo test --workspace --locked
+
+      - name: FFmpeg media fixtures
+        run: |
+          cargo test --locked -p quatrill-media ffmpeg_fixture -- --ignored --color never
+          cargo test --locked -p quatrill-app --bin quatrill configured_image_decodes_without_modifying_source -- --ignored --color never
+
+      - name: Build release binaries
+        run: cargo build --locked --release --workspace --bins
+
+      - name: Headless CLI validation
+        run: |
+          out=$(mktemp -d)
+          trap 'rm -rf "$out"' EXIT
+          bash tools/lib/check-cli.sh target/release/quatrill "$out"
+
+      - name: Clippy
+        run: cargo clippy --locked --workspace --all-targets
