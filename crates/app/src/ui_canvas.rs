@@ -29,18 +29,34 @@ impl EguiCanvas {
     pub fn new(window: Window) -> Self {
         let ctx = egui::Context::default();
         let state = State::new(&window, ctx.clone(), egui::ViewportId::ROOT);
-        Self {
+        let mut this = Self {
             ctx,
             state,
             output: EguiRunOutput::default(),
             painter: Painter::new(window.into_canvas()),
             paint_error: None,
+        };
+        this.sync_window_metrics();
+        this
+    }
+    fn sync_window_metrics(&mut self) {
+        let window = self.painter.canvas.window();
+        if self.state.get_window_size() != window.size()
+            || self.state.get_drawable_size() != window.size_in_pixels()
+        {
+            self.state.sync_window_size(window);
         }
     }
     pub fn on_event(&mut self, event: &sdl3::event::Event) -> egui_sdl3::EventResponse {
+        self.sync_window_metrics();
+        let native_ppp =
+            native_pixel_density(self.state.get_window_size(), self.state.get_drawable_size());
+        let adjusted = scale_pointer_event_for_egui_sdl3(event, native_ppp);
+        let event = adjusted.as_ref().unwrap_or(event);
         self.state.on_event(self.painter.canvas.window(), event)
     }
     pub fn run(&mut self, f: impl FnMut(&egui::Context)) {
+        self.sync_window_metrics();
         self.output.update(&self.ctx, &mut self.state, f);
     }
     pub fn repaint_delay(&self) -> Duration {
@@ -389,9 +405,160 @@ fn native_region(
     ))
 }
 
+/// Backing pixel density (`drawable_width / logical_width`) matching
+/// `egui_sdl3::native_pixels_per_point`, falling back to `1.0` when degenerate.
+fn native_pixel_density(window_size: (u32, u32), drawable_size: (u32, u32)) -> f32 {
+    let (win_w, win_h) = window_size;
+    let (draw_w, _draw_h) = drawable_size;
+    if win_w > 0 && win_h > 0 && draw_w > 0 {
+        draw_w as f32 / win_w as f32
+    } else {
+        1.0
+    }
+}
+
+/// Compensate for `egui-sdl3 0.4.0` dividing SDL3 logical pointer coordinates
+/// by `zoom_factor * native_pixels_per_point`.
+///
+/// SDL3 mouse events already arrive in window logical points, and `egui-sdl3`'s
+/// touch handler multiplies normalized coordinates by logical `window_size`
+/// before calling the same `pos_in_points` divisor. Pre-scaling by the window's
+/// `native_pixels_per_point` restores `logical_pos / zoom_factor` on HiDPI
+/// displays while leaving 1x scaling untouched.
+fn scale_pointer_event_for_egui_sdl3(
+    event: &sdl3::event::Event,
+    native_ppp: f32,
+) -> Option<sdl3::event::Event> {
+    if !native_ppp.is_finite() || native_ppp <= 0.0 || (native_ppp - 1.0).abs() <= f32::EPSILON {
+        return None;
+    }
+    let mut scaled = match event {
+        sdl3::event::Event::MouseMotion { .. }
+        | sdl3::event::Event::MouseButtonDown { .. }
+        | sdl3::event::Event::MouseButtonUp { .. }
+        | sdl3::event::Event::FingerDown { .. }
+        | sdl3::event::Event::FingerUp { .. }
+        | sdl3::event::Event::FingerMotion { .. } => event.clone(),
+        _ => return None,
+    };
+    match &mut scaled {
+        sdl3::event::Event::MouseMotion { x, y, .. }
+        | sdl3::event::Event::MouseButtonDown { x, y, .. }
+        | sdl3::event::Event::MouseButtonUp { x, y, .. }
+        | sdl3::event::Event::FingerDown { x, y, .. }
+        | sdl3::event::Event::FingerUp { x, y, .. }
+        | sdl3::event::Event::FingerMotion { x, y, .. } => {
+            *x *= native_ppp;
+            *y *= native_ppp;
+        }
+        _ => unreachable!(),
+    }
+    Some(scaled)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_pixel_density_handles_standard_hidpi_and_degenerate_sizes() {
+        assert_eq!(native_pixel_density((1200, 760), (1200, 760)), 1.0);
+        assert_eq!(native_pixel_density((1200, 760), (2400, 1520)), 2.0);
+        assert_eq!(native_pixel_density((1200, 760), (1800, 1140)), 1.5);
+        assert_eq!(native_pixel_density((0, 760), (2400, 1520)), 1.0);
+        assert_eq!(native_pixel_density((1200, 0), (2400, 1520)), 1.0);
+        assert_eq!(native_pixel_density((1200, 760), (0, 0)), 1.0);
+    }
+    #[test]
+    fn pointer_event_scaling_compensates_hidpi_and_skips_1x_and_non_pointer() {
+        let motion = sdl3::event::Event::MouseMotion {
+            timestamp: 1,
+            window_id: 2,
+            which: 3,
+            mousestate: sdl3::mouse::MouseState::from_sdl_state(0),
+            x: 600.0,
+            y: 380.0,
+            xrel: 4.0,
+            yrel: -2.0,
+        };
+        assert!(scale_pointer_event_for_egui_sdl3(&motion, 1.0).is_none());
+        assert!(scale_pointer_event_for_egui_sdl3(&motion, 0.0).is_none());
+        assert!(scale_pointer_event_for_egui_sdl3(&motion, f32::NAN).is_none());
+
+        let scaled = scale_pointer_event_for_egui_sdl3(&motion, 2.0).unwrap();
+        match scaled {
+            sdl3::event::Event::MouseMotion {
+                x, y, xrel, yrel, ..
+            } => {
+                assert_eq!((x, y), (1200.0, 760.0));
+                assert_eq!((xrel, yrel), (4.0, -2.0));
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+
+        let down = sdl3::event::Event::MouseButtonDown {
+            timestamp: 1,
+            window_id: 2,
+            which: 3,
+            mouse_btn: sdl3::mouse::MouseButton::Left,
+            clicks: 1,
+            x: 300.0,
+            y: 200.0,
+        };
+        match scale_pointer_event_for_egui_sdl3(&down, 1.5).unwrap() {
+            sdl3::event::Event::MouseButtonDown { x, y, .. } => {
+                assert_eq!((x, y), (450.0, 300.0));
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+
+        let up = sdl3::event::Event::MouseButtonUp {
+            timestamp: 1,
+            window_id: 2,
+            which: 3,
+            mouse_btn: sdl3::mouse::MouseButton::Right,
+            clicks: 1,
+            x: 1200.0,
+            y: 760.0,
+        };
+        match scale_pointer_event_for_egui_sdl3(&up, 2.0).unwrap() {
+            sdl3::event::Event::MouseButtonUp { x, y, .. } => {
+                assert_eq!((x, y), (2400.0, 1520.0));
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+
+        let finger = sdl3::event::Event::FingerDown {
+            timestamp: 1,
+            touch_id: 1,
+            finger_id: 2,
+            x: 0.5,
+            y: 0.25,
+            dx: 0.0,
+            dy: 0.0,
+            pressure: 1.0,
+            window_id: 2,
+        };
+        match scale_pointer_event_for_egui_sdl3(&finger, 2.0).unwrap() {
+            sdl3::event::Event::FingerDown { x, y, .. } => {
+                assert_eq!((x, y), (1.0, 0.5));
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+
+        let wheel = sdl3::event::Event::MouseWheel {
+            timestamp: 1,
+            window_id: 2,
+            which: 3,
+            x: 0.0,
+            y: -3.0,
+            direction: sdl3::mouse::MouseWheelDirection::Normal,
+            mouse_x: 600.0,
+            mouse_y: 380.0,
+            integer_x: 0,
+            integer_y: -3,
+        };
+        assert!(scale_pointer_event_for_egui_sdl3(&wheel, 2.0).is_none());
+    }
     #[test]
     fn upload_bytes_match_previous_rgba_conversion() {
         let pixels = [
