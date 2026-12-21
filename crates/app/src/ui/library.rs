@@ -317,6 +317,7 @@ impl BrowseState {
         } else if let Some(roots) = s.prefs.songs_dirs.clone() {
             s.roots = roots;
         } else if s.roots.is_empty() {
+            #[cfg(not(windows))]
             if let Some(h) = std::env::var_os("HOME")
                 .map(PathBuf::from)
                 .filter(|p| p.is_absolute())
@@ -328,6 +329,26 @@ impl BrowseState {
                 .into_iter()
                 .filter(|p| p.is_dir())
                 .collect();
+            }
+            #[cfg(windows)]
+            {
+                let mut candidates = Vec::new();
+                for var in ["APPDATA", "LOCALAPPDATA"] {
+                    if let Some(dir) = std::env::var_os(var)
+                        .map(PathBuf::from)
+                        .filter(|p| p.is_absolute())
+                    {
+                        candidates.push(dir.join("Etterna").join("Songs"));
+                    }
+                }
+                if let Some(home) = std::env::var_os("USERPROFILE")
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute())
+                {
+                    candidates.push(home.join("Games").join("Etterna").join("Songs"));
+                }
+                candidates.push(PathBuf::from(r"C:\Games\Etterna\Songs"));
+                s.roots = candidates.into_iter().filter(|p| p.is_dir()).collect();
             }
         }
         s.refresh_recent();

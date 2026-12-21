@@ -209,11 +209,76 @@ pub fn registry(dir: &Path) -> (Vec<Theme>, Vec<String>) {
     }
     (all, errors)
 }
-/// Use installed fonts via fontconfig, with egui's bundled fonts as a fallback.
-/// No system font is copied into the project. TTC face indices are preserved.
+/// Use installed system fonts (fontconfig on Unix, %WINDIR%\Fonts on Windows),
+/// with egui's bundled fonts as a fallback. No system font is copied into the
+/// project. TTC face indices are preserved.
 pub fn install_fonts(ctx: &Context) {
     let mut fonts = egui::FontDefinitions::default();
     let mut seen = std::collections::BTreeSet::new();
+    let mut load_font = |name: &str, path: &std::path::Path, index: u32, primary: bool| {
+        let key = (path.to_string_lossy().into_owned(), index);
+        if seen.contains(&key) {
+            return false;
+        }
+        let Ok(bytes) = std::fs::read(path) else {
+            return false;
+        };
+        seen.insert(key);
+        let mut data = egui::FontData::from_owned(bytes);
+        data.index = index;
+        fonts.font_data.insert(name.into(), data.into());
+        let family = fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default();
+        if primary {
+            family.insert(0, name.into());
+        } else {
+            family.push(name.into());
+        }
+        if !primary {
+            fonts
+                .families
+                .entry(egui::FontFamily::Monospace)
+                .or_default()
+                .push(name.into());
+        }
+        eprintln!(
+            "{} {name}: {} (face {index})",
+            terminal::stderr().paint(TermStyle::Muted, "Quatrill font"),
+            path.display()
+        );
+        true
+    };
+
+    #[cfg(windows)]
+    {
+        let fonts_dir = std::env::var_os("WINDIR")
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .unwrap_or_else(|| std::path::PathBuf::from(r"C:\Windows"))
+            .join("Fonts");
+        for (name, candidates, primary) in [
+            ("quatrill-sans", &["segoeui.ttf", "arial.ttf"][..], true),
+            ("quatrill-symbols", &["seguisym.ttf"][..], false),
+            (
+                "quatrill-cjk",
+                &["YuGothR.ttc", "meiryo.ttc", "msgothic.ttc"][..],
+                false,
+            ),
+            ("quatrill-cjk-sc", &["msyh.ttc", "simhei.ttf"][..], false),
+            ("quatrill-cjk-tc", &["msjh.ttc"][..], false),
+        ] {
+            for file in candidates {
+                let path = fonts_dir.join(file);
+                if load_font(name, &path, 0, primary) {
+                    break;
+                }
+            }
+        }
+    }
+
+    #[cfg(not(windows))]
     for (name, pattern, primary) in [
         ("quatrill-sans", "Noto Sans:lang=en", true),
         ("quatrill-symbols", "DejaVu Sans:charset=21b5", false),
@@ -249,39 +314,16 @@ pub fn install_fonts(ctx: &Context) {
             .and_then(|s| s.parse::<u32>().ok())
             .unwrap_or(0)
             & 0xffff;
-        if !seen.insert((path.to_owned(), index)) {
-            continue;
-        }
-        let Ok(bytes) = std::fs::read(path) else {
-            continue;
-        };
-        let mut data = egui::FontData::from_owned(bytes);
-        data.index = index;
-        fonts.font_data.insert(name.into(), data.into());
-        let family = fonts
-            .families
-            .entry(egui::FontFamily::Proportional)
-            .or_default();
-        if primary {
-            family.insert(0, name.into());
-        } else {
-            family.push(name.into());
-        }
-        if !primary {
-            fonts
-                .families
-                .entry(egui::FontFamily::Monospace)
-                .or_default()
-                .push(name.into());
-        }
-        eprintln!(
-            "{} {name}: {path} (face {index})",
-            terminal::stderr().paint(TermStyle::Muted, "Quatrill font")
-        );
+        load_font(name, std::path::Path::new(path), index, primary);
     }
+
     if seen.is_empty() {
+        #[cfg(windows)]
+        let hint = "using bundled fonts; no system fonts found in %WINDIR%\\Fonts";
+        #[cfg(not(windows))]
+        let hint = "using bundled fonts; install fontconfig, fonts-noto-core and fonts-noto-cjk for broader glyph coverage";
         eprintln!(
-            "{} using bundled fonts; install fontconfig, fonts-noto-core and fonts-noto-cjk for broader glyph coverage",
+            "{} {hint}",
             terminal::stderr().paint(TermStyle::Warning, "Quatrill:")
         );
     }

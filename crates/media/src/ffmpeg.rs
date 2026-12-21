@@ -11,6 +11,11 @@ use std::{
 };
 
 const OVERRIDE: &str = "QUATRILL_FFMPEG";
+const FFMPEG_BIN: &str = if cfg!(windows) {
+    "ffmpeg.exe"
+} else {
+    "ffmpeg"
+};
 
 fn resolve(override_path: Option<OsString>, executable: &Path) -> Result<PathBuf, String> {
     if let Some(value) = override_path {
@@ -22,6 +27,15 @@ fn resolve(override_path: Option<OsString>, executable: &Path) -> Result<PathBuf
         // reach the caller rather than falling through to a different decoder.
         return Ok(path);
     }
+    #[cfg(windows)]
+    if let Some(dir) = executable.parent() {
+        let adjacent = dir.join(FFMPEG_BIN);
+        match fs::symlink_metadata(&adjacent) {
+            Ok(_) => return Ok(adjacent),
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("inspect {}: {e}", adjacent.display())),
+        }
+    }
     // Only the installed bin/libexec layout has a private decoder. Cargo's
     // target/release and target/debug directories use the system decoder.
     if let Some(prefix) = executable
@@ -29,14 +43,14 @@ fn resolve(override_path: Option<OsString>, executable: &Path) -> Result<PathBuf
         .filter(|p| p.ends_with("bin"))
         .and_then(Path::parent)
     {
-        let bundled = prefix.join("libexec/quatrill/ffmpeg");
+        let bundled = prefix.join("libexec").join("quatrill").join(FFMPEG_BIN);
         match fs::symlink_metadata(&bundled) {
             Ok(_) => return Ok(bundled),
             Err(e) if e.kind() == ErrorKind::NotFound => {}
             Err(e) => return Err(format!("inspect {}: {e}", bundled.display())),
         }
     }
-    Ok(PathBuf::from("ffmpeg"))
+    Ok(PathBuf::from(FFMPEG_BIN))
 }
 
 /// All audio, video and artwork decoders share this policy. No shell, global
@@ -48,7 +62,16 @@ pub fn command() -> Result<Command, String> {
     } else {
         env::current_exe().map_err(|e| format!("locate Quatrill executable: {e}"))?
     };
-    Ok(Command::new(resolve(override_path, &executable)?))
+    let cmd = Command::new(resolve(override_path, &executable)?);
+    #[cfg(windows)]
+    let cmd = {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = cmd;
+        // CREATE_NO_WINDOW: avoid flashing a console window when decoding media.
+        cmd.creation_flags(0x0800_0000);
+        cmd
+    };
+    Ok(cmd)
 }
 
 /// A short startup availability check, not a codec/capability certification.

@@ -76,17 +76,34 @@ pub fn panel_widths(width: f32, pack: Option<f32>, detail: Option<f32>) -> Panel
 }
 
 pub fn config_dir() -> Result<PathBuf, String> {
-    std::env::var_os("XDG_CONFIG_HOME")
+    if let Some(base) = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .map(|p| p.join(".config"))
-        })
-        .map(|p| p.join("quatrill"))
-        .ok_or("Absolute HOME or XDG_CONFIG_HOME required".into())
+    {
+        return Ok(base.join("quatrill"));
+    }
+    #[cfg(windows)]
+    {
+        let base = std::env::var_os("APPDATA")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| {
+                std::env::var_os("USERPROFILE")
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute())
+                    .map(|p| p.join("AppData").join("Roaming"))
+            })
+            .ok_or("Absolute APPDATA, USERPROFILE, or XDG_CONFIG_HOME required")?;
+        return Ok(base.join("quatrill"));
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .map(|p| p.join(".config/quatrill"))
+            .ok_or("Absolute HOME or XDG_CONFIG_HOME required".into())
+    }
 }
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SongKey(pub PathBuf, pub String, pub String);

@@ -68,9 +68,9 @@ pub(super) fn valid(values: &[f32; 8]) -> bool {
 }
 
 // Etterna MinaCalcHelpers.h::aggregate_skill (MIT, see licenses/Etterna-MIT.txt).
-// Use the same f32 search grid and f64 accumulation; erfc is the system math
-// function on the supported Unix builds. No new Cargo dependency.
-#[link(name = "m")]
+// Use the same f32 search grid and f64 accumulation; erfc is provided by libm
+// on Unix and by the C runtime on Windows. No new Cargo dependency.
+#[cfg_attr(not(windows), link(name = "m"))]
 unsafe extern "C" {
     fn erfc(x: f64) -> f64;
 }

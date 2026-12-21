@@ -47,17 +47,35 @@ fn revision() -> String {
 }
 
 pub fn default_db_path() -> Result<PathBuf> {
-    let base = std::env::var_os("XDG_CACHE_HOME")
+    if let Some(base) = std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .map(|p| p.join(".cache"))
-        })
-        .ok_or("HOME or absolute XDG_CACHE_HOME required")?;
-    Ok(base.join("quatrill/library.db"))
+    {
+        return Ok(base.join("quatrill/library.db"));
+    }
+    #[cfg(windows)]
+    {
+        let base = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| {
+                std::env::var_os("USERPROFILE")
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute())
+                    .map(|p| p.join("AppData").join("Local"))
+            })
+            .ok_or("LOCALAPPDATA, USERPROFILE, or absolute XDG_CACHE_HOME required")?;
+        return Ok(base.join("quatrill").join("cache").join("library.db"));
+    }
+    #[cfg(not(windows))]
+    {
+        let base = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .map(|p| p.join(".cache"))
+            .ok_or("HOME or absolute XDG_CACHE_HOME required")?;
+        Ok(base.join("quatrill/library.db"))
+    }
 }
 
 // Resolve existing ancestors before creating any directory; lexical normalization for

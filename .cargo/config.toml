@@ -2,3 +2,8 @@
 # Provide vendored sse2neon.h for minacalc-sys C++ builds on ARM64 targets
 # (macOS Apple Silicon and Linux aarch64) without requiring system packages.
 CPLUS_INCLUDE_PATH = { value = "vendor/sse2neon", relative = true }
+
+[target.x86_64-pc-windows-msvc]
+# Statically link the MSVC C/C++ runtime so the Windows binary runs on clean
+# systems without requiring the VC++ Redistributable (MSVCP140/VCRUNTIME140).
+rustflags = ["-C", "target-feature=+crt-static"]

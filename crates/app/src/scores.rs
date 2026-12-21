@@ -32,17 +32,34 @@ fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 pub fn path() -> Result<PathBuf, String> {
-    std::env::var_os("XDG_DATA_HOME")
+    if let Some(base) = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .map(PathBuf::from)
-                .filter(|p| p.is_absolute())
-                .map(|p| p.join(".local/share"))
-        })
-        .map(|p| p.join("quatrill/scores.db"))
-        .ok_or("Absolute HOME or XDG_DATA_HOME required".into())
+    {
+        return Ok(base.join("quatrill/scores.db"));
+    }
+    #[cfg(windows)]
+    {
+        let base = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| {
+                std::env::var_os("USERPROFILE")
+                    .map(PathBuf::from)
+                    .filter(|p| p.is_absolute())
+                    .map(|p| p.join("AppData").join("Local"))
+            })
+            .ok_or("Absolute LOCALAPPDATA, USERPROFILE, or XDG_DATA_HOME required")?;
+        return Ok(base.join("quatrill").join("data").join("scores.db"));
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .map(|p| p.join(".local/share/quatrill/scores.db"))
+            .ok_or("Absolute HOME or XDG_DATA_HOME required".into())
+    }
 }
 // Library rate controls use tenths; milli-rate keys avoid floating point lookup drift.
 pub fn rate_key(rate: f64) -> i64 {
