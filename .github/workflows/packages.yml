@@ -155,16 +155,24 @@ jobs:
           podman --version
           podman info --format '{{.Host.Security.Rootless}}'
 
-      - name: Cache AppImage FFmpeg
-        uses: actions/cache@v4
+      - name: Restore AppImage FFmpeg cache
+        id: appimage-ffmpeg-cache
+        uses: actions/cache/restore@v4
         with:
-          path: /tmp/quatrill-appimage-ffmpeg-cache
+          path: dist/appimage-ffmpeg-cache
           key: appimage-ffmpeg-ubuntu-24.04-${{ hashFiles('packaging/appimage/sources.lock', 'packaging/appimage/prepare.sh') }}
 
       - name: Build and verify AppImage package
         env:
-          QUATRILL_FFMPEG_CACHE_DIR: /tmp/quatrill-appimage-ffmpeg-cache
+          QUATRILL_FFMPEG_CACHE_DIR: dist/appimage-ffmpeg-cache
         run: ./packaging/build.sh appimage
+
+      - name: Save AppImage FFmpeg cache
+        if: always() && steps.appimage-ffmpeg-cache.outputs.cache-hit != 'true' && hashFiles('dist/appimage-ffmpeg-cache/appimage-ffmpeg-key.txt') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: dist/appimage-ffmpeg-cache
+          key: ${{ steps.appimage-ffmpeg-cache.outputs.cache-primary-key }}
 
       - name: Generate AppImage checksum and stage evidence
         if: always()
@@ -225,8 +233,9 @@ jobs:
           rustup toolchain install
           rustup show
 
-      - name: Cache macOS FFmpeg
-        uses: actions/cache@v4
+      - name: Restore macOS FFmpeg cache
+        id: macos-ffmpeg-cache
+        uses: actions/cache/restore@v4
         with:
           path: dist/macos-ffmpeg-cache
           key: macos-ffmpeg-arm64-macos13-${{ hashFiles('packaging/macos/sources.lock', 'packaging/macos/prepare.sh') }}
@@ -247,6 +256,13 @@ jobs:
         env:
           MACOSX_DEPLOYMENT_TARGET: '13.0'
         run: bash packaging/macos/prepare.sh
+
+      - name: Save macOS FFmpeg cache
+        if: steps.macos-ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: dist/macos-ffmpeg-cache
+          key: ${{ steps.macos-ffmpeg-cache.outputs.cache-primary-key }}
 
       - name: Build and verify macOS tarball
         env:
@@ -320,8 +336,9 @@ jobs:
           rustup toolchain install
           rustup show
 
-      - name: Cache Windows FFmpeg
-        uses: actions/cache@v4
+      - name: Restore Windows FFmpeg cache
+        id: windows-ffmpeg-cache
+        uses: actions/cache/restore@v4
         with:
           path: dist/windows-ffmpeg-cache
           key: windows-ffmpeg-x86_64-mingw64-${{ hashFiles('packaging/windows/sources.lock', 'packaging/windows/prepare-native.sh') }}
@@ -341,6 +358,13 @@ jobs:
       - name: Build or reuse private Windows FFmpeg
         shell: msys2 {0}
         run: bash packaging/windows/prepare-native.sh
+
+      - name: Save Windows FFmpeg cache
+        if: steps.windows-ffmpeg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: dist/windows-ffmpeg-cache
+          key: ${{ steps.windows-ffmpeg-cache.outputs.cache-primary-key }}
 
       - name: Build and verify Windows portable zip
         run: |

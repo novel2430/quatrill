@@ -5,6 +5,17 @@ export LC_ALL=C
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+cleanup_dirs=()
+cleanup() {
+    local d
+    if (( ${#cleanup_dirs[@]} > 0 )); then
+        for d in "${cleanup_dirs[@]}"; do
+            [[ -n $d ]] && rm -rf -- "$d"
+        done
+    fi
+}
+trap cleanup EXIT
+
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(cd -- "$script_dir/../.." && pwd)
 ffmpeg_cache=${QUATRILL_WINDOWS_FFMPEG_DIR:-"$repo_root/dist/windows-ffmpeg-cache"}
@@ -17,6 +28,15 @@ native_path() {
         cygpath -w "$1"
     else
         printf '%s\n' "$1"
+    fi
+}
+
+ensure_static_crt_toolchain() {
+    if [[ -z ${CMAKE_TOOLCHAIN_FILE:-} ]]; then
+        local toolchain="${RUNNER_TEMP:-/tmp}/msvc-static-crt.cmake"
+        printf 'set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded" CACHE STRING "" FORCE)\n' > "$toolchain"
+        export CMAKE_TOOLCHAIN_FILE
+        CMAKE_TOOLCHAIN_FILE=$(native_path "$toolchain")
     fi
 }
 
@@ -103,12 +123,7 @@ build() {
 
     [[ -f "$ffmpeg_cache/ffmpeg/bin/ffmpeg.exe" ]] || fail "Missing cached Windows FFmpeg at $ffmpeg_cache (run packaging/windows/prepare-native.sh in MSYS2 MINGW64 first)."
 
-    if [[ -z ${CMAKE_TOOLCHAIN_FILE:-} ]]; then
-        local toolchain="${RUNNER_TEMP:-/tmp}/msvc-static-crt.cmake"
-        printf 'set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded" CACHE STRING "" FORCE)\n' > "$toolchain"
-        export CMAKE_TOOLCHAIN_FILE
-        CMAKE_TOOLCHAIN_FILE=$(native_path "$toolchain")
-    fi
+    ensure_static_crt_toolchain
 
     local version build_tmp root stage binary decoder zip_name
     version=$("$py" -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
@@ -125,7 +140,7 @@ build() {
     cargo build --release --locked -p quatrill-app --bin quatrill
 
     build_tmp=$(mktemp -d)
-    trap 'rm -rf -- "$build_tmp"' EXIT
+    cleanup_dirs+=("$build_tmp")
     root="Quatrill-$version-x86_64-windows"
     stage="$build_tmp/$root"
     binary="$stage/quatrill.exe"
@@ -198,7 +213,7 @@ test_archive() {
 
     local test_tmp root
     test_tmp=$(mktemp -d)
-    trap 'rm -rf -- "$test_tmp"' EXIT
+    cleanup_dirs+=("$test_tmp")
     mkdir -p "$test_tmp/extract with spaces"
 
     "$py" - "$(native_path "${zips[0]}")" "$(native_path "$test_tmp/extract with spaces")" <<'PY'
@@ -223,9 +238,11 @@ PY
     check_pe "$root/ffmpeg.exe" "$test_tmp/ffmpeg.exe"
 
     # Headless CLI validation against the extracted release binary.
+    mkdir -p "$test_tmp/cli-out"
     bash tools/lib/check-cli.sh "$root/quatrill.exe" "$test_tmp/cli-out"
 
     # Real media decoding validation using the extracted private ffmpeg.exe.
+    ensure_static_crt_toolchain
     local native_ffmpeg
     native_ffmpeg=$(native_path "$root/ffmpeg.exe")
     QUATRILL_FFMPEG="$native_ffmpeg" \

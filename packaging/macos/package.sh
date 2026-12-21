@@ -4,6 +4,17 @@ export LC_ALL=C
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
+cleanup_dirs=()
+cleanup() {
+    local d
+    if (( ${#cleanup_dirs[@]} > 0 )); then
+        for d in "${cleanup_dirs[@]}"; do
+            [[ -n $d ]] && rm -rf -- "$d"
+        done
+    fi
+}
+trap cleanup EXIT
+
 script_dir=$(cd -- "$(dirname -- "$0")" && pwd)
 repo_root=$(cd -- "$script_dir/../.." && pwd)
 ffmpeg_cache=${QUATRILL_MACOS_FFMPEG_DIR:-"$repo_root/dist/macos-ffmpeg-cache"}
@@ -90,7 +101,7 @@ build() {
     cargo build --release --locked -p quatrill-app --bin quatrill
 
     stage_parent=$(mktemp -d "${TMPDIR:-/tmp}/quatrill-macos-stage.XXXXXX")
-    trap 'rm -rf -- "$stage_parent"' EXIT
+    cleanup_dirs+=("$stage_parent")
     root="Quatrill-$version-macos-arm64"
     stage="$stage_parent/$root"
     binary="$stage/bin/quatrill"
@@ -162,7 +173,7 @@ test_archive() {
 
     local test_tmp root
     test_tmp=$(mktemp -d "${TMPDIR:-/tmp}/quatrill-macos-test.XXXXXX")
-    trap 'rm -rf -- "$test_tmp"' EXIT
+    cleanup_dirs+=("$test_tmp")
     mkdir -p "$test_tmp/extract with spaces"
     tar -xzf "${archives[0]}" -C "$test_tmp/extract with spaces"
 
@@ -182,6 +193,7 @@ test_archive() {
     check_macho "$root/libexec/quatrill/ffmpeg" "$test_tmp/ffmpeg"
 
     # Headless CLI validation against the extracted release binary.
+    mkdir -p "$test_tmp/cli-out"
     bash tools/lib/check-cli.sh "$root/bin/quatrill" "$test_tmp/cli-out"
 
     # Real media decoding validation using the extracted private FFmpeg binary.
