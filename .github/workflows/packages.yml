@@ -6,11 +6,13 @@ on:
       target:
         description: Package target to build and test
         type: choice
-        default: both
+        default: all
         options:
-          - both
+          - all
           - deb
           - appimage
+          - macos
+          - windows
       deb_maintainer:
         description: Optional Debian maintainer identity ("Name <email>")
         type: string
@@ -24,10 +26,10 @@ on:
   workflow_call:
     inputs:
       target:
-        description: Package target to build and test (deb, appimage, or both)
+        description: Package target to build and test (all, deb, appimage, macos, or windows)
         type: string
         required: false
-        default: both
+        default: all
       deb_maintainer:
         description: Optional Debian maintainer identity ("Name <email>")
         type: string
@@ -45,7 +47,7 @@ permissions:
 jobs:
   build-deb:
     name: Build & test DEB (Debian 13 amd64)
-    if: inputs.target == 'deb' || inputs.target == 'both'
+    if: inputs.target == 'deb' || inputs.target == 'all'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -126,7 +128,7 @@ jobs:
 
   build-appimage:
     name: Build & test AppImage (Ubuntu 24.04 x86_64)
-    if: inputs.target == 'appimage' || inputs.target == 'both'
+    if: inputs.target == 'appimage' || inputs.target == 'all'
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -153,7 +155,15 @@ jobs:
           podman --version
           podman info --format '{{.Host.Security.Rootless}}'
 
+      - name: Cache AppImage FFmpeg
+        uses: actions/cache@v4
+        with:
+          path: /tmp/quatrill-appimage-ffmpeg-cache
+          key: appimage-ffmpeg-ubuntu-24.04-${{ hashFiles('packaging/appimage/sources.lock', 'packaging/appimage/prepare.sh') }}
+
       - name: Build and verify AppImage package
+        env:
+          QUATRILL_FFMPEG_CACHE_DIR: /tmp/quatrill-appimage-ffmpeg-cache
         run: ./packaging/build.sh appimage
 
       - name: Generate AppImage checksum and stage evidence
@@ -190,5 +200,181 @@ jobs:
         with:
           name: quatrill-appimage-evidence
           path: dist/appimage-evidence/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  build-macos:
+    name: Build & test macOS tarball (Apple Silicon arm64)
+    if: inputs.target == 'macos' || inputs.target == 'all'
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Verify native build tools
+        run: |
+          uname -m
+          command -v cmake >/dev/null || brew install cmake
+          cmake --version
+
+      - name: Prepare Rust
+        run: |
+          rustup toolchain install
+          rustup show
+
+      - name: Cache macOS FFmpeg
+        uses: actions/cache@v4
+        with:
+          path: dist/macos-ffmpeg-cache
+          key: macos-ffmpeg-arm64-macos13-${{ hashFiles('packaging/macos/sources.lock', 'packaging/macos/prepare.sh') }}
+
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: macos-pkg-cargo-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: |
+            macos-pkg-cargo-${{ runner.arch }}-
+
+      - name: Build or reuse private macOS FFmpeg
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+        run: bash packaging/macos/prepare.sh
+
+      - name: Build and verify macOS tarball
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '13.0'
+        run: |
+          bash packaging/macos/package.sh build
+          bash packaging/macos/package.sh test
+
+      - name: Stage macOS artifact and evidence
+        if: always()
+        run: |
+          mkdir -p dist/macos-artifact dist/macos-evidence
+          shopt -s nullglob
+          archives=(dist/macos-build/Quatrill-*-macos-arm64.tar.gz)
+          if [ ${#archives[@]} -eq 1 ]; then
+            cp -- "${archives[0]}" dist/macos-artifact/
+            (cd dist/macos-artifact && shasum -a 256 Quatrill-*-macos-arm64.tar.gz > SHA256SUMS.txt)
+            cat dist/macos-artifact/SHA256SUMS.txt
+          fi
+          if [ -d dist/macos-build ]; then
+            find dist/macos-build -maxdepth 1 -type f ! -name '*.tar.gz' -exec cp -a -- {} dist/macos-evidence/ \;
+          fi
+
+      - name: Upload macOS package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: quatrill-macos
+          path: dist/macos-artifact/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload macOS build evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quatrill-macos-evidence
+          path: dist/macos-evidence/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  build-windows:
+    name: Build & test Windows portable zip (x86_64)
+    if: inputs.target == 'windows' || inputs.target == 'all'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Setup MSYS2 MINGW64 toolchain
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: >-
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-nasm
+            make
+            diffutils
+            tar
+            xz
+            curl
+
+      - name: Prepare Rust
+        run: |
+          rustup toolchain install
+          rustup show
+
+      - name: Cache Windows FFmpeg
+        uses: actions/cache@v4
+        with:
+          path: dist/windows-ffmpeg-cache
+          key: windows-ffmpeg-x86_64-mingw64-${{ hashFiles('packaging/windows/sources.lock', 'packaging/windows/prepare-native.sh') }}
+
+      - name: Cache Cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: windows-pkg-cargo-${{ runner.arch }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+          restore-keys: |
+            windows-pkg-cargo-${{ runner.arch }}-
+
+      - name: Build or reuse private Windows FFmpeg
+        shell: msys2 {0}
+        run: bash packaging/windows/prepare-native.sh
+
+      - name: Build and verify Windows portable zip
+        run: |
+          bash packaging/windows/package-native.sh build
+          bash packaging/windows/package-native.sh test
+
+      - name: Stage Windows artifact and evidence
+        if: always()
+        run: |
+          mkdir -p dist/windows-artifact dist/windows-evidence
+          shopt -s nullglob
+          zips=(dist/windows-build/Quatrill-*-x86_64-windows.zip)
+          if [ ${#zips[@]} -eq 1 ]; then
+            cp -- "${zips[0]}" dist/windows-artifact/
+            (cd dist/windows-artifact && sha256sum Quatrill-*-x86_64-windows.zip > SHA256SUMS.txt)
+            cat dist/windows-artifact/SHA256SUMS.txt
+          fi
+          if [ -d dist/windows-build ]; then
+            find dist/windows-build -maxdepth 1 -type f ! -name '*.zip' -exec cp -a -- {} dist/windows-evidence/ \;
+          fi
+
+      - name: Upload Windows package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: quatrill-windows
+          path: dist/windows-artifact/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Windows build evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: quatrill-windows-evidence
+          path: dist/windows-evidence/
           if-no-files-found: ignore
           retention-days: 14

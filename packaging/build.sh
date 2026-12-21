@@ -8,6 +8,7 @@ usage() {
     echo 'QUATRILL_DEBIAN_MIRROR=http://mirror/debian/ sets a direct Debian APT mirror (including sibling debian-security).'
     echo 'QUATRILL_UBUNTU_MIRROR=http://mirror/ubuntu/ sets a direct Ubuntu APT mirror for AppImage and Windows builders.'
     echo 'QUATRILL_PODMAN_NETWORK=host optionally overrides Podman network mode (e.g. for local host proxies).'
+    echo 'QUATRILL_FFMPEG_CACHE_DIR=/path/to/cache optionally caches AppImage FFmpeg build inputs/outputs across container builds.'
 }
 case "${1:-}" in
     -h|--help) usage; exit 0 ;;
@@ -64,6 +65,10 @@ build_target() (
     if [[ $local_target == appimage ]]; then
         cp "$work/src/packaging/appimage/"{sources.lock,prepare.sh,apt-mirror.sh} "$work/context/"
         build_args+=(--build-arg "QUATRILL_UBUNTU_MIRROR=${QUATRILL_UBUNTU_MIRROR:-}")
+        if [[ -n ${QUATRILL_FFMPEG_CACHE_DIR:-} ]]; then
+            mkdir -p "$QUATRILL_FFMPEG_CACHE_DIR"
+            build_args+=(-v "$(realpath "$QUATRILL_FFMPEG_CACHE_DIR"):/cache:rw")
+        fi
     elif [[ $local_target == windows ]]; then
         cp "$work/src/packaging/windows/"{sources.lock,prepare.sh} "$work/context/"
         cp "$work/src/packaging/appimage/apt-mirror.sh" "$work/context/"

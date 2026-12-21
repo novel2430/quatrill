@@ -295,6 +295,37 @@ development candidate as a release yet.
 
 ## Windows portable zip (x86_64)
 
+### Native Windows build (GitHub Actions / Windows host)
+
+On a native Windows `x86_64` host (such as the GitHub Actions `windows-latest`
+runner), build a self-contained portable zip with native MSVC (`quatrill.exe`)
+and MSYS2 `MINGW64` static FFmpeg (`ffmpeg.exe`):
+
+1. In an MSYS2 `MINGW64` shell (with `mingw-w64-x86_64-gcc`,
+   `mingw-w64-x86_64-nasm`, `make`, `diffutils`, `tar`, `xz`, `curl`):
+
+```sh
+bash packaging/windows/prepare-native.sh
+```
+
+2. In Git Bash (with Rust + MSVC + CMake):
+
+```sh
+bash packaging/windows/package-native.sh build
+bash packaging/windows/package-native.sh test
+```
+
+The output is `dist/windows-build/Quatrill-<Cargo version>-x86_64-windows.zip`.
+`prepare-native.sh` caches the compiled static `ffmpeg.exe`, static `zlib`
+notices, and locked source archives under `QUATRILL_WINDOWS_FFMPEG_DIR`
+(default `dist/windows-ffmpeg-cache`), keyed by `packaging/windows/sources.lock`
+and `packaging/windows/prepare-native.sh`. `package-native.sh test` extracts
+the archive into a path with spaces, audits PE imports for zero non-system DLLs,
+runs headless CLI checks (`tools/lib/check-cli.sh`), and runs the ignored
+`ffmpeg_fixture` media decoding tests against the extracted private `ffmpeg.exe`.
+
+### Linux cross-compile fallback (Podman)
+
 Cross-compile a self-contained Windows x86_64 portable archive from a Linux
 x86_64 host using the same rootless Podman workflow:
 
@@ -332,22 +363,63 @@ after the archive extraction and PE import audit gates pass:
   WASAPI audio latency, SDL3 rendering, and runtime `ffmpeg.exe` decoding must
   still be verified on real Windows hardware before any public release.
 
+## macOS binary archive (Apple Silicon arm64)
+
+On an Apple Silicon macOS host (such as the GitHub Actions `macos-15` runner):
+
+```sh
+MACOSX_DEPLOYMENT_TARGET=13.0 bash packaging/macos/prepare.sh
+MACOSX_DEPLOYMENT_TARGET=13.0 bash packaging/macos/package.sh build
+MACOSX_DEPLOYMENT_TARGET=13.0 bash packaging/macos/package.sh test
+```
+
+The output is `dist/macos-build/Quatrill-<Cargo version>-macos-arm64.tar.gz`,
+containing a plain Unix prefix layout (`bin/quatrill` and
+`libexec/quatrill/ffmpeg`) so Quatrill's existing private decoder lookup works
+without any `.app` bundle or code changes:
+
+- **`bin/quatrill`**: compiled with bundled static SDL3, SQLite, and MinaCalc,
+  stripped (`strip -x`), and ad-hoc signed (`codesign --force --sign -`).
+- **`libexec/quatrill/ffmpeg`**: separate executable compiled from pinned
+  upstream `ffmpeg-9.1.tar.xz` (`packaging/macos/sources.lock`) using Apple
+  Clang and system `zlib`, with the same LGPLv2.1 policy (`--disable-gpl
+  --disable-nonfree --disable-version3 --disable-network --disable-devices`).
+  Cached under `QUATRILL_MACOS_FFMPEG_DIR` (default `dist/macos-ffmpeg-cache`),
+  keyed by `MACOSX_DEPLOYMENT_TARGET`, `sources.lock`, and `prepare.sh`.
+- **Mach-O audit & runtime test gates**: both binaries are checked with `file`,
+  `otool -L` (rejecting any non-system/Homebrew dylib), `otool -l` (`minos <=
+  MACOSX_DEPLOYMENT_TARGET`), and `codesign --verify --strict`. The archive is
+  extracted into a path with spaces and verified with `tools/lib/check-cli.sh`
+  plus the ignored `ffmpeg_fixture` media decoding tests against the extracted
+  private `ffmpeg`.
+- **Gatekeeper note**: binaries are ad-hoc signed and not notarized.
+  Downloading via `curl` avoids browser quarantine; if downloaded via a browser,
+  clear quarantine once with `xattr -dr com.apple.quarantine ./Quatrill-<ver>-macos-arm64`.
+
 ## GitHub Actions packaging and release
 
-Packaging and release automation reuse `./packaging/build.sh` directly:
+Packaging and release automation cover all four release targets with shared
+FFmpeg build caching across runs:
 
 - **Manual package build (`.github/workflows/packages.yml`)**: triggered via
-  `workflow_dispatch` with target selection (`deb`, `appimage`, or `both`),
-  optional `deb_maintainer`, and `deb_revision`. Builds and container-tests
-  the selected packages on `ubuntu-24.04` runners with rootless Podman and
-  uploads the packages, `SHA256SUMS`, and build evidence as workflow artifacts.
-  It never creates a GitHub Release.
+  `workflow_dispatch` with target selection (`all`, `deb`, `appimage`,
+  `macos`, or `windows`), optional `deb_maintainer`, and `deb_revision`.
+  - Linux `deb` and `appimage` run on `ubuntu-24.04` with rootless Podman;
+    `appimage` caches its compiled private FFmpeg and locked inputs via
+    `QUATRILL_FFMPEG_CACHE_DIR` + `actions/cache@v4`.
+  - `macos` runs natively on `macos-15` (Apple Silicon) with FFmpeg and Cargo
+    caches.
+  - `windows` runs natively on `windows-latest` (MSYS2 `MINGW64` for FFmpeg +
+    MSVC for `quatrill.exe`) with FFmpeg and Cargo caches.
+  It uploads packages, `SHA256SUMS`, and build evidence as workflow artifacts
+  and never creates a GitHub Release.
 - **Semi-automated draft release (`.github/workflows/release.yml`)**: triggered
   by pushing a version tag (`vX.Y.Z`). It verifies that the tag matches
   `Cargo.toml` (`[workspace.package].version`), runs CI validation, calls
-  `packages.yml` as a reusable workflow for both DEB and AppImage, generates a
-  combined `SHA256SUMS`, and creates a **Draft** GitHub Release. A maintainer
-  must review artifacts and release gates before publishing manually.
+  `packages.yml` with `target: all` (DEB, AppImage, macOS arm64 tarball,
+  Windows x86_64 portable zip), generates a combined `SHA256SUMS`, and creates
+  a **Draft** GitHub Release. A maintainer must review artifacts and release
+  gates before publishing manually.
 
 To set a persistent Debian maintainer identity for GitHub Actions without
 hardcoding it in the repository, configure the repository variable

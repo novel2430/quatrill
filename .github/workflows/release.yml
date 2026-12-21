@@ -48,7 +48,7 @@ jobs:
     needs: [verify-tag, ci]
     uses: ./.github/workflows/packages.yml
     with:
-      target: both
+      target: all
       deb_revision: '1'
 
   draft-release:
@@ -76,6 +76,18 @@ jobs:
           name: quatrill-appimage
           path: release-assets/appimage
 
+      - name: Download macOS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: quatrill-macos
+          path: release-assets/macos
+
+      - name: Download Windows artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: quatrill-windows
+          path: release-assets/windows
+
       - name: Assemble release assets and SHA256SUMS
         env:
           VERSION: ${{ needs.verify-tag.outputs.version }}
@@ -84,15 +96,21 @@ jobs:
           shopt -s nullglob
           debs=(release-assets/deb/quatrill_*.deb)
           images=(release-assets/appimage/Quatrill-*.AppImage)
-          if [ ${#debs[@]} -ne 1 ] || [ ${#images[@]} -ne 1 ]; then
-            echo "Expected exactly one DEB and one AppImage." >&2
-            ls -la release-assets/deb release-assets/appimage
+          macos=(release-assets/macos/Quatrill-*-macos-arm64.tar.gz)
+          windows=(release-assets/windows/Quatrill-*-x86_64-windows.zip)
+          if [ ${#debs[@]} -ne 1 ] || [ ${#images[@]} -ne 1 ] || [ ${#macos[@]} -ne 1 ] || [ ${#windows[@]} -ne 1 ]; then
+            echo "Expected exactly one DEB, one AppImage, one macOS tarball, and one Windows zip." >&2
+            ls -la release-assets/deb release-assets/appimage release-assets/macos release-assets/windows
             exit 1
           fi
-          cp -- "${debs[0]}" "${images[0]}" release-assets/final/
+          cp -- "${debs[0]}" "${images[0]}" "${macos[0]}" "${windows[0]}" release-assets/final/
           (
             cd release-assets/final
-            sha256sum quatrill_*.deb Quatrill-*.AppImage > SHA256SUMS
+            sha256sum \
+              quatrill_*.deb \
+              Quatrill-*.AppImage \
+              Quatrill-*-macos-arm64.tar.gz \
+              Quatrill-*-x86_64-windows.zip > SHA256SUMS
             sha256sum -c SHA256SUMS
           )
           ls -lh release-assets/final
@@ -106,12 +124,17 @@ jobs:
           cat > release-notes.md <<EOF
           ## Quatrill ${TAG} (Draft)
 
-          Linux x86_64 release artifacts for Quatrill \`${VERSION}\`.
+          Release artifacts for Quatrill \`${VERSION}\`.
 
           ### Assets
 
-          - Debian 13 (\`amd64\`) \`.deb\` package (uses system FFmpeg)
-          - Linux \`x86_64\` \`.AppImage\` (bundles private FFmpeg)
+          - **Linux (\`x86_64\`)**:
+            - Debian 13 (\`amd64\`) \`.deb\` package (uses system FFmpeg)
+            - \`Quatrill-${VERSION}-x86_64.AppImage\` (bundles self-compiled private FFmpeg)
+          - **macOS (Apple Silicon \`arm64\`, macOS 13+)**:
+            - \`Quatrill-${VERSION}-macos-arm64.tar.gz\` (portable binary archive; bundles self-compiled private FFmpeg)
+          - **Windows (\`x86_64\`)**:
+            - \`Quatrill-${VERSION}-x86_64-windows.zip\` (portable archive; static CRT + bundles self-compiled private FFmpeg)
           - \`SHA256SUMS\` checksum file
 
           Verify downloads before installing:
@@ -120,11 +143,16 @@ jobs:
           sha256sum -c SHA256SUMS
           \`\`\`
 
+          ### Platform notes
+
+          - **macOS**: The binary archive is ad-hoc signed and not notarized. Downloading via \`curl\` (e.g. \`curl -fL <archive-url> | tar -xz\`) avoids the browser quarantine attribute; if downloaded via a browser, run \`xattr -dr com.apple.quarantine ./Quatrill-${VERSION}-macos-arm64\` once before launching \`bin/quatrill\`.
+          - **Windows**: Extract the zip and run \`quatrill.exe\`. On first launch, Windows SmartScreen may show an unrecognized app warning because the binary is unsigned.
+
           ### Pre-publish checklist (Maintainer)
 
           - [ ] Review \`CHANGELOG.md\` entries for \`${TAG}\`
           - [ ] Verify corresponding source, third-party notices, and licensing obligations (\`THIRD_PARTY_NOTICES\`, \`packaging/README.md\`)
-          - [ ] Confirm real-machine desktop runtime checks (X11/Wayland, audio, FUSE/extract-and-run)
+          - [ ] Confirm real-machine desktop runtime checks (Linux X11/Wayland, macOS arm64, Windows x86_64)
           - [ ] Inspect attached packages and \`SHA256SUMS\`, then publish manually
           EOF
 
@@ -139,4 +167,6 @@ jobs:
             --notes-file release-notes.md \
             release-assets/final/*.deb \
             release-assets/final/*.AppImage \
+            release-assets/final/*.tar.gz \
+            release-assets/final/*.zip \
             release-assets/final/SHA256SUMS
